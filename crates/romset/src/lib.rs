@@ -868,7 +868,8 @@ pub enum Role {
     TgpData,
     /// Texture ROM, interleaved pairs.
     Textures,
-    /// 68000 sound program (byte-swapped 16-bit).
+    /// 68000 sound program and its data (byte-swapped 16-bit; on the
+    /// original Model 2, one chip a socket: [`RomSet::sound_program`]).
     AudioCpu,
     /// SCSP sample ROMs (byte-swapped 16-bit, concatenated).
     Samples,
@@ -886,6 +887,11 @@ pub enum Role {
     MultiPcmA,
     /// The second MultiPCM's sample ROMs, likewise.
     MultiPcmB,
+    /// The 68000 program of a second sound board (byte-swapped 16-bit;
+    /// the deluxe `manxtt` cabinet's, of the original Model 2's design).
+    Audio2Cpu,
+    /// That board's MultiPCM sample ROMs ([`RomSet::second_sound_board`]).
+    MultiPcm2,
     /// Not yet identified.
     Unknown,
 }
@@ -1674,6 +1680,38 @@ impl RomSet {
         out
     }
 
+    /// The sound 68000's program as its board sees it (byte-swapped). On
+    /// the original Model 2 that is two sockets of 512 KB, at 0 and at
+    /// `0x80000`, each [`Role::AudioCpu`] chip repeating through its own:
+    /// the program in the first, music sequences in the second (`vcop`,
+    /// `daytona`). `desert` has one chip, seen in both
+    /// (docs/hw/model2.md §5).
+    pub fn sound_program(&self) -> Vec<u8> {
+        const SOCKET: usize = 0x8_0000;
+        if self.game.board != Board::Model2 {
+            return self.region16be(Role::AudioCpu);
+        }
+        let chips: Vec<&Vec<u8>> = (self.game.files.iter().zip(&self.chips))
+            .filter(|(f, c)| f.role == Role::AudioCpu && !c.is_empty())
+            .map(|(_, c)| c)
+            .collect();
+        let mut out = Vec::new();
+        if let Some(&first) = chips.first() {
+            for chip in [first, chips.get(1).copied().unwrap_or(first)] {
+                fill_slot(&mut out, chip, SOCKET);
+            }
+        }
+        out.as_chunks_mut::<2>().0.iter_mut().for_each(|w| w.swap(0, 1));
+        out
+    }
+
+    /// A second sound board's ROMs, if the set has one: its 68000 program
+    /// (byte-swapped) and its MultiPCM's samples.
+    pub fn second_sound_board(&self) -> Option<(Vec<u8>, Vec<u8>)> {
+        let program = self.region16be(Role::Audio2Cpu);
+        (!program.is_empty()).then(|| (program, self.multipcm(Role::MultiPcm2)))
+    }
+
     /// A MultiPCM's sample ROMs on the original Model 2 sound board
     /// ([`Role::MultiPcmA`], [`Role::MultiPcmB`]), in manifest order, each
     /// in its own 2 MB socket: a 1 MB chip repeats through its socket.
@@ -2040,6 +2078,35 @@ mod tests {
             assert_eq!(s.iter().map(|f| f.size).sum::<usize>(), 0x80_0000, "{}", g.id);
             assert!(s[0].name.ends_with(".31") && s[3].name.ends_with(".37"), "{}", g.id);
         }
+    }
+
+    /// The original Model 2's sound board has two sockets for its 68000's
+    /// ROMs, at 0 and 0x80000; one chip alone repeats through both.
+    #[test]
+    fn model2_sound_program_has_two_sockets() {
+        let game = |id| games::find(id).unwrap().clone();
+        for id in ["vcop", "vcopa", "daytona", "daytonas", "daytonase", "dayton93", "desert"] {
+            let g: &'static Game = Box::leak(Box::new(game(id)));
+            let chips = g.files.iter().map(|f| vec![f.name.as_bytes()[f.name.len() - 1]; f.size]).collect();
+            let set = RomSet::from_chips(g, chips, false).unwrap();
+            let program = set.sound_program();
+            assert_eq!(program.len(), 0x10_0000, "{id}");
+            let second = if id == "desert" { b'7' } else { b'8' };
+            assert!(program[..0x8_0000].iter().all(|&b| b == b'7'), "{id}: the first socket");
+            assert!(program[0x8_0000..].iter().all(|&b| b == second), "{id}: the second socket");
+        }
+    }
+
+    #[test]
+    fn manxtt_deluxe_has_a_second_sound_board() {
+        let set = |g: &'static Game| {
+            let chips = g.files.iter().map(|f| vec![f.name.as_bytes()[f.name.len() - 1]; f.size]).collect();
+            RomSet::from_chips(g, chips, false).unwrap()
+        };
+        let (program, samples) = set(games::find("manxtt").unwrap()).second_sound_board().expect("deluxe");
+        assert_eq!((program.len(), samples.len()), (0x2_0000, 0x20_0000));
+        assert!(set(games::find("manxttc").unwrap()).second_sound_board().is_none(), "the twin");
+        assert!(set(games::find("srallyc").unwrap()).second_sound_board().is_none());
     }
 
     #[test]

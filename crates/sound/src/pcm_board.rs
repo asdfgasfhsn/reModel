@@ -6,7 +6,8 @@
 //!
 //! | address | device |
 //! |---|---|
-//! | `000000-0FFFFF` | program ROM (the 128 KB chip, mirrored) |
+//! | `000000-07FFFF` | first program socket: the program (the 128 KB chip, mirrored) |
+//! | `080000-0FFFFF` | second socket: music sequences (`vcop`, `daytona`; `desert` has no second chip and reads its first) |
 //! | `C00001` | an input: bit 0 picks a velocity curve (unknown source; reads `FF`) |
 //! | `C10001` | latch the program steps through `1, 2, 4 ... 80` (LEDs; ignored) |
 //! | `C20001` / `C20003` | UART data / control and status (8251-like) |
@@ -190,8 +191,9 @@ pub struct PcmBoard {
 }
 
 impl PcmBoard {
-    /// The board from the 68000's big-endian view of its program and the
-    /// two MultiPCMs' sample ROMs (each its chips concatenated).
+    /// The board from the 68000's big-endian view of its two program
+    /// sockets (`romset::RomSet::sound_program`; a shorter image repeats
+    /// through the first megabyte) and the two MultiPCMs' sample ROMs (each its chips concatenated).
     pub fn new(rom: Vec<u8>, samples_a: Vec<u8>, samples_b: Vec<u8>) -> Self {
         let words = rom.len() / 2;
         let mut bus = Bus {

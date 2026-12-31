@@ -26,8 +26,8 @@ use crate::{AnalogInput, Board, Controls, Game, PadAxis, PadButton, Role, Shifte
 /// are the TGP's lookup tables (three pairs, `.45/.46` holding floats). The zip also holds the older program
 /// revision `b` (`epr-17888b.12`, `epr-17889b.13`), `ic12.bin`/`ic13.bin`
 /// (`b`'s program under other names) and `mpr-16310.15`, `-16311.16`,
-/// `-16312.14`, ramps that no program here reads (the rasteriser's own
-/// tables, unconfirmed); none is used.
+/// `-16312.14`, a reciprocal table that no program here reads (presumably
+/// the video board's, unconfirmed: docs/hw/model2a.md); none is used.
 pub static SRALLYC: Game = Game {
     id: "srallyc",
     title: "Sega Rally Championship",

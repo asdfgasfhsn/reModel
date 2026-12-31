@@ -29,7 +29,7 @@ fn frame_to_sample(frame: u64) -> u64 {
 /// Render `tx` through a freshly reset board. `seconds` = total length
 /// (default: until 3 s after the last byte).
 pub fn render(roms: &RomSet, tx: &[(u64, u8)], seconds: Option<f64>, wav: &Path) -> Result<(), String> {
-    let prog = roms.region16be(Role::AudioCpu);
+    let prog = roms.sound_program();
     let samples = roms.region16be(Role::Samples);
     if prog.is_empty() {
         return Err(format!("{}: no sound program in the manifest", roms.game.id));
@@ -132,6 +132,11 @@ pub fn render(roms: &RomSet, tx: &[(u64, u8)], seconds: Option<f64>, wav: &Path)
         println!("  {} {a:#08x} at PC {pc:#08x}", if w { "write" } else { "read " });
     }
 
+    if let Some((program, samples)) = roms.second_sound_board() {
+        add_second_board(sound::PcmBoard::new(program, samples, Vec::new()), tx, &mut out, wav);
+        // The level report is of the two together.
+        profile = out.chunks(2 * chunk as usize).map(|c| c.iter().map(|&v| (v as f64) * (v as f64)).sum()).collect();
+    }
     report_level(&out, &profile, chunk);
 
     if let Some(log) = &b.scsp.key_log {
@@ -161,6 +166,44 @@ pub fn render(roms: &RomSet, tx: &[(u64, u8)], seconds: Option<f64>, wav: &Path)
         println!("key trace     {} events to {}", log.len(), path.display());
     }
     write_wav(wav, &out)
+}
+
+/// Run a cabinet's second sound board over the same `tx` and add it into
+/// `out` at [`model2::audio::SECOND_BOARD_DB`]. With `REMODEL_SOUND_TRACE`
+/// set, its key-ons go to `<wav>.board2.keys.txt`.
+fn add_second_board(mut board: sound::PcmBoard, tx: &[(u64, u8)], out: &mut [i16], wav: &Path) {
+    let trace = std::env::var_os("REMODEL_SOUND_TRACE").is_some();
+    if trace {
+        board.bus.pcm[0].key_log = Some(Vec::new());
+    }
+    let gain = 10f32.powf(model2::audio::SECOND_BOARD_DB / 20.0);
+    let (mut next, mut own) = (0, Vec::new());
+    for (i, chunk) in out.chunks_mut(2 * 1024).enumerate() {
+        while next < tx.len() && frame_to_sample(tx[next].0) <= i as u64 * 1024 {
+            board.midi_in(tx[next].1);
+            next += 1;
+        }
+        own.clear();
+        board.run(chunk.len() / 2, &mut own);
+        for (o, &s) in chunk.iter_mut().zip(&own) {
+            *o = (*o as f32 + s as f32 * gain).round().clamp(-32768.0, 32767.0) as i16;
+        }
+    }
+    let s = &board.bus.stats;
+    println!(
+        "second board  {} bytes received, {} key-ons, {} unmapped reads, {} unmapped writes",
+        s.rx_bytes, board.bus.pcm[0].stats.key_ons, s.unmapped_reads, s.unmapped_writes
+    );
+    if let Some(log) = &board.bus.pcm[0].key_log {
+        let lines: String = log
+            .iter()
+            .map(|&(t, v, r, bank)| {
+                let regs: Vec<String> = r.iter().map(|b| format!("{b:02x}")).collect();
+                format!("{:9.4} {v:2} s{:3} b{bank} {}\n", t as f64 / SAMPLE_RATE as f64, r[1], regs.join(" "))
+            })
+            .collect();
+        let _ = std::fs::write(wav.with_extension("board2.keys.txt"), lines);
+    }
 }
 
 /// Peak, RMS and clipping of `out`, and RMS per 5-second window from the

@@ -307,3 +307,52 @@ mod view_tests {
         assert!(with.contains(&"daytona") && with.contains(&"desert"), "{with:?}");
     }
 }
+
+#[cfg(test)]
+mod unknown_chip_tests {
+    use super::*;
+
+    /// A chip that is loaded for nothing (the unknown role) has its reason in
+    /// a comment beside it: on its line, or above it (one comment may head
+    /// several such chips in a row). Find out what the chip is, or write down
+    /// what is known and why it has no role.
+    #[test]
+    fn every_unknown_chip_has_a_written_reason() {
+        let unknown = "Role::Unknown";
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/games");
+        let (mut explained_lines, mut bare) = (Vec::new(), Vec::new());
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            // mod.rs declares no chips, and holds this test.
+            if path.extension().is_none_or(|e| e != "rs") || path.ends_with("mod.rs") {
+                continue;
+            }
+            let mut reason = false;
+            for (n, line) in std::fs::read_to_string(&path).unwrap().lines().enumerate() {
+                let line = line.trim();
+                if line.starts_with("//") {
+                    reason = true;
+                } else if !line.contains(unknown) {
+                    reason = false;
+                } else if reason || line.contains("//") {
+                    explained_lines.push(line.to_string());
+                } else {
+                    bare.push(format!("{}:{}: {line}", path.display(), n + 1));
+                }
+            }
+        }
+        assert!(bare.is_empty(), "say why beside each chip with no role:\n{}", bare.join("\n"));
+        // A chip the lines above missed (declared some other way) fails too.
+        for g in ALL {
+            for f in g.files.iter().filter(|f| f.role == Role::Unknown) {
+                let name = format!("\"{}\"", f.name);
+                assert!(
+                    explained_lines.iter().any(|l| l.contains(&name)),
+                    "{}: {} has no written reason",
+                    g.id,
+                    f.name
+                );
+            }
+        }
+    }
+}

@@ -92,9 +92,14 @@ bezel). The second game on the original Model 2 board
   second the effects and voices with bank 1. The first MultiPCM's ROMs are
   two 1 MB chips in 2 MB sockets ([`multipcm.md`](../hw/multipcm.md),
   "Sockets"): packed back to back, bank 2 read past their end and the
-  music's banked instruments were silent. `epr-17171.8` is *unknown* (as
-  `daytona`'s `.8`: the model maps nothing to it, and the sound program
-  runs with no unmapped access). *Unconfirmed:*
+  music's banked instruments were silent.
+  - *Confirmed* (issue #60): `epr-17171.8` is the second program chip, at
+    68000 `0x80000` ([`model2.md`](../hw/model2.md) §5). It holds the
+    sequences of music tunes `08`-`10` (`ae 1f 08` to `ae 1f 10`),
+    including stage 2's (`0c`). Without it that stage had no sound at all:
+    the sequencer read the first chip's code as notes and, depending on
+    when the game's next command arrived, crashed the sound CPU.
+  *Unconfirmed:*
   checked by the key-ons and levels, not by ear against a cabinet.
 - *Confirmed (by running it):* the idle loop is the wait for the next
   frame at `0x9124`-`0x9137`, a poll of the video status's frame bit
@@ -119,6 +124,12 @@ bezel). The second game on the original Model 2 board
   that read the sight's circle off each rendered frame and aimed at it (not
   in the tree) got through the first areas of stage 1 and kept the game
   progressing across continues; a blind sweep of aims does not.
+
+## Sample ROM `mpr-17175.5` (2026-12-31)
+
+- *Confirmed (by running it):* the second MultiPCM's second chip is read
+  in stage 2 and stage 3 play, with the second sound program chip
+  (`epr-17171.8`, issue #60) in place. No run was listened to.
 
 ## Frame rate (30 Hz mode)
 

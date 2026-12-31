@@ -126,6 +126,19 @@ parent is supported; the clone isn't listed.
   sound commands (18 bytes in its first 70 s); play sends many.
   *Unconfirmed:* by ear.
 
+## The fourth polygon pair (2026-12-31)
+
+`mpr-21267.tp6`/`21271.tp7` are read late in a game. *Confirmed (by
+running it):* with the fighters held (`poke=0x532a74:3:b`) and the shot
+button rapid, a run goes on through stages 1-7 and into a second round
+(the HUD's `2 : 1` to `2 : 4`). The pair read nothing up to frame 56,000
+(partway through stage 7) and 18,522 bytes between frames 56,000 and
+84,000; nothing in the 16,000 or so frames after that. *Unconfirmed:*
+which scene draws it, and so whether those models come out whole (the
+snapshots, 4,000 frames apart, looked right but may not show them). To
+pin it down, repeat that stretch from a save state with snapshots every
+few hundred frames.
+
 ## Wide views: text and tables with the HUD at the edges
 
 *Confirmed (by eye at 21:9, every 150 frames of an attract and a played run of 6,212

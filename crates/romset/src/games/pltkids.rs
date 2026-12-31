@@ -12,7 +12,7 @@ use crate::{Board, Controls, Game, PadButton, Protection, ProtectionInterface, P
 /// chip low (the other way round the 3D draws in flat colours); the sound
 /// program `.sd0` and the samples `.sd1` to `.sd4` in order (their data
 /// runs on across each chip's end). The 2A clone's chips in the zip
-/// (`.pr0/.pr1`, the TGP tables and the ramps) are unused.
+/// (`.pr0/.pr1`, the TGP tables and the reciprocal table) are unused.
 pub static PLTKIDS: Game = Game {
     id: "pltkids",
     title: "Pilot Kids",

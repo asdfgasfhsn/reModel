@@ -97,6 +97,24 @@ first game here to check the **keyed protection device** (below).
   `input_lag` is 0 and `run_ahead_max` 1, as `schamp`'s and `lastbrnx`'s
   are set where one control lags and the main one doesn't.
 
+## Where the later polygon pairs are used (2026-12-31)
+
+All four pairs are used. *Confirmed (by running it):* the mission is the
+word at `0x51F49C` (0-2), the stage `0x51F4A0` (0-3), the scene
+`0x51F4A4`; the scene records hang off the table at `0xE9A70` (stage x 3
++ mission; 40 bytes a scene, 22 to 48 scenes a stage). With the three
+held by `poke=`, scene by scene, the later pairs are read and the
+pictures show whole models (cutscenes and fights):
+
+| Pair | Mission / stage: scenes |
+|---|---|
+| `mpr-20801.18`/`20805.22` | 1/1: 30, 31; 1/2: 7; 1/3: 9, 11, 14-18; 1/4: 40; 2/2: 7, 8; 2/3: 13-17; 2/4: 13, 17, 36; 3/3: 17, 23, 24; 3/4: 40 |
+| `mpr-20802.19`/`20806.23` | 1/1: 23, 25, 26; 1/2: 28-30; 1/4: 36; 2/1: 17, 19, 20; 2/2: 28, 30; 2/3: 22, 24; 2/4: 32, 47; 3/1: 21-24; 3/2: 28-30; 3/4: 36 |
+
+Mission and stage count from 1 here, scenes from 0 as in memory; only
+scenes where a run read more than 1,000 bytes of the pair are listed, and
+a held scene can run on into the next.
+
 ## Clones
 
 `dynamcop.zip` also holds its clones' program chips:

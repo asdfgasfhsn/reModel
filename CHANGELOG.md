@@ -32,6 +32,14 @@ A test build for light guns, with the changes since 0.30.1. Both new settings ar
 - The crosshair no longer sits in the middle of the light gun games when a controller is only plugged in.
 - Two controllers seated on the Players screen each get their own numbered crosshair in Virtua Cop, Virtua Cop 2 and The House of the Dead.
 
+## 0.30.2 (2026-12-31): missing sound in Virtua Cop, Daytona USA and Manx TT
+
+- Virtua Cop now has sound in stage 2. It used to go completely silent there, and could stay silent until you restarted the game. (#60)
+- Daytona USA has its missing music: the Expert race and finish, and the name entry screen on every course.
+- Manx TT Superbike (deluxe) has the sounds it was missing: your bike's engine, and hitting or scraping the walls.
+
+These sounds were on chips that reModel wasn't reading. A check of every game's chips found no others like them. Saves from 0.30.1 still load; a Virtua Cop save made after the sound had gone stays silent until you restart the game.
+
 ## 0.30.1 (2026-12-30): bezels on taller screens
 
 - In windows taller than 16:9, such as a MacBook's, bezels now stand on the bottom edge with the glow above them, and the reModel and driving cabinets are drawn bigger there.

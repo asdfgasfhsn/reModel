@@ -3157,7 +3157,7 @@ fn cmd_sound_disasm(o: &Opts, roms: &RomSet) -> ExitCode {
         return ExitCode::FAILURE;
     };
     let count = args.get(2).and_then(|s| parse_num(s)).unwrap_or(32);
-    let rom = roms.region16be(romset::Role::AudioCpu);
+    let rom = roms.sound_program();
     // The original Model 2's sound 68000 runs its program from 0.
     let base = if roms.game.board == romset::Board::Model2 { 0 } else { 0x60_0000 };
     let fetch = |a: u32| {

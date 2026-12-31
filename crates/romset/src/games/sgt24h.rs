@@ -68,6 +68,8 @@ pub static SGT24H: Game = Game {
         rom("mpr-19151.21", 0x400000, "cc5c2d9ab8a01f52e66969464f53ae3cefca6a09", Role::Polygons),
         rom("mpr-19154.32", 0x400000, "b9812c4f3042f95febc96bcdd46e3b0724ad4b4f", Role::Samples),
         rom("epr-19157.31", 0x80000, "439e784081329db2fe03419681150f3216f4ccff", Role::AudioCpu),
+        // Unknown role: a Z80 program (header "837-10074"), most likely the
+        // link board's; no CPU here runs it (docs/games/sgt24h.md).
         rom("epr-18643a.7", 0x20000, "8182e05a2ffebd590a936c1359c81e60caa79c2a", Role::Unknown),
     ],
 };

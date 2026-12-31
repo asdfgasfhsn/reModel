@@ -17,10 +17,9 @@ use crate::{AnalogInput, Board, Controls, Game, KeyRamp, PadAxis, PadButton, Rol
 /// at the start line until a runaway speed hung the i960
 /// (docs/games/manxtt.md). Samples `.31 .32 .36 .37` back to back, the
 /// sound program `epr-18824a.30`, by analogy with `srallyc` (not yet
-/// checked against the sound program's table or by ear). `epr-18742.7`
-/// (a byte-swapped 68000 program by its vectors) and `mpr-18743.32` are
-/// only in the deluxe set and nothing in a run reads them: presumably a
-/// second sound board of that cabinet, *unconfirmed*, not modelled.
+/// checked against the sound program's table or by ear). `epr-18742.7` and
+/// `mpr-18743.32`, only in the deluxe set, are its second sound board (the
+/// original Model 2's design): the program and its MultiPCM samples.
 pub static MANXTT: Game = Game {
     id: "manxtt",
     title: "Manx TT Superbike",
@@ -89,8 +88,8 @@ pub static MANXTT: Game = Game {
         rom("opr-14746.62", 0x20000, "34e047a93459406c22acf4c25089d1a4955f94ca", Role::CoproData),
         rom("opr-14747.63", 0x20000, "7d7ec300eeb9a8de1590011e37108688c092f329", Role::CoproData),
         rom("epr-18824a.30", 0x40000, "27aa0477dc325162766d459ffe95b61ee65dd28f", Role::AudioCpu),
-        rom("epr-18742.7", 0x20000, "939b0f2413ae3c11fac11b49ab8b0de2c5e35e61", Role::Unknown),
-        rom("mpr-18743.32", 0x200000, "8437cddc4c4d729e886a5ab076885a54bb7a30d0", Role::Unknown),
+        rom("epr-18742.7", 0x20000, "939b0f2413ae3c11fac11b49ab8b0de2c5e35e61", Role::Audio2Cpu),
+        rom("mpr-18743.32", 0x200000, "8437cddc4c4d729e886a5ab076885a54bb7a30d0", Role::MultiPcm2),
     ],
 };
 
