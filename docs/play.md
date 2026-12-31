@@ -2828,7 +2828,8 @@ Who plays, whatever the game. The rules are in `crates/play/src/players.rs`
   game pauses under a box saying whose. If it comes back, the box says so and
   the game stays paused until **Resume**. Another controller takes the place by
   its joining press (the two shoulder buttons held, Space for the keyboard, a
-  gun's fire button, a wheel's button); **Players** opens the page; **Play on
+  gun's fire button, a wheel's button); a button held as the box closes is not
+  the game's until let go; **Players** opens the page; **Play on
   without player N** goes on with the place empty (with nobody left, every
   device plays). Focus starts on Players, and no press counts for the first
   second. Under a menu or photo mode the box waits until that is closed. A
@@ -2867,12 +2868,15 @@ Who plays, whatever the game. The rules are in `crates/play/src/players.rs`
 
 **Ways in.** The pause panel's **Players** row (second, under Resume; Back
 returns to it with the game still paused), the **Players** row on a game's page,
-**Play together** on a game's page, and the box over a lost controller. On a
+**Play together** on a game's page, and the box over a lost controller. Play
+together asks who plays: with nobody set the page opens setting. The other ways
+show it as it is. On a
 card, **Buttons** (**Wheel and pedals** for a wheel in a driving game) opens
 Controls on that device's tab, and Back returns to the card.
 
 **Notes.** A controller connected while reModel runs, and nobody's, is named
-once: in the launcher with a **Players** button (Ctrl+Z, or View on the home
+once (several at once: one note after another, eight seconds apart; a wheel
+not set up yet is told of as that instead): in the launcher with a **Players** button (Ctrl+Z, or View on the home
 screen where View has nothing else to do), in a game by a
 corner notice (not in a one player game with just you). A game that starts with
 players set or kept says who plays ("Player 1: mouse and keyboard.

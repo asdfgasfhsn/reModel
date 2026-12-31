@@ -672,6 +672,8 @@ impl PlayersScreen {
             }
             Event::Button(_) if seats.setting() => {
                 seats.end_setting();
+                // (Done: what is set again from here goes back to it.)
+                self.opened_setting = false;
                 done = true;
             }
             Event::Button(_) => return Some(Outcome::Go(self.goes.clone())),
@@ -1003,6 +1005,23 @@ mod tests {
         assert_eq!(r.hold(1), Some(1));
         assert_eq!(r.seated(&[P1, P2]), [Some(1), Some(0)]);
         assert!(r.says("Everyone is in."));
+    }
+
+    /// Back leaves only from the setting the page was opened in.
+    #[test]
+    fn back_from_set_again_returns_to_the_setup() {
+        let mut r = Rig::new("vcop2", 0);
+        r.pad(1, "Pad one");
+        // As Play together opens it.
+        r.seats.start_setting();
+        r.s.opened_setting = true;
+        r.settle();
+        assert_eq!(r.hold(1), Some(0));
+        assert!(r.act(kit_seats::GO).is_none(), "Done");
+        r.act(kit_seats::SECOND);
+        assert!(r.state() == State::Setting);
+        assert!(r.press(Nav::Back).is_none(), "the page stays");
+        assert_eq!(r.seated(&[P1]), [Some(0)]);
     }
 
     #[test]

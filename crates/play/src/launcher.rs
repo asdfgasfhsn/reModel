@@ -120,6 +120,8 @@ pub enum Action {
     Players {
         set: String,
         link: Option<usize>,
+        /// Play together: with nobody set it opens setting.
+        asks: bool,
     },
     /// Host a network link session of `set` (the player makes the lobby's socket).
     NetHost {
@@ -263,8 +265,10 @@ pub(crate) enum Click {
     Play,
     /// A version chosen in the page's list.
     SetVersion(&'static romset::Game),
-    /// Open the Players screen for the chosen version (one cabinet).
+    /// Open the Players screen for the chosen version (one cabinet), as it is.
     Players,
+    /// The same from Play together, which asks who plays.
+    PlayTogether,
     /// Open it for this many machines on this screen: Start plays.
     Together(usize),
     NetHost,
@@ -1037,6 +1041,12 @@ impl Launcher {
         self.newcomer_said = false;
     }
 
+    /// Who the note up names.
+    #[cfg(test)]
+    pub(crate) fn told_of(&self) -> Option<&str> {
+        self.newcomer().map(|n| n.text.as_str())
+    }
+
     /// The note while it lasts.
     fn newcomer(&self) -> Option<&crate::kit::Toast> {
         let live = |n: &&(crate::kit::Toast, Instant)| n.1.elapsed().as_secs_f64() < n.0.life();
@@ -1201,11 +1211,14 @@ impl Launcher {
                 self.open_page(page::Level::Main);
             }
             Click::SetVersion(g) => self.choose_version(g, actions),
-            Click::Players => {
+            Click::Players | Click::PlayTogether => {
                 self.newcomer = None;
-                actions.extend(set.map(|set| Action::Players { set, link: None }));
+                let asks = matches!(click, Click::PlayTogether);
+                actions.extend(set.map(|set| Action::Players { set, link: None, asks }));
             }
-            Click::Together(players) => actions.extend(set.map(|set| Action::Players { set, link: Some(players) })),
+            Click::Together(players) => {
+                actions.extend(set.map(|set| Action::Players { set, link: Some(players), asks: true }));
+            }
             Click::NetHost => actions.extend(set.map(|set| Action::NetHost { set })),
             Click::NetJoin => actions.extend(set.map(|set| Action::NetJoin { set })),
             Click::NetJoinHosted => {

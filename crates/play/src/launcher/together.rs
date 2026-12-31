@@ -192,7 +192,7 @@ impl Launcher {
             Target::Cabinet(card) => {
                 self.select(card);
                 self.filter_gives_way();
-                self.apply(Click::Players, view, actions);
+                self.apply(Click::PlayTogether, view, actions);
             }
         }
     }

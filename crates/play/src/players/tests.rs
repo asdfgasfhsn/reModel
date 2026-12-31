@@ -1187,27 +1187,24 @@ fn the_start_line_says_who_plays_unless_it_is_just_you() {
     assert_eq!(m.start_line(&c), None, "the box says it");
 }
 
-/// A pad seen twice (beside a virtual one) is told of once, and one moved to
-/// another port not at all.
 #[test]
-fn a_doubled_pad_is_one_note_and_a_moved_one_none() {
+fn controllers_are_told_of_one_at_a_time_and_a_moved_one_not_again() {
     let mut m = with(&[(1, "a", 1)]);
     m.settle_arrivals();
     let now = Instant::now();
-    let later = |ms| now + std::time::Duration::from_millis(ms);
+    let later = |s| now + std::time::Duration::from_secs(s);
     plug(&mut m, 2, "b", 2);
     plug(&mut m, 3, "virtual", 3);
     assert_eq!(m.arrivals(now).len(), 1);
-    plug(&mut m, 4, "c", 4);
-    assert_eq!(m.arrivals(later(400)).len(), 0, "within a second of it");
-    plug(&mut m, 5, "d", 5);
-    assert_eq!(m.arrivals(later(3000)).len(), 1);
+    assert_eq!(m.arrivals(later(2)).len(), 0, "the first has its time");
+    assert_eq!(m.arrivals(later(9)).len(), 1, "then the second");
+    assert!(!m.has_arrivals());
     m.unplug(2);
     plug(&mut m, 6, "b", 9);
-    assert_eq!(m.arrivals(later(6000)).len(), 0, "the same one, on another port");
+    assert_eq!(m.arrivals(later(20)).len(), 0, "the same one, on another port");
     // A second of a model, beside the first, is news.
-    plug(&mut m, 7, "d", 11);
-    assert_eq!(m.arrivals(later(9000)).len(), 1);
+    plug(&mut m, 7, "virtual", 11);
+    assert_eq!(m.arrivals(later(30)).len(), 1);
 }
 
 /// A gun read as a named device that fires by an axis joins by Start held.

@@ -3178,6 +3178,7 @@ impl Play {
     fn lost_answer(&mut self, answer: lost::Answer) {
         let Some(lost) = self.lost.take() else { return };
         self.hold_back_inputs();
+        self.joy.keep_down();
         match answer {
             lost::Answer::Players => {
                 self.set_menu(true);
@@ -3201,20 +3202,21 @@ impl Play {
             return;
         }
         if self.players.is_some() || self.players_held.is_some() {
-            self.who.arrivals(Instant::now());
+            self.who.settle_arrivals();
             return;
         }
         // (Under Settings or photo mode it waits.)
         if self.photo.is_some() || self.launcher.open && self.menu.open {
             return;
         }
-        let new = self.who.arrivals(Instant::now());
-        let devices = if new.iter().any(|d| d.named) { self.joy.devices(None) } else { Vec::new() };
-        let not_set_up = |id: gilrs::GamepadId| {
-            let own = devices.iter().find(|d| self.joy.id_of(d.key) == Some(id.into()));
+        // (Before one is picked: a wheel not set up takes nobody's turn.)
+        let (joy, devices) = (&self.joy, std::cell::OnceCell::new());
+        self.who.pass_over(|id| {
+            let devices: &Vec<_> = devices.get_or_init(|| joy.devices(None));
+            let own = devices.iter().find(|d| joy.id_of(d.key) == Some(id.into()));
             own.is_some_and(|d| d.setup == joy::Setup::NotSetUp)
-        };
-        for d in new.into_iter().filter(|d| !(d.named && not_set_up(d.id))) {
+        });
+        for d in self.who.arrivals(Instant::now()) {
             if self.launcher.open {
                 self.launcher.new_controller(&d.name);
             } else if self.session.as_ref().is_some_and(|s| !s.preview) {
@@ -8615,7 +8617,7 @@ impl Play {
                         self.settings.save();
                     }
                 }
-                launcher::Action::Players { set, link } => self.open_players(&set, link),
+                launcher::Action::Players { set, link, asks } => self.open_players(&set, link, asks),
                 launcher::Action::NetHost { set } => self.net_lobby(&set, true),
                 launcher::Action::NetJoin { set } => self.net_lobby(&set, false),
                 launcher::Action::NetJoinAt { set, addr } => self.net_lobby_for(&set, None, Some(addr)),
@@ -8674,7 +8676,7 @@ impl Play {
 
     /// Open the Players screen for `set` from the launcher: one cabinet (`link` None), or this
     /// many machines on this screen; its Start plays.
-    fn open_players(&mut self, set: &str, link: Option<usize>) {
+    fn open_players(&mut self, set: &str, link: Option<usize>, asks: bool) {
         let Ok(game) = romset::games::find(set) else { return };
         let goes = match link {
             Some(n) => launcher::PlayersGoes::Link(set.to_string(), n),
@@ -8684,7 +8686,7 @@ impl Play {
         // Play together asks who plays: just you opens setting, its places
         // waiting.
         let seating = self.players_seating();
-        if let Some(screen) = self.players.as_mut().filter(|_| !self.who.is_set(&seating.ctx())) {
+        if let Some(screen) = self.players.as_mut().filter(|_| asks && !self.who.is_set(&seating.ctx())) {
             self.who.start_setting();
             screen.opened_setting = true;
         }
@@ -9360,8 +9362,11 @@ impl Play {
                         actions.push(launcher::Action::CloseSettings);
                     }
                     menu::Action::Bindings => changed = true,
-                    menu::Action::Players => actions
-                        .extend(selected.map(|g| launcher::Action::Players { set: g.id.to_string(), link: None })),
+                    menu::Action::Players => actions.extend(selected.map(|g| launcher::Action::Players {
+                        set: g.id.to_string(),
+                        link: None,
+                        asks: false,
+                    })),
                     menu::Action::Quit => actions.push(launcher::Action::Quit),
                     menu::Action::TestRumble(gain) => rumble_test = Some(gain),
                     menu::Action::Cabinet(id, n) => cabinet = Some((id, n)),
@@ -12615,7 +12620,7 @@ mod menu_close_tests {
     #[test]
     fn the_players_screen_keeps_its_games_controls() {
         let mut r = Rig::new();
-        r.play.open_players("vcop2", None);
+        r.play.open_players("vcop2", None, true);
         r.frame(None);
         let game = romset::games::find("vcop2").unwrap();
         assert!(r.play.screen_bindings(game).is_some());
@@ -12635,7 +12640,7 @@ mod menu_close_tests {
                     r.play.set_menu(true);
                     r.frame(None);
                 }
-                r.play.open_players("vcop2", None);
+                r.play.open_players("vcop2", None, true);
                 r.play.open_buttons(tab);
                 assert!(r.play.players.is_none() && r.play.menu.on_settings());
                 r.frame(None);
@@ -12659,7 +12664,7 @@ mod menu_close_tests {
         let mut r = Rig::new();
         r.play.launcher.open = false;
         r.play.set_menu(true);
-        r.play.open_players("vcop2", None);
+        r.play.open_players("vcop2", None, true);
         r.play.open_buttons(pages::controls::DeviceTab::Pad);
         r.play.set_menu(false);
         r.play.return_from_buttons();
@@ -12672,7 +12677,7 @@ mod menu_close_tests {
     fn the_players_page_goes_with_the_menu_under_it() {
         let mut r = Rig::new();
         r.play.set_menu(true);
-        r.play.open_players("vcop2", None);
+        r.play.open_players("vcop2", None, true);
         r.play.who.start_setting();
         r.play.set_menu(false);
         assert!(r.play.players.is_none() && !r.play.who.setting());
@@ -13915,7 +13920,7 @@ mod lost_controller_tests {
         let Some(mut p) = running("vf2", &[], |_| {}) else { return };
         p.leave_game();
         p.launcher.open = true;
-        p.open_players("vf2", None);
+        p.open_players("vf2", None, true);
         assert!(p.who.setting());
         assert_eq!(p.players.as_ref().map(|s| s.n), Some(2), "two places waiting");
     }
@@ -13949,6 +13954,132 @@ mod lost_controller_tests {
         hears(&mut p, 5, PadEv::Down(B::LeftTrigger), true, Duration::ZERO);
         hears(&mut p, 5, PadEv::Down(B::South), true, Duration::ZERO);
         assert_eq!(answers(&mut p, &ctx), Some(lost::Answer::Players));
+    }
+
+    /// Controllers 1 and 2 playing, the page up with setting under way.
+    fn set_again() -> Option<Play> {
+        let mut p = running("vf2", &[1, 2], |_| {})?;
+        p.set_menu(true);
+        p.open_players_in_game();
+        p.who.start_setting();
+        Some(p)
+    }
+
+    #[test]
+    fn a_controller_unplugged_while_setting_is_gone_after_back() {
+        let Some(mut p) = set_again() else { return };
+        hear(&mut p, 2, PadEv::Gone);
+        p.set_menu(false);
+        p.watch_players(Instant::now());
+        assert_eq!(gone(&p), Some(vec![1]));
+    }
+
+    #[test]
+    fn a_controller_that_returns_while_setting_is_there_after_back() {
+        let Some(mut p) = running("vf2", &[1, 2], |_| {}) else { return };
+        hear(&mut p, 2, PadEv::Gone);
+        p.lost_answer(lost::Answer::Players);
+        p.who.start_setting();
+        hear(&mut p, 2, PadEv::Here);
+        p.set_menu(false);
+        p.watch_players(Instant::now());
+        assert!(p.lost.is_none(), "it is back: {:?}", gone(&p));
+    }
+
+    #[test]
+    fn a_wheel_button_held_as_the_box_closes_is_not_the_games() {
+        use joy::source::{Seen, SrcEvent};
+        use romset::bindings::joy::{Element, JoyToken, Part};
+        let Some(mut p) = running("daytona", &[1], |_| {}) else { return };
+        let element = Element::button(0x120);
+        let seen = Seen {
+            id: 90,
+            name: "Sample wheel".into(),
+            usb: Some((0x1209, 77)),
+            place: None,
+            auto: joy::Class::Named,
+            values: vec![(element, 0.0)],
+            has: Vec::new(),
+        };
+        p.joy.event(SrcEvent::Connected(seen), Instant::now());
+        let device = p.joy.devices(None).iter().map(|d| d.key).find(|&k| p.joy.id_of(k) == Some(90)).unwrap();
+        let token = JoyToken { device, element, part: Part::Whole };
+        let value = |p: &mut Play, v| p.joy.event(SrcEvent::Value(90, element, v), Instant::now());
+        hear(&mut p, 1, PadEv::Gone);
+        value(&mut p, 1.0);
+        p.lost_answer(lost::Answer::Resume);
+        assert!(!p.joy.button(&token), "held over the answer");
+        value(&mut p, 0.0);
+        value(&mut p, 1.0);
+        assert!(p.joy.button(&token), "pressed afresh it is the game's");
+    }
+
+    #[test]
+    fn the_game_pages_row_opens_players_as_it_is() {
+        let Some(mut p) = running("vf2", &[], |_| {}) else { return };
+        p.leave_game();
+        p.launcher.open = true;
+        p.open_players("vf2", None, false);
+        assert!(p.players.is_some());
+        assert!(!p.who.setting(), "only Play together asks who plays");
+    }
+
+    /// The launcher up, no controller told of.
+    fn at_home() -> Option<Play> {
+        let mut p = running("vf2", &[], |_| {})?;
+        p.leave_game();
+        p.launcher.open = true;
+        p.who.settle_arrivals();
+        Some(p)
+    }
+
+    /// Controllers that come at the same moment; `named`: read as a wheel is.
+    fn arrive(play: &mut Play, pads: &[(usize, bool)]) {
+        for &(n, named) in pads {
+            let name = format!("Pad {n}");
+            let key = PadKey { uuid: name.clone(), name: name.clone(), serial: None, place: None };
+            play.fake_pads.push(Heard {
+                id: pad(n),
+                said: Some(PadEv::Here),
+                input: None,
+                named,
+                at: Instant::now(),
+                name,
+                vendor: None,
+                key: Some((key, "Wired".to_string())),
+            });
+        }
+        play.poll_pads();
+    }
+
+    #[test]
+    fn two_controllers_arriving_together_are_told_of_one_after_the_other() {
+        let Some(mut p) = at_home() else { return };
+        arrive(&mut p, &[(5, false), (6, false)]);
+        assert_eq!(p.launcher.told_of(), Some("Pad 5"));
+        p.poll_pads();
+        assert_eq!(p.launcher.told_of(), Some("Pad 5"), "it has its time");
+        p.who.age_note(Duration::from_secs(9));
+        p.poll_pads();
+        assert_eq!(p.launcher.told_of(), Some("Pad 6"));
+    }
+
+    #[test]
+    fn a_wheel_not_set_up_takes_nobodys_note() {
+        use joy::source::{Seen, SrcEvent};
+        let Some(mut p) = at_home() else { return };
+        let seen = Seen {
+            id: 90,
+            name: "Sample wheel".into(),
+            usb: Some((0x1209, 77)),
+            place: None,
+            auto: joy::Class::Named,
+            values: Vec::new(),
+            has: Vec::new(),
+        };
+        p.joy.event(SrcEvent::Connected(seen), Instant::now());
+        arrive(&mut p, &[(90, true), (6, false)]);
+        assert_eq!(p.launcher.told_of(), Some("Pad 6"));
     }
 
     /// One scenario after another on one game, which takes a while to start.

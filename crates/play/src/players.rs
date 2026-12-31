@@ -43,6 +43,9 @@ pub const MOUSE_HOLD: Duration = Duration::from_millis(100);
 /// A mouse still for this long begins its travel anew.
 pub const MOUSE_STILL: Duration = Duration::from_millis(250);
 
+/// The longest a note of a new controller stays up: the next waits it out.
+const NOTE_GAP: Duration = Duration::from_secs(8);
+
 /// How long both shoulder buttons are held together to join.
 pub const SHOULDERS_HOLD: Duration = Duration::from_millis(250);
 /// Two controllers reporting one press this close together are one controller
@@ -357,22 +360,35 @@ impl<I: Copy + PartialEq> Players<I> {
         !self.arrived.is_empty()
     }
 
-    /// The new controllers, each told of once: never one that is a player's,
-    /// set or kept, and never one already unplugged again.
+    /// As if the last note had been said `by` ago.
+    #[cfg(test)]
+    pub fn age_note(&mut self, by: Duration) {
+        self.noted = self.noted.and_then(|t| t.checked_sub(by));
+    }
+
+    /// Drop the new named devices that `skip` says are told of otherwise (a
+    /// wheel not set up yet).
+    pub fn pass_over(&mut self, mut skip: impl FnMut(I) -> bool) {
+        let live = &self.live;
+        self.arrived.retain(|&id| !(live.iter().any(|l| l.id == id && l.named) && skip(id)));
+    }
+
+    /// The next new controller, each told of once: never one that is a
+    /// player's, set or kept, and never one already unplugged again. Those
+    /// that came with it wait until its note has had its time.
     pub fn arrivals(&mut self, now: Instant) -> Vec<Device<I>> {
-        let arrived = std::mem::take(&mut self.arrived);
         let theirs: Vec<I> = self.alts().filter_map(|a| a.id).collect();
-        let new = |d: &Device<I>| arrived.contains(&d.id) && !theirs.contains(&d.id);
-        let mut out: Vec<Device<I>> = self.connected().into_iter().filter(new).collect();
-        // (A pad seen twice comes as two at once: one note.)
-        if self.noted.is_some_and(|t| now.saturating_duration_since(t) < Duration::from_secs(1)) {
-            out.clear();
+        let live = &self.live;
+        self.arrived.retain(|id| !theirs.contains(id) && live.iter().any(|l| l.id == *id));
+        if self.noted.is_some_and(|t| now.saturating_duration_since(t) < NOTE_GAP) {
+            return Vec::new();
         }
-        out.truncate(1);
-        if !out.is_empty() {
+        let next = self.connected().into_iter().find(|d| self.arrived.contains(&d.id));
+        if let Some(d) = &next {
+            self.arrived.retain(|&id| id != d.id);
             self.noted = Some(now);
         }
-        out
+        next.into_iter().collect()
     }
 
     /// What a game says of a new controller, if it is worth saying: with one
@@ -436,7 +452,10 @@ impl<I: Copy + PartialEq> Players<I> {
     }
 
     fn lineups(&mut self) -> impl Iterator<Item = &mut Lineup<I>> {
-        self.session.iter_mut().chain(self.kinds.iter_mut().map(|k| &mut k.1)).chain(self.every.iter_mut())
+        // (And what Back would put back: a controller comes and goes for it too.)
+        let back = self.setting.iter_mut().flat_map(|s| s.0.iter_mut());
+        let kept = self.kinds.iter_mut().map(|k| &mut k.1).chain(self.every.iter_mut());
+        self.session.iter_mut().chain(back).chain(kept)
     }
 
     fn alts(&mut self) -> impl Iterator<Item = &mut Alt<I>> {

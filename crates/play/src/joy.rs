@@ -429,6 +429,8 @@ pub struct Joy {
     /// (a little less than half way lets go, so noise there does not flutter).
     taps: HashSet<(DeviceKey, Element)>,
     down: RefCell<HashSet<JoyToken>>,
+    /// Buttons and hats that answered something else: not read until let go.
+    kept: HashSet<(DeviceKey, Element)>,
     /// Which of several units of a model is which.
     which: which::Which,
 }
@@ -523,6 +525,7 @@ impl Joy {
             cal: None,
             taps: HashSet::new(),
             down: RefCell::default(),
+            kept: HashSet::new(),
             which: Default::default(),
         }
     }
@@ -709,6 +712,9 @@ impl Joy {
                     self.was_used.insert(key.model);
                 }
                 let was = d.raw.insert(e, v);
+                if v.abs() <= 0.5 {
+                    self.kept.remove(&(key, e));
+                }
                 if self.who_event(id, e, v, was) {
                     return;
                 }
@@ -735,6 +741,7 @@ impl Joy {
         let d = self.devs.remove(i);
         self.who_left(id, d.key);
         self.taps.retain(|t| t.0 != d.key);
+        self.kept.retain(|t| t.0 != d.key);
         self.down.borrow_mut().retain(|t| t.device != d.key);
         if named {
             self.left(d.key, &d.name);
@@ -1366,6 +1373,9 @@ impl Joy {
     /// axis past half its travel.
     pub fn button(&self, t: &JoyToken) -> bool {
         let Some(d) = self.readable(t) else { return false };
+        if self.kept.contains(&(t.device, t.element)) {
+            return false;
+        }
         if let Some(b) = t.element.pad_button() {
             return if b.is_stick_dir() { d.pad.dirs.held(b) } else { d.pad.held.contains(&b) };
         }
@@ -1391,6 +1401,15 @@ impl Joy {
                 }
                 on
             }
+        }
+    }
+
+    /// The named devices' buttons and hats held now are not the game's until
+    /// let go. (A pad's are its gate's.)
+    pub fn keep_down(&mut self) {
+        for d in &self.devs {
+            let held = d.raw.iter().filter(|(e, v)| e.kind != ElementKind::Axis && v.abs() > 0.5);
+            self.kept.extend(held.map(|(e, _)| (d.key, *e)));
         }
     }
 

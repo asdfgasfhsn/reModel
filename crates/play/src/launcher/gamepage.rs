@@ -643,7 +643,8 @@ fn activated(id: &str) -> Option<Click> {
     Some(match id {
         "continue" => Click::Resume,
         "play" => Click::Play,
-        "players" | "who" => Click::Players,
+        "players" => Click::PlayTogether,
+        "who" => Click::Players,
         "together" => Click::Enter(Level::Together),
         "settings" => Click::GameSettings,
         "controls" => Click::GameControls,
@@ -993,6 +994,22 @@ mod tests {
             let hero = crate::kit::game::hero(stage, s);
             let room = stage.bottom() - (48.0 + 6.0) * s - (hero.bottom() + (14.0 + 46.0) * s);
             assert!(room >= 120.0 * s, "{size:?}: {room}");
+        }
+    }
+
+    /// A window taller than the stage is laid out on a 4:3 part of it, where
+    /// the title, the buttons and both rows are.
+    #[test]
+    fn a_tall_window_shows_the_title_and_the_players_row() {
+        for size in [vec2(900.0, 1600.0), vec2(1080.0, 1920.0), vec2(800.0, 1280.0)] {
+            let mut r = rig("vf2");
+            r.size = size;
+            r.press(1, Nav::Saves);
+            let stage = crate::stage::of(size);
+            for text in ["Virtua Fighter 2", "Play", "Play together", "Version", "Players", "Cover"] {
+                let at = r.l.panel.text_at(text).unwrap_or_else(|| panic!("{text} at {size:?}"));
+                assert!(stage.contains_rect(at), "{text} {at:?} {size:?}");
+            }
         }
     }
 
