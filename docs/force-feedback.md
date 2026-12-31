@@ -196,7 +196,7 @@ never made to rumble); `force_feedback = off|rumble` and `ff_gain` in the settin
   once per game frame after the frame ran; stopped in the paused branch (Esc
   menu, photo mode, launcher), when a state is loaded, in `leave_game` (which quitting
   calls) and on a pad disconnect event. The event loop's timer stops the motors when no game
-  frame has come for 150 ms (`Run::watch`: a network game that waits, a hidden window). The pad is seat 1's, else the last one used.
+  frame has come for 150 ms (`Run::watch`: a network game that waits, a hidden window). The pad is player 1's with players set; else the one chosen on the Players screen, else the one last used (`Players::rumble_for`).
 
 - `crates/romset/src/bumps.rs` and `games/bumps.rs`: *bumps* the game knows of but does not
   send as an event, read from its RAM once a frame while the rumble or `--ff-log` is on. A `Bump` is an address, what its

@@ -1414,7 +1414,7 @@ doing ("the menu is up"), nothing about the person or the machine.
 
 On by default, in the games that have it. The games with a force feedback wheel send
 it commands; the player turns those into the rumble motors of the
-gamepad that drives the cabinet (seat 1's pad, else the one last used), on
+gamepad that drives the cabinet (player 1's with players set; else the one chosen on the Players screen, else the one last used), on
 Linux and Windows through gilrs. A device set up as a wheel or a stick is never made to
 rumble. macOS has no rumble there and the setting is ignored (the `ff` startup line says so). It is set in
 Settings > Controls > Pad > **Rumble**, for
@@ -1432,7 +1432,7 @@ or on the command line:
   multiplier (`FAMILY_GAINS` in `crates/play/src/ff.rs`, all 1.0 for now).
   Greyed while Rumble is off.
 - **Test rumble**: half a second at the chosen strength on the pad that would
-  get the game's rumble (seat 1's, else the one last used), with Rumble off
+  get the game's rumble (the same one), with Rumble off
   too, so a pad can be tried first. While it runs the row reads "Rumbling...".
   It is the one rumble that plays with the menu open, and it stops when it
   ends.
@@ -2908,12 +2908,13 @@ goes by its kind; a controller bound by name is drawn as the game's (gun,
 wheel, twin sticks, arcade stick).
 
 It is opened from the game page (**Players** for a cabinet; each count under
-**Play together**) and over a running game (Game settings > Players). Opening
-it moves nobody.
+**Play together**) and over a running game (**Players** in the pause menu).
+Opening it moves nobody.
 
-*Not checked by hand:* pads of several makes at once (the player rules and the
-routing are tested with stand-ins, the screen headless; the lamps, joins and
-unplugs with real pads, and a real window, are not).
+Played by hand with a DualShock 4, the mouse and the keyboard on Linux and
+macOS: swapping between them alone, two players, and a set controller keeping
+the others out. *Not tried by hand:* two controllers of one model, two guns,
+and set players in a network game (tested with stand-ins).
 
 ## Network link play (a LAN)
 
@@ -3488,7 +3489,7 @@ game's inputs directly and do not go through this). Start, Select and Mode keep 
 gate's own timing (Start and Select, "Gamepad shortcuts" below). One frame is enough for
 Top Skater's jump (`docs/games/topskatr.md`).
 
-Pads: every connected gamepad that holds no seat plays player 1 together
+Pads: with nobody set, every connected gamepad plays player 1 together
 (`crates/play/src/padhub.rs`). A press on any of them reaches the game, through that
 pad's own gate: Start, Select and Mode timing, the hotkeys and what the menu keeps from
 the game are per pad, so Start held on one pad is not dropped when another twitches, and
@@ -5161,14 +5162,16 @@ game whose bindings name it:
 - It does there only what names it. Its ordinary layout is off, coin and
   start with it: bind those by name as well, or use the keyboard. In a gun
   game its sticks then do not aim either, and no name brings that back.
-- It takes no seat there. A seat it holds is kept for other games, and if
-  that leaves player 1's seat empty the keyboard has it.
+- It joins on the Players screen as any controller does, and then plays that
+  player, whichever player its binding names. With nobody set it plays the
+  player its binding names.
 - It still works the menus, and Start and Select together open them.
 - Its sticks and triggers follow the pads' own tuning, but steering with it
   has no smoothing and no turn rate, and does not skip a game's dead zone.
-- Rumble goes to the pad in seat 1, else to the ordinary pad last used, else
-  to one bound by name: the pad that steers by name may not be the one that
-  rumbles.
+- With nobody set, rumble goes to the controller chosen on the Players screen,
+  else to the ordinary pad last used, else to one bound by name: the pad that
+  steers by name may not be the one that rumbles. With players set it goes to
+  player 1's.
 - Steam Input adds a virtual pad that may have the same id as a real Xbox 360
   pad. If it has, the question below may come (unconfirmed: not
   tried here).
