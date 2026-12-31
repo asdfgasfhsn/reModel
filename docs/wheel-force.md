@@ -6,9 +6,9 @@ wrong. Setting the wheel up as a controller is in [wheels.md](wheels.md); how it
 inside is in [force-feedback.md](force-feedback.md).
 
 **It is experimental and off until you turn it on.** It has been driven on one real
-wheel, on Windows, at up to 60% Strength: the pull to the middle, hits on cars and the grass were all felt, the wheel did not
-swing when let go, walls were felt least, and all of it was on the soft side. Strength has gone up to 100% since, and **nobody
-has tried it above 60% yet**. What it should feel like, below, comes from the commands the game sends, from
+wheel, a G29 on Windows, at up to 100% Strength: the pull to the middle, hits on cars and the grass were all felt, and the wheel did not
+swing when let go (at 60%). At 100% it was called balanced and strong enough. Walls are felt least, the second and third hit hardly at all. **No
+other wheel has been tried.** What it should feel like, below, comes from the commands the game sends, from
 a description of the cabinet's board that is second-hand and unconfirmed, and from calculations. Please tell us what you do feel.
 
 ## Before you start
@@ -110,7 +110,7 @@ Gear driven wheels such as the G29 do not move at all below some 15% of their fo
 test notices, and small forces are then lifted over that point, so that a light pull is
 light and not lost.
 
-If all of it is too weak, raise Strength by 5 at a time, and go gently above 60%, which is untried. If the wheel shakes or feels rough
+If all of it is too weak, raise Strength by 5 at a time, and go gently above 60%, which one player has tried. If the wheel shakes or feels rough
 around the middle, or swings when you let go, lower it.
 
 ## Stopping it

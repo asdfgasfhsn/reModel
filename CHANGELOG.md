@@ -15,8 +15,14 @@ creates the annotated tag `vx.y.z` without pushing. Details in
 
 ## Unreleased
 
-- Pressing Enter (A) on a game in the launcher now always starts it from the beginning. To pick up where you left off, open the game's page and choose **Continue**, or press C (Y) for the last game you played.
-- **Crosshair** settings for light gun games: turn it off, set its size, and give each player a colour. Pause and choose **Tune the picture**, or look for **Crosshair** in the game's settings. The mouse now aims with the same crosshair. (#58)
+## 0.31.1 (2027-01-01): crosshairs, and wheel force in Indy 500
+
+- **Crosshair settings** for light gun games: turn it off, set its size, and give each player a colour. Pause and choose **Tune the picture**, or look for **Crosshair** in the game's settings. The mouse now aims with the same crosshair. (#58)
+- **Force feedback on a steering wheel**, in Indy 500, on Windows and Linux. It's experimental and off until you turn it on. It works with Logitech's G29, G27, G25, Driving Force GT and Driving Force Pro. Read [docs/wheel-force.md](https://github.com/asdfgasfhsn/reModel/blob/main/docs/wheel-force.md) before your first try, because a powered wheel can hurt your hands. (#25)
+- **Easier wheel set-up** for driving games: many wheels, pedals and shifters are recognised by name, and a guided set-up takes you through the rest.
+- **Pressing Enter (A) on a game in the launcher always starts it from the beginning.** To pick up where you left off, open the game's page and choose **Continue**, or press C (Y) for the last game you played.
+
+Wheel force has been tried on one real wheel, a G29 on Windows. There's none yet for direct drive wheels, the G920 or the G923.
 
 ## 0.31.0 (2026-12-31): who plays, and light guns
 

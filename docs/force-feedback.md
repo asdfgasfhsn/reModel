@@ -743,7 +743,8 @@ Whether that is too strong needs a pad.
 25% Strength was barely felt and the 60% that was the most then was "soft but better". The pull to the middle, hits on cars
 and the grass were felt, and the wheel did not swing when let go. Walls were felt least: at 60% a wall's push (21.0%) is
 less than the road's pull (24.7%, table in 9.2), and towards a wall both go the same way. Strength goes to 100% since;
-**nobody has tried it above 60%**. Releases before the board model sent a wall at 34.3%, which was called good, and the pull
+at 80, 90 and 100% [2026-12-31, the same player] the force
+felt "more balanced" and 100% "was enough", though a second and third wall hit were hardly felt. Releases before the board model sent a wall at 34.3%, which was called good, and the pull
 as the wheel's own spring effect, which was not felt at all, even at 100%. That player's log: about 5 minutes of force at 60%, writes under
 0.1 ms on average, and one stop as a runaway in a race, on a wheel that was the right way round; what the wheel did then is not in it. What else was tested used a recorder, made-up
 wheels and a virtual device made through uinput. For players: [wheel-force.md](wheel-force.md).

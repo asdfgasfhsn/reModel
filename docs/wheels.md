@@ -6,8 +6,9 @@ devices are read and what the files hold is in
 [its own page](wheel-force.md), and comes after this one: it needs the turning
 range measured here.
 
-None of this has been tried on a real wheel yet. It is built from what
-makers, drivers and owners say of theirs, and tested with made-up devices.
+One real wheel has been set up and driven with this so far, a G29 on Windows.
+The rest is built from what makers, drivers and owners say of theirs, and
+tested with made-up devices.
 If something here is wrong for yours, [tell us](#send-us-its-details).
 
 ## Before you start
