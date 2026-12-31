@@ -16,6 +16,7 @@ creates the annotated tag `vx.y.z` without pushing. Details in
 ## Unreleased
 
 - Pressing Enter (A) on a game in the launcher now always starts it from the beginning. To pick up where you left off, open the game's page and choose **Continue**, or press C (Y) for the last game you played.
+- **Crosshair** settings for light guns that show up as a gamepad: turn it off, set its size, and give each player a colour. They're in **Controls > Pad > Triggers and sticks**. (#58)
 
 ## 0.31.0 (2026-12-31): who plays, and light guns
 

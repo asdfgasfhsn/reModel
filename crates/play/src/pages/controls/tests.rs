@@ -515,6 +515,28 @@ fn stick_aim_is_for_guns_a_stick_aims() {
     assert!(find(&mut d, "stick_dead").unavailable.is_some());
 }
 
+/// The crosshair's rows show how it looks while one has focus, over the
+/// game's picture where there is a game; off, there is nothing to choose.
+#[test]
+fn the_crosshairs_rows_show_it() {
+    let mut d = Desk::new("hotd");
+    d.act(Event::SubTab(PAD));
+    d.act(Event::Activate("response".into()));
+    d.focused = Some("stick_aim".into());
+    assert!(page(&mut d).preview.is_none());
+    d.focused = Some("crosshair_1".into());
+    let keep = vec![Outcome::Keep(vec!["crosshair_1"])];
+    assert_eq!(d.act(Event::Set("crosshair_1".into(), Value::Index(1))), keep);
+    let p = page(&mut d);
+    let shown = p.preview.expect("a sample");
+    assert_eq!(shown.sights.expect("crosshairs").colours[0], crate::sight::Colour::Cyan);
+    assert!(shown.picture.is_some() && !shown.foot && p.meters_folded);
+    assert_eq!(find(&mut d, "crosshair_1").swatch, Some(crate::sight::Colour::Cyan.ink()));
+    d.act(Event::Set("crosshair".into(), Value::Index(0)));
+    assert!(page(&mut d).preview.expect("the picture").sights.is_none());
+    assert!(find(&mut d, "crosshair_size").unavailable.is_some());
+}
+
 /// Pointing a running gun game, the pad's rows say the left stick can't be
 /// bound.
 #[test]
@@ -697,6 +719,10 @@ fn lending_the_tuning_lends_all_of_it() {
         ("stick_sens", "110"),
         ("stick_curve", "quick"),
         ("stick_aim", "point"),
+        ("crosshair", "false"),
+        ("crosshair_size", "150"),
+        ("crosshair_1", "cyan"),
+        ("crosshair_2", "pink"),
         ("force_feedback", "rumble"),
         ("ff_gain", "40"),
     ];

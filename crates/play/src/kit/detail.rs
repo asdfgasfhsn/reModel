@@ -169,6 +169,12 @@ fn picture_box(
         };
         pen.p.image(t, at, uv, Color32::WHITE);
     }
+    if let Some(sights) = &preview.sights {
+        if preview.picture.is_none() {
+            grey_strip(pen, pic);
+        }
+        sights.sample(&pen.p, pic);
+    }
     let halves = preview.close.as_ref().filter(|h| !h[1].is_empty());
     if halves.is_some() && picture.is_some() {
         pen.p.vline(pic.center().x, pic.y_range(), egui::Stroke::new((2.0 * s).max(1.0), Color32::WHITE));

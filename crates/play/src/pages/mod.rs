@@ -980,9 +980,19 @@ impl Pages {
         }
     }
 
+    /// The page is one with the game's picture: Picture, and Controls while a
+    /// light gun's crosshair is set.
+    fn on_picture(&self) -> bool {
+        match self.section {
+            Section::Picture => true,
+            Section::Controls => self.controls.shows_sights(self.focused.as_deref()),
+            _ => false,
+        }
+    }
+
     /// The page shown has the game's picture on it, so it is to be drawn.
     pub fn shows_picture(&self) -> bool {
-        self.live.is_some() && self.section == Section::Picture && self.room
+        self.live.is_some() && self.on_picture() && self.room
     }
 
     /// A preview is up for the game's picture, so there is to be a texture.
@@ -997,7 +1007,7 @@ impl Pages {
 
     /// The picture shown is the style's close-up: beside the arcade original.
     pub fn closeup(&self) -> bool {
-        self.shows_picture() && self.on_style()
+        self.section == Section::Picture && self.shows_picture() && self.on_style()
     }
 
     /// Every key is the screen's: the caller acts on none.
@@ -1490,7 +1500,7 @@ impl Pages {
             shown.dock.map(|d| shown.foot.map_or(d, |f| d.union(f)))
         };
         let had = (self.room, close);
-        self.room = self.kit.has_picture_box() && self.section == Section::Picture;
+        self.room = self.kit.has_picture_box() && self.on_picture();
         // The first frame with room for the picture: the next one draws it.
         if (self.room, self.on_style()) != had {
             ctx.request_repaint();

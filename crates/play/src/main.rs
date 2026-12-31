@@ -94,6 +94,7 @@ mod recomplauncher;
 mod report;
 mod saves;
 mod settings;
+mod sight;
 mod sound;
 mod splash;
 mod stage;
@@ -4816,7 +4817,13 @@ impl Play {
             let who_plays = players::words(self.who.count_in(&seating.ctx()));
             let (menu, joy) = (&mut self.menu, &mut self.joy);
             let cheats = s.cheat_rows();
+            let system_mode = system_values.is_some();
             let mut values = system_values.unwrap_or_else(|| self.values.clone());
+            if system_mode {
+                // (As in a window: Controls is about a kind of game there.)
+                let kind = menu.pages.controls_kind();
+                pages::controls::lend(&self.settings.kind_values(kind), &mut values);
+            }
             let mut fullscreen = self.settings.fullscreen;
             let keeps = menu::Keeps { all_games: self.settings.all_games_preset(s.game.id) };
             let menu_view = menu::View {
@@ -6423,11 +6430,12 @@ impl Play {
     }
 
     /// Where gamepad sticks aim guns, in view fractions, each with the
-    /// player to say beside its crosshair (None: the one pad's, unnumbered).
-    fn stick_sights(&self) -> Vec<((f32, f32), Option<usize>)> {
+    /// player and whether its number is said beside its crosshair (not the
+    /// one pad's).
+    fn stick_sights(&self) -> Vec<((f32, f32), (usize, bool))> {
         let Some(s) = self.session.as_ref() else { return Vec::new() };
         let c = &s.game.controls;
-        if c.guns.is_empty() || s.script.is_some() || s.preview {
+        if c.guns.is_empty() || s.script.is_some() || s.preview || !self.values.sights.on {
             return Vec::new();
         }
         let seating = self.seating();
@@ -6441,13 +6449,13 @@ impl Play {
         }
         // Numbered while there are two players, whichever of them shows yet.
         let numbered = set && self.seated() >= 2;
-        sights.into_iter().map(|(at, p)| (at, numbered.then_some(p))).collect()
+        sights.into_iter().map(|(at, p)| (at, (p, numbered))).collect()
     }
 
     /// [`Self::stick_sights`] in window pixels.
-    fn stick_crosshairs(&self) -> Vec<((f32, f32), Option<usize>)> {
+    fn stick_crosshairs(&self) -> Vec<((f32, f32), (usize, bool))> {
         let Some(g) = self.gpu.as_ref() else { return Vec::new() };
-        let place = |((x, y), player): ((f32, f32), Option<usize>)| {
+        let place = |((x, y), player): ((f32, f32), (usize, bool))| {
             let (ox, oy) = g.view.to_output(x * model2::video::WIDTH as f32, y * model2::video::HEIGHT as f32);
             ((ox + g.origin.0 as f32, oy + g.origin.1 as f32), player)
         };
@@ -7733,6 +7741,7 @@ impl Play {
         let overlay_facts = self.overlay_facts();
         let slots = if self.menu.open { self.slot_infos() } else { Vec::new() };
         let crosshairs = if self.menu.visible() { Vec::new() } else { self.stick_crosshairs() };
+        let sights = self.values.sights;
         // With the gun border on, they stay inside the picture.
         let bordered = self.gun_border().is_some();
         if self.refresh_frame() {
@@ -8047,7 +8056,7 @@ impl Play {
                     egui::Rect::from_min_size(at, egui::vec2(gview.width as f32, gview.height as f32) / scale)
                 });
                 for &((x, y), player) in &crosshairs {
-                    draw_crosshair(ctx, egui::pos2(x / scale, y / scale), player, inside);
+                    draw_crosshair(ctx, &sights, egui::pos2(x / scale, y / scale), player, inside);
                 }
                 if let Some((cells, views, empty, names, title)) = &link_ui {
                     link_labels(ctx, scale, cells, views, *empty, names, title);
@@ -10318,45 +10327,20 @@ fn link_labels(
     }
 }
 
-/// With two guns, `player`'s number (0 for the first) stands beside it.
-/// Nothing is painted outside `inside` (the picture, with a gun border round
-/// it), and the number keeps within it.
-fn draw_crosshair(ctx: &egui::Context, at: egui::Pos2, player: Option<usize>, inside: Option<egui::Rect>) {
+/// `player`'s crosshair, with its number when `numbered`. Nothing is painted
+/// outside `inside` (the picture, with a gun border round it).
+fn draw_crosshair(
+    ctx: &egui::Context,
+    sights: &sight::Sights,
+    at: egui::Pos2,
+    (player, numbered): (usize, bool),
+    inside: Option<egui::Rect>,
+) {
     let mut painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("crosshair")));
     if let Some(inside) = inside {
         painter.set_clip_rect(inside);
     }
-    for (w, c) in [(4.0, egui::Color32::BLACK), (2.0, egui::Color32::WHITE)] {
-        let stroke = egui::Stroke::new(w, c);
-        painter.circle_stroke(at, 10.0, stroke);
-        for d in [egui::vec2(1.0, 0.0), egui::vec2(0.0, 1.0)] {
-            painter.line_segment([at - d * 16.0, at - d * 5.0], stroke);
-            painter.line_segment([at + d * 5.0, at + d * 16.0], stroke);
-        }
-    }
-    let Some(player) = player else { return };
-    let (at, text) = (number_at(at, inside), (player + 1).to_string());
-    let font = egui::FontId::proportional(18.0);
-    for d in [egui::vec2(-1.5, 0.0), egui::vec2(1.5, 0.0), egui::vec2(0.0, -1.5), egui::vec2(0.0, 1.5)] {
-        painter.text(at + d, egui::Align2::CENTER_CENTER, &text, font.clone(), egui::Color32::BLACK);
-    }
-    painter.text(at, egui::Align2::CENTER_CENTER, text, font, egui::Color32::WHITE);
-}
-
-/// Where a crosshair's player number stands: below and right of it, or on the
-/// other side of an edge of `inside` it would cross.
-fn number_at(at: egui::Pos2, inside: Option<egui::Rect>) -> egui::Pos2 {
-    // (How far the outlined digit reaches from its middle.)
-    let (half, mut off) = (egui::vec2(7.0, 12.0), egui::vec2(14.0, 14.0));
-    if let Some(r) = inside {
-        if at.x + off.x + half.x > r.right() {
-            off.x = -off.x;
-        }
-        if at.y + off.y + half.y > r.bottom() {
-            off.y = -off.y;
-        }
-    }
-    at + off
+    sights.paint(&painter, at, player, numbered, inside);
 }
 
 /// Draw egui over `target` (`size` pixels, at `ppp` pixels per point, else
@@ -11914,29 +11898,22 @@ fn write_backup(dir: &Path, loaded: &[u8], now: &[u8]) -> std::io::Result<()> {
 
 #[cfg(test)]
 mod gun_border_overlay_tests {
-    use super::{draw_crosshair, live_part, number_at};
+    use super::{draw_crosshair, live_part};
 
     /// With the border on, a crosshair at any edge paints nothing outside the
-    /// picture and its number stays inside.
+    /// picture.
     #[test]
-    fn a_crosshair_at_the_edge_stays_in_the_picture() {
+    fn a_crosshair_at_the_edge_is_cut_at_the_picture() {
         let picture = egui::Rect::from_min_max(egui::pos2(50.0, 50.0), egui::pos2(750.0, 550.0));
-        let corners =
-            [picture.left_top(), picture.right_top(), picture.left_bottom(), picture.right_bottom(), picture.center()];
-        for at in corners {
-            let number = number_at(at, Some(picture));
-            let digit = egui::Rect::from_center_size(number, egui::vec2(14.0, 24.0));
-            assert!(picture.intersects(digit), "{at:?}");
-            if at.x == picture.right() || at.y == picture.bottom() {
-                assert!(number.x < picture.right() && number.y < picture.bottom(), "{at:?}: {number:?}");
-            }
+        for at in [picture.left_top(), picture.right_bottom(), picture.center()] {
             let ctx = egui::Context::default();
-            let mut out = ctx.run_ui(Default::default(), |ui| draw_crosshair(ui.ctx(), at, Some(1), Some(picture)));
+            let sights = crate::sight::Sights { size: 300, ..Default::default() };
+            let mut out =
+                ctx.run_ui(Default::default(), |ui| draw_crosshair(ui.ctx(), &sights, at, (1, true), Some(picture)));
             out.textures_delta.clear();
             assert!(!out.shapes.is_empty());
             assert!(out.shapes.iter().all(|s| picture.contains_rect(s.clip_rect)), "{at:?}");
         }
-        assert_eq!(number_at(picture.right_bottom(), None), picture.right_bottom() + egui::vec2(14.0, 14.0));
     }
 
     /// The settings' preview shows the border round the picture.

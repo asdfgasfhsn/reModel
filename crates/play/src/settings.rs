@@ -430,6 +430,9 @@ pub struct GameSettings {
     /// `stick_aim = point`: a gamepad's stick points a light gun's
     /// crosshair (it is where the stick is); `move`: the stick moves it.
     pub stick_point: bool,
+    /// The crosshairs drawn where sticks aim guns (`crosshair`,
+    /// `crosshair_size`, `crosshair_1`, `crosshair_2`).
+    pub sights: crate::sight::Sights,
     /// `gear_lever = gate`: a real H gate, in neutral when no gear is held
     /// (`latch`: a gear pressed stays in).
     pub gear_gate: bool,
@@ -494,6 +497,7 @@ impl Default for GameSettings {
             tuning: Tuning::default(),
             wheel: Default::default(),
             stick_point: false,
+            sights: crate::sight::Sights::default(),
             gear_gate: false,
             force_feedback: Default::default(),
             ff_gain: None,
@@ -502,7 +506,7 @@ impl Default for GameSettings {
 }
 
 /// Every game setting's key, in the order the panels show them.
-pub const KEYS: [&str; 79] = [
+pub const KEYS: [&str; 83] = [
     "preset",
     "wide",
     "bezel",
@@ -580,6 +584,10 @@ pub const KEYS: [&str; 79] = [
     "steer_lock",
     "gear_lever",
     "stick_aim",
+    "crosshair",
+    "crosshair_size",
+    "crosshair_1",
+    "crosshair_2",
     "force_feedback",
     "ff_gain",
 ];
@@ -687,6 +695,10 @@ impl GameSettings {
             "gear_lever" => if self.gear_gate { "gate" } else { "latch" }.to_string(),
             "steer_back" => self.tuning.back.to_string(),
             "stick_aim" => if self.stick_point { "point" } else { "move" }.to_string(),
+            "crosshair" => self.sights.on.to_string(),
+            "crosshair_size" => self.sights.size.to_string(),
+            "crosshair_1" => self.sights.colours[0].name().to_string(),
+            "crosshair_2" => self.sights.colours[1].name().to_string(),
             "force_feedback" => self.force_feedback.name().to_string(),
             "ff_gain" => self.ff_gain.map_or("auto".to_string(), |n| n.to_string()),
             _ => filter_control(key).map_or_else(String::new, |(f, n)| tuning_get(&self.shader_tuning[f], n)),
@@ -855,6 +867,13 @@ impl GameSettings {
                 }
                 _ => false,
             },
+            "crosshair" => flag(v).map(|x| self.sights.on = x).is_some(),
+            "crosshair_size" => {
+                let size = v.trim().parse().ok().filter(|n| crate::sight::SIZES.contains(n));
+                size.map(|n| self.sights.size = n).is_some()
+            }
+            "crosshair_1" => crate::sight::Colour::parse(v).map(|c| self.sights.colours[0] = c).is_some(),
+            "crosshair_2" => crate::sight::Colour::parse(v).map(|c| self.sights.colours[1] = c).is_some(),
             "steer_turn" => rate(v).map(|n| self.tuning.turn = n).is_some(),
             "steer_back" => rate(v).map(|n| self.tuning.back = n).is_some(),
             "force_feedback" => crate::ff::Mode::parse(v).map(|m| self.force_feedback = m).is_some(),
@@ -2833,6 +2852,24 @@ mod tests {
         assert_eq!((kept.gun_border, kept.get("gun_border_width")), (true, "4".to_string()));
         assert_eq!(kept.gun_border_light, 60);
         assert!(!s.resolve("hotd").0.gun_border);
+    }
+
+    /// The crosshair is as it always was until it is set.
+    #[test]
+    fn the_crosshair_is_white_until_set_and_is_kept() {
+        let mut s = Settings::parse("crosshair_size = 40\ncrosshair_1 = mauve\n");
+        let mut v = s.resolve("hotd").0;
+        assert_eq!(v.sights, crate::sight::Sights::default());
+        assert!(v.sights.on && v.sights.size == 100);
+        for (k, set) in
+            [("crosshair", "false"), ("crosshair_size", "150"), ("crosshair_1", "cyan"), ("crosshair_2", "pink")]
+        {
+            assert!(v.set(k, set) && v.get(k) == set, "{k}");
+        }
+        assert!(!v.set("crosshair_size", "74") && !v.set("crosshair_size", "301") && v.sights.size == 150);
+        let _ = s.apply_edit("hotd", &v, false);
+        assert_eq!(s.resolve("hotd").0.sights, v.sights);
+        assert_eq!(s.resolve("vcop").0.sights, crate::sight::Sights::default());
     }
 
     #[test]

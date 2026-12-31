@@ -30,7 +30,7 @@ pub(super) fn build(cx: &Cx, out: &mut Out) {
         });
         // (Game settings over the game has the game itself beside it.)
         let foot = !cx.game();
-        out.page.preview = Some(Preview { picture: Some(super::LIVE), caption, close, foot });
+        out.page.preview = Some(Preview { picture: Some(super::LIVE), caption, close, foot, sights: None });
     }
     // (A game's chapter has no link to Fine tuning; the dock takes its rows.)
     match cx.fine {

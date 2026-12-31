@@ -4683,6 +4683,16 @@ each has one, numbered 1 and 2; Behind Enemy Lines and Gunblade NY draw
 their own, so set players' guns get none from the player there. `rchase2`, whose gun is itself a stick, has no such row, and the
 browser build only moves the crosshair.
 
+Under Stick aim are the rows for how it looks, for every gun game or one:
+**Crosshair** (`crosshair`, on by default; off suits aiming down the gun
+itself), **Crosshair size** (`crosshair_size`, 75 to 300%, 100 by default) and
+**Player 1 colour** and **Player 2 colour** (`crosshair_1`, `crosshair_2`:
+`white`, the default, `cyan`, `yellow`, `pink`, `green` or `red`). The black
+outline stays whatever the colour. While one of the rows has focus both
+crosshairs are shown at their real size, over the game's picture where there
+is one (not in a 4:3 window, which has no room). They change neither the crosshairs a game draws itself nor the mouse's
+pointer.
+
 What steers is marked in the manifest, not guessed: `AnalogInput::steering`
 is set on the wheel of `daytona`, `srallyc`, `indy500`, `stcc`, `overrev` and
 `sgt24h`, the handlebar of `waverunr`, the handle of `desert`, the bank of
@@ -4706,7 +4716,7 @@ per-game keys, as the picture's settings are, but is set for every game of
 the same kind (Settings > Controls > Pad, **Steering feel** and **Triggers and
 sticks**), and is kept with the settings as `steer_dead`, `steer_sens`, `steer_curve`,
 `steer_smooth`, `stick_dead`, `stick_sens`, `stick_curve` and `pedal_dead`, `pedal_sens`,
-`pedal_curve` (and `stick_aim`, above); a settings file without the `steer_` keys gets the steering
+`pedal_curve` (and `stick_aim` and the `crosshair` keys, above); a settings file without the `steer_` keys gets the steering
 defaults. **Steering smoothing.** A pad stick wanders by a percent or two when held
 still, and a game that points its wheels at the wheel's position every frame
 (`daytona`) turns that into car twitch. The Steering feel page's row

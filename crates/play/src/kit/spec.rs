@@ -328,6 +328,8 @@ pub struct Row {
     pub name: String,
     pub control: Control,
     pub scope: Scope,
+    /// A Stepper's choice is a colour: this one, shown beside its name.
+    pub swatch: Option<egui::Color32>,
     /// Changed here: the place being edited ("This game").
     pub changed: Option<String>,
     /// In a game's sheet, beside the name: whether the value is the game's
@@ -504,6 +506,11 @@ impl Row {
         self
     }
 
+    pub fn swatch(mut self, colour: egui::Color32) -> Row {
+        self.swatch = Some(colour);
+        self
+    }
+
     pub fn help(mut self, text: &str) -> Row {
         self.help = text.into();
         self
@@ -606,6 +613,9 @@ pub struct Preview {
     pub close: Option<[String; 2]>,
     /// At 4:3, where there is no panel, it stands beside the help.
     pub foot: bool,
+    /// The light guns' crosshairs, a sample over the picture (or over greys
+    /// from black to white, with no picture).
+    pub sights: Option<crate::sight::Sights>,
 }
 
 #[derive(Clone, Debug, Default)]

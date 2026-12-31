@@ -176,13 +176,30 @@ fn slider(pen: &mut Pen, at: &Place, sl: &Slider, colour: egui::Color32) -> (Dra
 
 /// The value, ending on the edge. The chosen row has an arrow on each side
 /// of it, the right one in the slot.
-fn stepper(pen: &mut Pen, at: &Place, text: &str, focused: bool, colour: egui::Color32) -> Drawn {
+/// The square of a colour beside its name, design points.
+const SWATCH: f32 = 16.0;
+
+fn stepper(
+    pen: &mut Pen,
+    at: &Place,
+    text: &str,
+    swatch: Option<egui::Color32>,
+    focused: bool,
+    colour: egui::Color32,
+) -> Drawn {
     let s = &at.slots;
     let (cy, w) = (at.rect.center().y, pen.px(10.0));
-    let room = s.value_right - s.value_left - w - pen.px(8.0);
+    let side = pen.px(SWATCH);
+    let beside = if swatch.is_some() { side + pen.px(8.0) } else { 0.0 };
+    let room = s.value_right - s.value_left - w - pen.px(8.0) - beside;
     let l = look(grid::TEXT, Face::Regular, colour);
     let (start, _) = pen.text(text, l, At::Right, s.value_right, s.baseline, Some(room), Role::Value, at.rect);
-    let left = start - pen.px(8.0) - w;
+    if let Some(c) = swatch {
+        let r = Rect::from_center_size(egui::pos2(start - beside + side / 2.0, cy), egui::Vec2::splat(side));
+        pen.p.rect_filled(r, 0.0, c);
+        pen.outline(r, 0.0, 1.0, pen::line());
+    }
+    let left = start - beside - pen.px(8.0) - w;
     if focused {
         pen.arrow(left, cy, -1.0, pal().text);
         pen.arrow(s.slot_right - w, cy, 1.0, pal().text);
@@ -304,7 +321,7 @@ pub(super) fn row(cx: &mut Cx, ui: &mut Ui, row: &Row, style: Style, rect: Rect)
         match &row.control {
             Control::Stepper { choices, at: i } => {
                 let text = choices.get(*i).map_or("", String::as_str);
-                (stepper(&mut pen, &at, text, focused, colour), "stepper")
+                (stepper(&mut pen, &at, text, row.swatch, focused, colour), "stepper")
             }
             Control::Switch { names, at: i } => {
                 let (d, h) = switch(&mut pen, &at, names, *i);
