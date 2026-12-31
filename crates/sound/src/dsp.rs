@@ -208,7 +208,7 @@ impl Dsp {
                     inputs = self.memval;
                 }
             }
-            let temp_r = self.temp[((tra + self.dec) & 0x7f) as usize];
+            let temp_r = self.temp[(tra.wrapping_add(self.dec) & 0x7f) as usize];
             let b = if zero {
                 0
             } else {
@@ -238,7 +238,7 @@ impl Dsp {
             // The adder wraps, as release builds always did; sext keeps its 26 bits.
             self.acc = sext(((((x as i64) * (y as i64)) >> 12) as i32).wrapping_add(b), 26);
             if twt {
-                self.temp[((twa + self.dec) & 0x7f) as usize] = shifted;
+                self.temp[(twa.wrapping_add(self.dec) & 0x7f) as usize] = shifted;
             }
             if frcl {
                 self.frc_reg = if shift == 3 { shifted & 0xfff } else { shifted >> 11 & 0x1fff };
@@ -308,6 +308,17 @@ mod tests {
         }
         assert_eq!(unpack(pack(0x7ff)), 0x7ff);
         assert_eq!(unpack(pack(-5)), -5);
+    }
+
+    /// The ring counter counts down through zero: an address added to it
+    /// wraps, in every build.
+    #[test]
+    fn the_ring_counter_wraps() {
+        let mut d = Dsp::default();
+        (d.len, d.dec) = (1, u32::MAX);
+        d.mpro[0] = 0x7f << 56 | 1 << 55 | 0x7f << 48;
+        d.run(&mut vec![0; 0x8_0000], 0, 0);
+        assert_eq!(d.dec, u32::MAX - 1);
     }
 
     #[test]
