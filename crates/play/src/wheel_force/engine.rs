@@ -65,11 +65,13 @@ pub struct Tune {
     pub strength: u8,
     pub min: u8,
     pub invert: bool,
+    /// The push test measured which way this wheel goes.
+    pub known: bool,
 }
 
 impl Default for Tune {
     fn default() -> Self {
-        Tune { strength: STRENGTH_DEFAULT, min: 0, invert: false }
+        Tune { strength: STRENGTH_DEFAULT, min: 0, invert: false, known: false }
     }
 }
 
@@ -317,6 +319,7 @@ impl Engine {
             // (As the wheel turns under it, not as it is written.)
             sent: if self.tune.invert { -self.out } else { self.out },
             centres: f.asks.only_centres(),
+            known: self.tune.known,
         });
         let part = match part {
             Ok(part) => part,

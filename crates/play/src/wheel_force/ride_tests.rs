@@ -121,7 +121,7 @@ impl Ride {
         (rim.reversed, rim.end) = (wheel.reversed, wheel.end + wheel.beyond);
         Ride {
             heard: None,
-            engine: Engine::new(Tune { strength, min, invert: false }),
+            engine: Engine::new(Tune { strength, min, invert: false, known: false }),
             board: told(&[0x73]),
             says,
             rim,
@@ -180,6 +180,12 @@ impl Ride {
             Hand::Off => self.rim.at,
             Hand::Firm(to) | Hand::Soft(_, to) => to,
         };
+    }
+
+    /// Its push test measured which way it goes.
+    fn known(mut self, known: bool) -> Ride {
+        self.engine.tune.known = known;
+        self
     }
 
     /// Turned enough, faded in, and held at `at`.
@@ -545,7 +551,7 @@ const DRIVERS: [Weaves; 5] = [
 
 /// What driving loses: cuts, and the part of the time that the board pulls to
 /// the middle, the rim is off it, and nothing plays.
-fn driving(set: Set) -> u32 {
+fn driving(set: Set, known: bool) -> u32 {
     let mut bad = 0;
     for (kind, d) in DRIVERS.iter().enumerate() {
         for end in [FAR, NEAR] {
@@ -555,7 +561,7 @@ fn driving(set: Set) -> u32 {
                 let mut wheel = Wheel { end, ..any_wheel(&mut any) };
                 (wheel.friction, wheel.motor) = (any.of(&[0.05, 0.10, 0.15]), any.of(&[2.2, 2.2, 5.0]));
                 let (strength, min) = set.tuned(&mut any);
-                let mut r = Ride::new(wheel, race, strength, min).armed(0.0);
+                let mut r = Ride::new(wheel, race, strength, min).known(known).armed(0.0);
                 let stiff = any.at(5.0, 40.0);
                 let mut laps = Laps::new(seed ^ 0x4242, if end == NEAR { 112.0 } else { 100.0 });
                 let mut weave = (0.0f32, 0.0f32, 0.0f32, 1.0f32);
@@ -592,7 +598,7 @@ fn driving(set: Set) -> u32 {
                 minutes += 2.0;
             }
             println!(
-                "RIDE driving, {}, end {end:.0}: {minutes} minutes, cuts for runs, lying still {cuts:?}, stopped as a runaway {runaways}, without its pull {:.1}% of the time",
+                "RIDE driving, {}, known {known}, end {end:.0}: {minutes} minutes, cuts for runs, lying still {cuts:?}, stopped as a runaway {runaways}, without its pull {:.1}% of the time",
                 d.name,
                 lost as f32 / all.max(1) as f32 * 100.0
             );
@@ -633,15 +639,34 @@ fn corners(set: Set) -> u32 {
     t.done()
 }
 
+/// Turned round after a test that measured it (by its own driver's settings): it
+/// runs to its end and its force ends there, though never for good.
+fn known_reversed(set: Set) -> u32 {
+    let mut t = Tally::new("known, then reversed: seconds pushed outwards at its end");
+    for seed in set.seeds(20, 600) {
+        let mut any = Any::new(seed ^ 0xbbbb);
+        let wheel = Wheel { reversed: true, end: any.of(&[FAR, NEAR]), ..any_wheel(&mut any) };
+        let (strength, min) = set.tuned(&mut any);
+        let mut r = Ride::new(wheel, road, strength, min).known(true).armed(any.at(5.0, 40.0));
+        let mut w = Watched::default();
+        for _ in 0..20_000 {
+            r.step(Hand::Off);
+            w.see(&r);
+        }
+        t.count(w.near, PUSHED, || format!("seed {seed} {strength} {min} {wheel:?}"));
+    }
+    t.done()
+}
+
 /// The right way round and let go anywhere: never stopped for good.
-fn right_way_round(set: Set) -> u32 {
+fn right_way_round(set: Set, known: bool) -> u32 {
     let mut t = Tally::new("the right way round, let go: stopped for good");
     for seed in set.seeds(20, 600) {
         let mut any = Any::new(seed ^ 0x2222);
         let wheel = Wheel { end: any.of(&[FAR, NEAR]), ..any_wheel(&mut any) };
         let (strength, min) = set.tuned(&mut any);
         let from = any.at(-wheel.end, wheel.end);
-        let mut r = Ride::new(wheel, any.of(&[road, race]), strength, min).armed(from);
+        let mut r = Ride::new(wheel, any.of(&[road, race]), strength, min).known(known).armed(from);
         (0..60_000).for_each(|_| r.step(Hand::Off));
         t.count(f32::from(u8::from(r.off_for_good())), 0.0, || format!("seed {seed} {from:.0} {wheel:?}"));
     }
@@ -694,14 +719,17 @@ fn let_go(set: Set) -> u32 {
 }
 
 fn all(set: Set) -> u32 {
-    let kinds: [fn(Set) -> u32; 9] = [
+    let kinds: [fn(Set) -> u32; 12] = [
         |set| reversed(set, 0),
         |set| reversed(set, SLOW),
         |set| runs_again(set, 0),
         |set| runs_again(set, SLOW),
         clamped,
-        driving,
-        right_way_round,
+        |set| driving(set, false),
+        |set| driving(set, true),
+        |set| right_way_round(set, false),
+        |set| right_way_round(set, true),
+        known_reversed,
         corners,
         let_go,
     ];
@@ -778,14 +806,21 @@ fn f5_nothing_pushes_outwards_at_a_clamped_reading() {
 
 #[test]
 fn a_wheel_the_right_way_round_is_not_stopped() {
-    let over = right_way_round(Set::Short);
+    assert_eq!(right_way_round(Set::Short, true), 0, "known");
+    let over = right_way_round(Set::Short, false);
     assert!(over <= 1, "{over}: worse than it was");
+}
+
+#[test]
+fn a_known_wheel_turned_round_still_loses_its_force_at_its_end() {
+    assert_eq!(known_reversed(Set::Short), 0);
 }
 
 #[test]
 fn driving_keeps_its_force() {
     assert_eq!(corners(Set::Short), 0);
-    let over = driving(Set::Short);
+    assert_eq!(driving(Set::Short, true), 0, "known");
+    let over = driving(Set::Short, false);
     assert!(over <= 2, "{over}: worse than it was");
 }
 

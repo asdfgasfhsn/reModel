@@ -344,6 +344,7 @@ const READY: Saved = Saved {
     tested: true,
     reversed: None,
     invert: false,
+    known: false,
     strength: None,
     strength_auto: None,
     min: 0,
@@ -432,6 +433,30 @@ fn the_push_test_learns_the_floor() {
     assert_eq!(run(&[(-9.0, Some(Left)), (0.0, None), (9.0, Some(Right))]), 0);
 }
 
+/// Which way a wheel goes is known once its axis was seen to go as the player
+/// saw it, and from a pass of before that was kept by its floor.
+#[test]
+fn the_push_test_knows_a_wheel_it_measured() {
+    use Side::{Left, Right};
+    let run = |answers: &[(f32, Option<Side>)]| {
+        let mut t = PushTest::default();
+        answers.iter().for_each(|&(moved, saw)| t.answer(moved, saw));
+        t.known()
+    };
+    assert!(run(&[(0.0, None), (-70.0, Some(Left)), (70.0, Some(Right))]));
+    assert!(!run(&[(0.0, Some(Left)), (0.0, Some(Right))]), "never read");
+    let passed = Saved { tested: true, ..Saved::default() };
+    assert!(!passed.tune().known);
+    assert!(Saved { min: 15, ..passed }.tune().known && Saved { known: true, ..passed }.tune().known);
+    assert!(!Saved { tested: false, known: true, min: 15, ..passed }.tune().known);
+    let mut read = Saved::default();
+    for line in (Saved { known: true, ..passed }).text().lines() {
+        let (k, v) = line.split_once(" = ").unwrap();
+        assert!(read.parse(k, v));
+    }
+    assert!(read.known);
+}
+
 #[test]
 fn a_chosen_strength_is_told_from_our_own() {
     assert_eq!(Saved::default().tune().strength, 50);
@@ -456,7 +481,7 @@ fn a_chosen_strength_is_told_from_our_own() {
 fn t04_nothing_passes_the_cap() {
     let odd = [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 1e30, -7.0, 450.0, -450.0];
     for strength in [0, 30, 60, 100, 101, 200, 255] {
-        let mut r = Rig::new(Tune { strength, min: 255, invert: false }, Driver::Logitech);
+        let mut r = Rig::new(Tune { strength, min: 255, invert: false, known: false }, Driver::Logitech);
         r.run(20);
         r.wheel = Some(10.0);
         r.run(1200);
@@ -720,6 +745,7 @@ fn settings_are_kept_in_devices_txt() {
         tested: true,
         reversed: Some(false),
         invert: true,
+        known: false,
         strength: Some(40),
         strength_auto: None,
         // (20 in an older release's file.)

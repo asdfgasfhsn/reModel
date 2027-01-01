@@ -384,7 +384,7 @@ impl Controls {
         let previews = games::PREVIEWS.iter().map(|g| {
             let id = format!("{PREVIEW}{}", g.id);
             let row = Row::switch(&id, title_of(g.id), ["Off", "On"], usize::from(saved.previews.has(g.id))).help(
-                "Wheel force here is a guess no real wheel has tried. Start at 20 to 25% Strength, hands on the wheel.",
+                "A preview: how strong it should be is a guess. Start at 20 to 25% Strength, hands on the wheel.",
             );
             grey(row, off)
         });

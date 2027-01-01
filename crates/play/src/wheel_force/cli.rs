@@ -108,6 +108,7 @@ pub(super) fn ask(
         }
     };
     (saved.tested, saved.invert, saved.min) = (true, invert, test.floor());
+    saved.known = test.known();
     if saved.chosen_strength(false).is_none() {
         (saved.strength, saved.strength_auto) = (Some(super::engine::STRENGTH_DEFAULT), Some(true));
     }

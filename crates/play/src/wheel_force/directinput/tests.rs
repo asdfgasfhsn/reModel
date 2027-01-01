@@ -280,7 +280,7 @@ fn windows_sends_no_more_than_all_of_it() {
     let mut s = sender(&fake);
     s.backend.acquire().unwrap();
     // (A strength no menu sets: held to the most.)
-    let mut engine = Engine::new(Tune { strength: 200, min: 20, invert: false });
+    let mut engine = Engine::new(Tune { strength: 200, min: 20, invert: false, known: false });
     let mut now = Instant::now();
     let mut most = 0;
     for i in 0..600 {

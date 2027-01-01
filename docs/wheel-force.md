@@ -55,13 +55,15 @@ nothing pulls the wrong way or swings. By calculation the pull becomes clearer f
 ## Previews of other games
 
 Sega Touring Car Championship, Daytona USA, Sega Rally Championship, Super GT 24h and OverRev have
-wheel force as previews. **No real wheel has tried any of them yet**, and how strong each should
-be is a guess.
+wheel force as previews. One player has tried the first four on a Logitech G29 and says they feel
+much like Indianapolis 500 at 100% Strength; on that wheel OverRev gave no force, and we don't know why
+yet. How strong each should be is still a guess.
 
 Each is off until you turn it on: **Settings > Controls > Wheel force > Previews**, once Wheel force
 itself is on. Strength and the stop key are the same for every game. For a game's first try:
 
-1. Set **Strength** to 20 or 25%, whatever you use in Indianapolis 500.
+1. Set **Strength** to 20 or 25%, whatever you use in Indianapolis 500. You may feel nothing there, as
+   on that G29: it is where to start, not where to stay.
 2. Keep both hands on the wheel, thumbs outside the spokes. These games are likelier to make a
    wheel swing when you let go of it.
 3. Go up 5 at a time, and [tell us](https://github.com/asdfgasfhsn/reModel/issues/25) what you feel: which way it pulls
@@ -154,7 +156,10 @@ computer itself and plug the wheel in again.
 **Walls are felt, but no pull to the middle.** It is weaker than your wheel's own friction. Tell us at which Strength.
 Do the test again, answering **I felt nothing** if you did, and raise Strength.
 
-**"Wheel force faded out: ..."** The message says why:
+**"Wheel force faded out: ..."** If the test saw your wheel move, this comes only when the wheel has run to
+the very end of its turn, or has lain there for 6 seconds: turn it back and the force returns. If it pulls away
+from the middle, do the test again. The rest of this section is for a wheel the test passed without seeing it
+move. The message says why:
 
 - *the wheel ran out to one side*: it went outwards faster and faster. Turn it back and the
   force returns. If it happens again within 20 seconds it stops, see next.

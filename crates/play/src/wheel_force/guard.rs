@@ -5,6 +5,11 @@
 //! never turned round, and nothing is tried out. It comes back by itself once
 //! the wheel is calm and back from there.
 //!
+//! A wheel whose push test measured which way it goes is not one that takes left
+//! for right, so there a quick turn is the driver's, and so is a hand that holds
+//! it still beyond the game's lock: it loses its force only where it runs to the
+//! end of its axis, or lies there, and never for good.
+//!
 //! A let go wheel that swings has only its damping.
 //!
 //! Pure: it is stepped once a tick, and time is passed in. The rim is in the
@@ -68,6 +73,8 @@ pub struct Tick {
     pub sent: f32,
     /// The board does nothing but pull to its middle.
     pub centres: bool,
+    /// The push test measured which way this wheel goes.
+    pub known: bool,
 }
 
 #[derive(Default)]
@@ -113,14 +120,16 @@ impl Guard {
         }
         let far = t.at.abs() > LOCK_STEPS + SPARE || t.at.abs() >= t.end * END;
         self.since_run += t.dt;
-        let found = if self.runs(&t) { Some(Cut::Runs) } else { self.lies(&t).then_some(Cut::Still) };
+        let at_end = t.at.abs() >= t.end * END;
+        let found =
+            if self.runs(&t) && (!t.known || at_end) { Some(Cut::Runs) } else { self.lies(&t).then_some(Cut::Still) };
         if let Some(why) = found.filter(|_| self.cut.is_none()) {
             (self.cut, self.calm) = (Some(why), 0.0);
             self.cuts[why as usize] += 1;
             if why == Cut::Runs {
                 self.runs_in_a_row = if self.since_run <= RUNS_WITHIN { self.runs_in_a_row + 1 } else { 1 };
                 self.since_run = 0.0;
-                if self.runs_in_a_row >= RUNS_MOST {
+                if self.runs_in_a_row >= RUNS_MOST && !t.known {
                     return Err(why);
                 }
             }
@@ -160,7 +169,7 @@ impl Guard {
 
     fn lies(&mut self, t: &Tick) -> bool {
         let (within, long) = match t.at.abs() {
-            at if at > LOCK_STEPS + SPARE => BEYOND,
+            at if at > LOCK_STEPS + SPARE && !t.known => BEYOND,
             at if at >= t.end * END => NEAR_END,
             // (Elsewhere a hand may hold it as still as this.)
             _ => {
@@ -193,7 +202,7 @@ mod tests {
     }
 
     fn drive(g: &mut Guard, at: f32, speed: f32) -> Result<(), Cut> {
-        let t = Tick { dt: 0.004, at, middle: 0.0, speed, end: 373.0, sent: -0.2, centres: true };
+        let t = Tick { dt: 0.004, at, middle: 0.0, speed, end: 373.0, sent: -0.2, centres: true, known: false };
         g.step(t).map(|_| ())
     }
 
@@ -211,5 +220,35 @@ mod tests {
         g.forget();
         wait(&mut g, RUNS_WITHIN / 2.0);
         assert_eq!(run(&mut g), Err(Cut::Runs));
+    }
+
+    /// A quick turn, or a hand held beyond the lock, on a wheel known to be the
+    /// right way round: nothing. At the end of its axis it is cut all the same.
+    #[test]
+    fn a_known_wheel_is_cut_only_at_its_end() {
+        let tick = |at: f32, speed: f32| Tick {
+            dt: 0.004,
+            at,
+            middle: 0.0,
+            speed,
+            end: 373.0,
+            sent: -0.2,
+            centres: true,
+            known: true,
+        };
+        let mut g = Guard::default();
+        for _ in 0..5 {
+            let (mut at, mut speed) = (1.0, 60.0);
+            while at < 200.0 {
+                speed *= 1.02;
+                at += speed * 0.004;
+                g.step(tick(at, speed)).unwrap();
+            }
+            (0..1250).for_each(|_| assert!(g.step(tick(200.0, 0.0)).is_ok()));
+            g.step(tick(0.0, 0.0)).unwrap();
+        }
+        assert_eq!((g.cut, g.cuts), (None, [0, 0]));
+        (0..1600).for_each(|_| assert!(g.step(tick(372.0, 0.0)).is_ok()));
+        assert_eq!(g.cut, Some(Cut::Still));
     }
 }

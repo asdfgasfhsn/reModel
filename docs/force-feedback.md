@@ -1126,7 +1126,21 @@ motor and never turns the force round to find something out.
 Out over 0.03 s, back in over 1 s. After a **second** run within 20 seconds of force the force stays off until the player turns it on again
 (pause, Wheel force) or the next game starts. (Until 2027-01-01 any second run in a game did that. The one player with a real
 wheel, the right way round, had a run on 2026-12-31 and another on 2027-01-01, the second by their account in a big crash [issue #25]:
-a driver's runs are now and then, a reversed wheel's come as soon as it is let go.) The push test's pass stays; the message suggests the test if the
+a driver's runs are now and then, a reversed wheel's come as soon as it is let go.) 
+
+**A wheel the push test measured** (since 2027-01-01) is another matter. The test passes only if the axis and the player agree
+which way it went, so once the axis was seen to move 5 degrees the wheel is known not to take left for right
+(`wheel_known` in `devices.txt`; a pass of before that is known by its floor, `wheel_min`, which is only learnt from an axis that
+moved). For it a run counts only if it reaches the last tenth of the axis, the cut for lying still beyond the lock is left out (the one
+near the axis' end stays), and no number of runs ends the force for good. The G29 of issue #25 was cut three times in one evening
+of driving: two runs (`daytona`, `sgt24h`) and one lying still (`sgt24h`). What is given up: if the wheel's own
+driver is set to reverse its forces after the test, it runs to its end before it is cut, and again each time it is brought back.
+On the made-up wheels (`make wheel-sim`, 240 minutes a driver, first and second set): hard driving on a 900 degree wheel was cut 25 and 32
+times for runs and is now never; on a 270 degree one, whose end is the game's lock, 42 and 32 times and now 18 and 18. No driver is stopped for good,
+nor is a known wheel let go (0 of 600 on each; 3 and 4 before). Turned the wrong way round after its test, it was pushed outwards at its end for 6.0 s at
+most (0 of 600 over the limit).
+
+The push test's pass stays; the message suggests the test if the
 wheel pulls away from the middle. A middle that the board moves starts the counts again.
 
 What the player sees: "Wheel force faded out: the wheel ran out to one side. It comes back once it is turned back." once for
@@ -1236,7 +1250,7 @@ and how wide the worst swings after a minute, degrees each side:
 
 ## 10. The previews (2027-01-01: `stcc`, `daytona`, `srallyc`, `sgt24h`, `overrev`)
 
-`wheel_force::games`. **No real wheel has played any of them**, and how strong each is meant to be is not known. Each is off until
+`wheel_force::games`. One G29 has played them (issue #25, 2027-01-01): `stcc`, `daytona`, `srallyc` and `sgt24h` "felt really good, very similar" to `indy500` at 100% Strength and nothing was felt at 25%; `overrev` gave no force, cause unknown. How strong each is meant to be is not known. Each is off until
 turned on for the wheel (Wheel force > Previews; `wheel_games` in `devices.txt`), on top of the push test.
 
 | Game | How its force is made |

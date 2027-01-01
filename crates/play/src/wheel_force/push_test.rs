@@ -55,6 +55,8 @@ pub struct PushTest {
     /// did.
     quiet: Option<usize>,
     stirred: Option<usize>,
+    /// A push moved the axis and the player saw it go the same way.
+    agreed: bool,
 }
 
 impl Default for PushTest {
@@ -66,6 +68,7 @@ impl Default for PushTest {
             first: None,
             quiet: None,
             stirred: None,
+            agreed: false,
         }
     }
 }
@@ -108,6 +111,12 @@ impl PushTest {
         }
     }
 
+    /// The axis itself showed which way this wheel's forces go, and the player
+    /// saw the same: for [`Tune::known`](super::engine::Tune).
+    pub fn known(&self) -> bool {
+        self.agreed
+    }
+
     /// After a pulse: how far the axis moved (degrees, right positive) and
     /// what the player saw (None: nothing).
     pub fn answer(&mut self, moved: f32, saw: Option<Side>) {
@@ -120,6 +129,7 @@ impl PushTest {
             self.step = Step::Failed("the wheel's axis and your answer disagree");
             return;
         }
+        self.agreed |= saw.is_some() && moved.abs() >= STEP_DEGREES;
         // (The axis alone never passes: push again.)
         if saw.is_none() && moved.abs() >= STEP_DEGREES {
             self.unfelt += 1;

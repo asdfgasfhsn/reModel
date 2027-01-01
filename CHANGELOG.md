@@ -15,8 +15,8 @@ creates the annotated tag `vx.y.z` without pushing. Details in
 
 ## Unreleased
 
-- **Wheel force previews** for five more games: Sega Touring Car Championship, Daytona USA, Sega Rally Championship, Super GT 24h and OverRev. Each is off until you turn it on under **Wheel force > Previews**. No real wheel has tried them yet, so start at 20 to 25% Strength. (#25)
-- Wheel force no longer stays off after two quick turns of the wheel far apart in a game. It does so only when they come within 20 seconds, as on a wheel that is the wrong way round. (#25)
+- **Wheel force previews** for five more games: Sega Touring Car Championship, Daytona USA, Sega Rally Championship, Super GT 24h and OverRev. Each is off until you turn it on under **Wheel force > Previews**. On the one wheel that has tried them, a Logitech G29, the first four feel much like Indy 500, but OverRev gave no force and we're still looking into it. Start at 20 to 25% Strength and go up until you feel it. (#25)
+- **Wheel force no longer fades out while you're just driving fast.** The safety check for a wheel that's the wrong way round mistook quick turns, and holding the wheel hard over, for one. If the direction test saw your wheel move, the force now fades only when the wheel runs to the very end of its turn, and it always comes back. On other wheels it stays off only after two such runs within 20 seconds. (#25)
 
 ## 0.31.1 (2027-01-01): crosshairs, and wheel force in Indy 500
 

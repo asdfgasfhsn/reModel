@@ -400,6 +400,7 @@ impl FirstRun {
             Step::Passed { invert } => {
                 self.saved.invert = invert;
                 self.saved.min = self.test.floor();
+                self.saved.known = self.test.known();
                 if self.saved.strength.is_none() || self.saved.strength_auto == Some(true) {
                     (self.saved.strength, self.saved.strength_auto) =
                         (Some(super::engine::STRENGTH_DEFAULT), Some(true));

@@ -160,6 +160,8 @@ pub struct Saved {
     /// round only. (None: a pass from before this was kept.)
     pub reversed: Option<bool>,
     pub invert: bool,
+    /// The axis was seen to go the way it was pushed in that test.
+    pub known: bool,
     pub strength: Option<u8>,
     /// Whether reModel put `strength` there and not the player: a new test sets
     /// it anew. (None: not said, by a release that did not know.)
@@ -179,6 +181,7 @@ impl Saved {
             "wheel_tested" => self.tested = v == "yes",
             "wheel_tested_reversed" => self.reversed = Some(v == "yes"),
             "wheel_invert" => self.invert = v == "yes",
+            "wheel_known" => self.known = v == "yes",
             "wheel_strength" => self.strength = percent(STRENGTH_MAX),
             "wheel_strength_auto" => self.strength_auto = Some(v == "yes"),
             // (Releases up to 0.26 went to 20.)
@@ -205,6 +208,9 @@ impl Saved {
         }
         if self.invert {
             s += "wheel_invert = yes\n";
+        }
+        if self.known && self.tested {
+            s += "wheel_known = yes\n";
         }
         if let Some(n) = self.strength {
             s += &format!("wheel_strength = {n}\n");
@@ -247,6 +253,13 @@ impl Saved {
 
     /// [`Saved::tune`] with a system's defaults.
     pub fn tune_for(&self, limits: Limits) -> Tune {
-        Tune { strength: self.strength.unwrap_or(limits.default), min: self.min, invert: self.invert }
+        Tune {
+            strength: self.strength.unwrap_or(limits.default),
+            min: self.min,
+            invert: self.invert,
+            // (A floor is only learnt from an axis seen to move: a pass of
+            // before this was kept.)
+            known: self.tested && (self.known || self.min > 0),
+        }
     }
 }
