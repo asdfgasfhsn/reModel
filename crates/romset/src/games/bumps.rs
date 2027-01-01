@@ -34,7 +34,7 @@ const INDY500: Bumps = Bumps {
         strength: LIGHT,
     }],
     jolts: Jolts::Silent,
-    and_while: None,
+    and_while: &[],
 };
 
 /// Every new touch of a wall or bank sets `0x2142C8` to 1, however light; a
@@ -49,7 +49,7 @@ const SRALLYC: Bumps = Bumps {
         Bump { name: "car", at: 0x20_afa4, size: 4, when: When::Restarts(30), only_while: SPEED, strength: LIGHT },
     ],
     jolts: Jolts::Silent,
-    and_while: None,
+    and_while: &[],
 };
 const SPEED: Option<u32> = Some(0x20_b0b4);
 
@@ -65,15 +65,17 @@ const STCC: Bumps = Bumps {
         Bump { name: "car", at: 0x20_accc, size: 4, when: When::Starts, only_while: None, strength: LIGHT },
     ],
     jolts: Jolts::Grade,
-    and_while: None,
+    and_while: &[],
 };
 
 /// `0x595A45` is 2 for the frame of any blow, a wall's or a car's.
 /// `0x595A96` is how many frames a wall shakes the car (6 to 24 seen; from
 /// the angle of the hit and the speed), counted down. Both happen in the attract
-/// loop too, from its fourth minute, so `0x595CA5` must be 1: a race, until
-/// the car stops rolling after time runs out; 0 in the demos. The race clock
-/// is no gate: it is 0 while the car still rolls, and hits walls.
+/// loop too, from its fourth minute, so one of two must say that the player
+/// drives; both are 0 in the demos. `0x595CA5` is 1 in a race, until the car
+/// stops rolling after time runs out, but stays 0 in Time Attack. The race
+/// clock `0x595CE0` runs in both, but is 0 while the car still rolls, and
+/// hits walls.
 const OVERREV: Bumps = Bumps {
     list: &[
         Bump { name: "hit", at: 0x59_5a45, size: 1, when: When::Becomes(2), only_while: None, strength: LIGHT },
@@ -81,7 +83,7 @@ const OVERREV: Bumps = Bumps {
         Bump { name: "crash", at: 0x59_5a96, size: 1, when: When::Reaches(10), only_while: None, strength: 1.0 },
     ],
     jolts: Jolts::Silent,
-    and_while: Some(((0x59_5ca5, 1), 1, 1)),
+    and_while: &[((0x59_5ca5, 1), 1, 1), ((0x59_5ce0, 1), 1, 255)],
 };
 
 /// For the player's car, the 14th of 14: `0x52C078` is what the game's own
@@ -98,7 +100,7 @@ const SGT24H: Bumps = Bumps {
         Bump { name: "crash", at: 0x52_bb74, size: 4, when: When::Becomes(0xa0_1208), only_while: None, strength: 1.0 },
     ],
     jolts: Jolts::Silent,
-    and_while: None,
+    and_while: &[],
 };
 
 /// `0x501E70` is player 1's health, a byte, 208 when full; half of its falls
@@ -123,7 +125,7 @@ const RCHASE2: Bumps = Bumps {
         Bump { name: "shake", at: 0x50_1ec8, size: 4, when: When::Becomes(5), only_while: RIDING, strength: LIGHT },
     ],
     jolts: Jolts::Silent,
-    and_while: None,
+    and_while: &[],
 };
 const RIDING: Option<u32> = Some(0x50_1f38);
 
@@ -153,7 +155,7 @@ const MOTORAID: Bumps = Bumps {
         },
     ],
     jolts: Jolts::Silent,
-    and_while: Some(((0x51_7a80, 2), 1, 1)),
+    and_while: &[((0x51_7a80, 2), 1, 1)],
 };
 
 /// `0x500494` is the tank's armour, 400 when full: a shot takes 5 to 8, a
@@ -173,7 +175,7 @@ const DESERT: Bumps = Bumps {
         },
     ],
     jolts: Jolts::Silent,
-    and_while: Some(((0x52_1288, 1), 0, 1)),
+    and_while: &[((0x52_1288, 1), 0, 1)],
 };
 
 #[cfg(test)]
@@ -186,6 +188,7 @@ mod tests {
     fn a_demo_is_not_felt() {
         for (id, hit, race, demo) in [
             ("overrev", (0x59_5a45, 0, 2), [(0x59_5ca5, 1); 2], [(0x59_5ca5, 0); 2]),
+            ("overrev", (0x59_5a45, 0, 2), [(0x59_5ce0, 47); 2], [(0x59_5ce0, 0); 2]),
             ("motoraid", (0x57_bb6c, 0, 1), [(0x51_7a80, 1), (0x51_7bc0, 900)], [(0x51_7a80, 4), (0x51_7bc0, 1200)]),
             ("desert", (0x50_0494, 400, 350), [(0x52_1288, 0); 2], [(0x52_1288, 3); 2]),
         ] {

@@ -258,6 +258,10 @@ loose in `rom/srallyc/`): attract, car and course select, and races.
   course polygons' attribute words and last four words; the later
   stages and championship; a browser build tried with the chips loose
   (`remodel web-index` lists it).
+  *Confirmed (by running it, 2027-01-01):* the car and course screens take
+  the accelerator only from between `0xB0` (nothing) and `0xC0` (chosen), about
+  three quarters of the pedal, whatever the brake, gear or wheel do; the race
+  takes any of it.
 
 ## Contacts (for the rumble)
 

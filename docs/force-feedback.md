@@ -1262,7 +1262,7 @@ turned on for the wheel (Wheel force > Previews; `wheel_games` in `devices.txt`)
 
 - The highest level is **half the motor** for the last three: `stcc`'s strongest push comes to 30 of 63 and `daytona`'s to 32, so one
   Strength does for all. A level not said again for 9 frames is over.
-- **Driven**: the race clock or state of the game's ground table (section 6); `overrev` the byte at `0x595CA5`.
+- **Driven**: the race clock or state of the game's ground table (section 6); `overrev` the byte at `0x595CA5`, or its clock `0x595CE0` above 0 (Time Attack never sets the first).
 - **The guard** (9.3) watches for runs away against any force of the last three and of `stcc`, not only against a pull to the middle.
 - **Three times our damping** for those four: their force follows the wheel of two frames ago, so a let go wheel swings on it.
 

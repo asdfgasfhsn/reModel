@@ -188,6 +188,9 @@ The player's car record is at `0x595A40` (car 0, `0x2BC` bytes a car). *Confirme
 - *Correction (2026-12-24):* the demos do hit things, the first at frame 10,797 of a run with no input, and the rumble played it. The byte
   `0x595CA5` tells them from a race: 1 from the start of a race (2316 of `coin-start`) until the car stops rolling after time runs out
   (7263, the clock at 0 since 6036), 0 in the demos and menus (*confirmed* by running it, 30,000 frames of attract; `overrevb` the same).
+- *Correction (2027-01-01, confirmed by running it):* `0x595CA5` stays 0 in Time Attack, for the whole run
+  (`coin-start` with `wheel=0xd0@1380-1400` picks it), so it had no rumble and no wheel force. The clock `0x595CE0` runs there as
+  in a race, and is 0 in the demos, so either of the two now says that the player drives.
 - In 8,000 frames of the attract loop there was no shake and no sound; the byte at `0x595A45` does take the value 4, with the clock
   `0x595CE0` at 0. The clock is also 0 while the car rolls on after time runs out, and it still hits walls then.
 - *Unconfirmed:* a car door to door (not reached in a run). `overrevb` has both values at the same

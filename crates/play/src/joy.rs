@@ -374,6 +374,8 @@ struct Dev {
     used: bool,
     /// The elements that have sent a value: any other's is the system's word.
     heard: HashSet<Element>,
+    /// The least and most each axis sent (for a report).
+    reached: BTreeMap<Element, (f32, f32)>,
     /// What it is known to have besides (`Seen::has`).
     has: Vec<Element>,
     /// What a standard pad holds, for the bindings that name it.
@@ -727,6 +729,7 @@ impl Joy {
                     raw,
                     used: self.was_used.contains(&model),
                     heard: HashSet::new(),
+                    reached: BTreeMap::new(),
                     has: s.has,
                     pad: PadState::default(),
                     held: Vec::new(),
@@ -751,6 +754,10 @@ impl Joy {
                     self.was_used.insert(key.model);
                 }
                 let was = d.raw.insert(e, v);
+                if e.kind == ElementKind::Axis {
+                    let r = d.reached.entry(e).or_insert((v, v));
+                    *r = (r.0.min(v), r.1.max(v));
+                }
                 if v.abs() <= 0.5 {
                     self.kept.remove(&(key, e));
                 }
@@ -1215,6 +1222,25 @@ impl Joy {
             self.profiles.iter().flat_map(Profile::slots).find_map(of)
         };
         here.or_else(everywhere)
+    }
+
+    /// For a report: how far each axis of the wheels and pedals in use went
+    /// since it was plugged in, and how it is set up.
+    pub fn axes_report(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        for d in self.devs.iter().filter(|d| !d.reached.is_empty() && self.class(d) != Class::Pad && self.active(d)) {
+            for (e, (low, high)) in &d.reached {
+                let set = match self.cal(d.key, *e) {
+                    Some(c) => {
+                        let (a, b) = (c.read(Part::Whole, *low), c.read(Part::Whole, *high));
+                        format!("set up as {}; the game got {:.2} to {:.2}", c.text(), a.min(b), a.max(b))
+                    }
+                    None => "not set up".into(),
+                };
+                out.push(format!("{} {e}: sent {low:.3} to {high:.3}, {set}", d.name));
+            }
+        }
+        out
     }
 
     fn set_end(&mut self, key: DeviceKey, e: Element, rest: bool, b: &Bindings) -> Result<(), JoyError> {

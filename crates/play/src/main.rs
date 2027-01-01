@@ -5471,6 +5471,7 @@ impl Play {
             frame: before.filter(|p| p.game == s.game.id).and_then(|p| p.frame),
         });
         f.pads = self.gilrs.as_ref().map_or_else(Vec::new, |g| g.gamepads().map(|(_, p)| describe_pad(&p)).collect());
+        f.axes = self.joy.axes_report();
         if let Some(g) = &self.gpu {
             let w = &g.window;
             let size = w.inner_size();

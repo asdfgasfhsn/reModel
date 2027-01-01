@@ -653,6 +653,19 @@ fn what_a_device_still_needs() {
     assert_eq!(of(&r), Setup::Ready);
 }
 
+/// A pedal that gives the game less than all of it shows in a report.
+#[test]
+fn a_report_has_how_far_a_pedal_went() {
+    let mut r = Rig::new();
+    r.plug(0, 1, "G29", Class::Named, &[(A(1), -1.0)]);
+    bound(r.capture(all(GAS), 0, A(1), -1.0, 1.0));
+    let said = r.j.axes_report().join("\n");
+    assert!(
+        said.contains("G29 a1: sent -1.000 to 1.000, set up as pedal") && said.contains("got 0.00 to 1.00"),
+        "{said}"
+    );
+}
+
 #[test]
 fn an_ignored_device_is_left_alone() {
     let mut r = Rig::new();

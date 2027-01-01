@@ -8,7 +8,6 @@
 
 use super::GAME;
 use model2::wheel_board::{Commands, Effect};
-use romset::ground::Word;
 use romset::{Feedback, FfProtocol};
 
 /// What a game asks of its wheel at a moment.
@@ -61,13 +60,10 @@ enum How {
 pub struct Game {
     pub id: &'static str,
     how: How,
-    /// It is being driven while this is from `.1` to `.2`; None: as its ground
-    /// table says.
-    driven: Option<(Word, u32, u32)>,
 }
 
 const fn game(id: &'static str, how: How) -> Game {
-    Game { id, how, driven: None }
+    Game { id, how }
 }
 
 /// The previews, in the order of their bits in [`Previews`] (so new ones go
@@ -77,8 +73,7 @@ pub static PREVIEWS: [Game; 5] = [
     game("daytona", How::Once),
     game("srallyc", How::Level),
     game("sgt24h", How::Level),
-    // (1 while a race runs, as for its rumble: `games/bumps.rs`.)
-    Game { driven: Some(((0x59_5ca5, 1), 1, 1)), ..game("overrev", How::Level) },
+    game("overrev", How::Level),
 ];
 static INDY500: Game = game(GAME, How::Board { steers: false });
 
@@ -92,10 +87,13 @@ impl Game {
     }
 
     /// Whether it is being driven: boards are also sent centring outside a
-    /// race.
+    /// race. As its ground table says, or for a game without one its bumps.
     pub fn driven(&self, peek: impl Fn(u32, usize) -> Option<u32>) -> bool {
-        let word = self.driven.or_else(|| romset::games::ground::ground(self.id).map(|g| g.only_while));
-        word.is_some_and(|((at, len), from, to)| peek(at, len as usize).is_some_and(|v| (from..=to).contains(&v)))
+        if let Some(((at, len), from, to)) = romset::games::ground::ground(self.id).map(|g| g.only_while) {
+            return peek(at, len as usize).is_some_and(|v| (from..=to).contains(&v));
+        }
+        let b = romset::games::bumps::bumps(self.id);
+        !b.and_while.is_empty() && b.driving(peek)
     }
 }
 
@@ -235,6 +233,21 @@ mod tests {
             assert!((1..4).any(|v| g.driven(|_, _| Some(v))), "{}", g.id);
         }
         assert!(find("topskatr").is_none());
+    }
+
+    /// Time Attack never sets the flag a race has: its clock says it.
+    #[test]
+    fn overrev_is_driven_in_time_attack_too() {
+        let held = |flag, clock| {
+            move |at, _| match at {
+                0x59_5ca5 => Some(flag),
+                0x59_5ce0 => Some(clock),
+                _ => Some(0),
+            }
+        };
+        let g = find("overrev").unwrap();
+        assert!(g.driven(held(1, 62)) && g.driven(held(1, 0)) && g.driven(held(0, 47)));
+        assert!(!g.driven(held(0, 0)), "menus and demos");
     }
 
     #[test]

@@ -79,13 +79,20 @@ pub enum Jolts {
 pub struct Bumps {
     pub list: &'static [Bump],
     pub jolts: Jolts,
-    /// For any bump this value must also be from `.1` to `.2`, for a game in
-    /// which nothing that is just 0 or not says that the player is driving.
-    pub and_while: Option<(crate::ground::Word, u32, u32)>,
+    /// For any bump one of these values must also be from `.1` to `.2` (none:
+    /// always), for a game in which nothing that is just 0 or not says that
+    /// the player is driving.
+    pub and_while: &'static [(crate::ground::Word, u32, u32)],
 }
 
 impl Bumps {
-    pub const NONE: Bumps = Bumps { list: &[], jolts: Jolts::Hit, and_while: None };
+    pub const NONE: Bumps = Bumps { list: &[], jolts: Jolts::Hit, and_while: &[] };
+
+    /// Whether the player drives, as far as [`Bumps::and_while`] says.
+    pub fn driving(&self, peek: impl Fn(u32, usize) -> Option<u32>) -> bool {
+        let holds = |&((at, size), from, to): &_| peek(at, size as usize).is_some_and(|v| (from..=to).contains(&v));
+        self.and_while.is_empty() || self.and_while.iter().any(holds)
+    }
 }
 
 /// Follows a game's bumps from frame to frame.
@@ -108,10 +115,7 @@ impl BumpReader {
     /// reads so many bytes at an address, without side effects.
     pub fn frame(&mut self, peek: impl Fn(u32, usize) -> Option<u32>) -> Option<&'static Bump> {
         let mut hardest: Option<&'static Bump> = None;
-        let driving = self
-            .bumps
-            .and_while
-            .is_none_or(|((at, size), from, to)| peek(at, size as usize).is_some_and(|v| (from..=to).contains(&v)));
+        let driving = self.bumps.driving(&peek);
         for (b, before) in self.bumps.list.iter().zip(&mut self.before) {
             let now = peek(b.at, b.size as usize);
             let last = std::mem::replace(before, now);
@@ -146,7 +150,7 @@ mod tests {
             bump("flag", 12, When::Starts, 0.3),
         ],
         jolts: Jolts::Silent,
-        and_while: None,
+        and_while: &[],
     };
 
     /// The bumps over frames of (gate, wall, car, flag).
@@ -172,7 +176,7 @@ mod tests {
                 bump("hard", 4, When::Reaches(10), 1.0),
             ],
             jolts: Jolts::Hit,
-            and_while: None,
+            and_while: &[],
         };
         let mut r = BumpReader::new(SIZES);
         let f = [0, 6, 5, 0, 9, 8, 0, 11, 10, 9, 10].map(|size| [1, size, 0, 0]);
@@ -183,7 +187,7 @@ mod tests {
 
     #[test]
     fn both_gates_must_be_open() {
-        const TWO: Bumps = Bumps { and_while: Some(((12, 4), 1, 2)), ..LIST };
+        const TWO: Bumps = Bumps { and_while: &[((12, 4), 1, 2)], ..LIST };
         for (gate, second, felt) in [(1, 1, true), (1, 2, true), (1, 0, false), (1, 3, false), (0, 1, false)] {
             let mut r = BumpReader::new(TWO);
             play(&mut r, &[[gate, 0, 1, second]]);
@@ -196,7 +200,7 @@ mod tests {
         const FLAGS: Bumps = Bumps {
             list: &[bump("wall", 4, When::Sets(1), 0.6), bump("bike", 4, When::Sets(0x1e), 0.4)],
             jolts: Jolts::Silent,
-            and_while: None,
+            and_while: &[],
         };
         let mut r = BumpReader::new(FLAGS);
         // A bike, a wall while still on it, another bike, off; then both.
@@ -210,7 +214,7 @@ mod tests {
         const ARMOUR: Bumps = Bumps {
             list: &[bump("hit", 4, When::Falls(400), 0.4), bump("big hit", 4, When::Loses(30), 0.7)],
             jolts: Jolts::Silent,
-            and_while: None,
+            and_while: &[],
         };
         let f = [400, 392, 342, 342, 400, 1, 0].map(|a| [1, a, 0, 0]);
         let want = [None, Some("hit"), Some("big hit"), None, None, Some("big hit"), Some("hit")];
@@ -220,7 +224,7 @@ mod tests {
     #[test]
     fn a_health_that_goes_down() {
         const HEALTH: Bumps =
-            Bumps { list: &[bump("damage", 4, When::Falls(208), 0.7)], jolts: Jolts::Silent, and_while: None };
+            Bumps { list: &[bump("damage", 4, When::Falls(208), 0.7)], jolts: Jolts::Silent, and_while: &[] };
         let mut r = BumpReader::new(HEALTH);
         // Filled up, hit, the same, healed, and the last blow past 0; then
         // the count that is no health, and a new game.

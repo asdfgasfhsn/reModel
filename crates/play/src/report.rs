@@ -115,6 +115,8 @@ pub struct Facts {
     pub audio: String,
     /// One line per controller gilrs sees.
     pub pads: Vec<String>,
+    /// How far the axes of a wheel and pedals went, and how each is set up.
+    pub axes: Vec<String>,
     /// The player was started with `--game`, and the launcher has been shown.
     pub cli_game: bool,
     /// Which versions made and last wrote the settings file, as read.
@@ -158,6 +160,7 @@ static FACTS: Mutex<Facts> = Mutex::new(Facts {
     window: String::new(),
     audio: String::new(),
     pads: Vec::new(),
+    axes: Vec::new(),
     cli_game: false,
     settings_made: String::new(),
     launcher_seen: false,
@@ -421,6 +424,9 @@ pub fn system_text(game: Option<(&str, &str)>, settings: &str) -> String {
     }
     for p in &f.pads {
         line("Pad", p.clone());
+    }
+    for a in &f.axes {
+        line("Axis", a.clone());
     }
     let (_, how) = started(&f);
     line("Started", how);
