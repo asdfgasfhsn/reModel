@@ -55,9 +55,8 @@ nothing pulls the wrong way or swings. By calculation the pull becomes clearer f
 ## Previews of other games
 
 Sega Touring Car Championship, Daytona USA, Sega Rally Championship, Super GT 24h and OverRev have
-wheel force as previews. One player has tried the first four on a Logitech G29 and says they feel
-much like Indianapolis 500 at 100% Strength; on that wheel OverRev gave no force, and we don't know why
-yet. How strong each should be is still a guess.
+wheel force as previews. One player has tried all five on a real wheel and says they feel
+much like Indianapolis 500. How strong each should be is still a guess.
 
 Each is off until you turn it on: **Settings > Controls > Wheel force > Previews**, once Wheel force
 itself is on. Strength and the stop key are the same for every game. For a game's first try:

@@ -1250,7 +1250,7 @@ and how wide the worst swings after a minute, degrees each side:
 
 ## 10. The previews (2027-01-01: `stcc`, `daytona`, `srallyc`, `sgt24h`, `overrev`)
 
-`wheel_force::games`. One G29 has played them (issue #25, 2027-01-01): `stcc`, `daytona`, `srallyc` and `sgt24h` "felt really good, very similar" to `indy500` at 100% Strength and nothing was felt at 25%; `overrev` gave no force, cause unknown. How strong each is meant to be is not known. Each is off until
+`wheel_force::games`. One G29 has played them (issue #25, 2027-01-01): `stcc`, `daytona`, `srallyc` and `sgt24h` "felt really good, very similar" to `indy500` at 100% Strength and nothing was felt at 25%; `overrev` gave none, as it was played in a mode that never drove it (Time Attack, fixed since), and then worked like the others. How strong each is meant to be is not known. Each is off until
 turned on for the wheel (Wheel force > Previews; `wheel_games` in `devices.txt`), on top of the push test.
 
 | Game | How its force is made |
