@@ -1496,7 +1496,8 @@ pad, a DualShock 4 on Linux (see docs/force-feedback.md).
 
 ### Wheel force
 
-Experimental: force feedback to a steering wheel, in `indy500` only, on Linux (with the
+Experimental: force feedback to a steering wheel, in `indy500` and as previews in `stcc`, `daytona`, `srallyc`,
+`sgt24h` and `overrev` (each turned on by itself, none tried on a real wheel), on Linux (with the
 Steam Deck) and Windows, not on macOS. **Barely tried on real wheels: one player's G29 on
 Windows, with earlier versions, and nobody on Linux.** A powered wheel moves hard enough to
 hurt: keep your thumbs outside the spokes, and keep children and pets away from it.

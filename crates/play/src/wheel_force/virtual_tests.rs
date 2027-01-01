@@ -269,7 +269,7 @@ fn settled() -> i16 {
 /// of a driven game.
 fn frame(out: &Output, turned: f32) {
     let wheel = Some(turned);
-    let f = Frame { at: Instant::now(), board: told(&[0x67]), wheel, steps: 373.0, driven: true, present: true };
+    let f = Frame { at: Instant::now(), asks: told(&[0x67]).into(), wheel, steps: 373.0, driven: true, present: true };
     out.tell(|i| (i.frame, i.steer, i.paused) = (Some(f), wheel.map(|w| w / 450.0), false));
 }
 
@@ -397,7 +397,7 @@ fn v10_unplugged_and_plugged_in_again() {
     };
     let mut force = Force::default();
     force.focus(true);
-    force.start();
+    force.start(super::games::find("indy500").unwrap());
     let mut n = 0;
     let mut run = |f: &mut Force, s: Option<&Steering>, ms: u64| {
         let end = Instant::now() + Duration::from_millis(ms);
@@ -444,7 +444,7 @@ fn v11_a_device_that_stops_answering_holds_up_nothing() {
     };
     let mut force = Force::default();
     force.focus(true);
-    force.start();
+    force.start(super::games::find("indy500").unwrap());
     let mut worst = Duration::ZERO;
     for n in 0..150u64 {
         s.position = Some(if n < 3 { 0.0 } else { 0.1 });
@@ -766,7 +766,7 @@ fn v23_another_device_at_the_path_is_refused() {
     let Some(w) = Wheel::new(G29) else { return };
     let mut force = Force::default();
     force.focus(true);
-    force.start();
+    force.start(super::games::find("indy500").unwrap());
     let mut s = Steering {
         id: 1,
         name: "test".into(),

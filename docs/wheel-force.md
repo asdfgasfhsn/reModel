@@ -1,6 +1,7 @@
 # Force feedback on a steering wheel
 
-reModel can push the wheel of `indy500` the way its cabinet did. This page is for players:
+reModel can push the wheel of Indianapolis 500 the way its cabinet did, and has
+[previews](#previews-of-other-games) of five other driving games. This page is for players:
 what you should feel, how strong it is, how to stop it and what to do when something is
 wrong. Setting the wheel up as a controller is in [wheels.md](wheels.md); how it all works
 inside is in [force-feedback.md](force-feedback.md).
@@ -50,6 +51,21 @@ a description of the cabinet's board that is second-hand and unconfirmed, and fr
 At 20 to 25% you may feel little or nothing. That is all right: this is a safety check, that
 nothing pulls the wrong way or swings. By calculation the pull becomes clearer from about 35 to
 50%.
+
+## Previews of other games
+
+Sega Touring Car Championship, Daytona USA, Sega Rally Championship, Super GT 24h and OverRev have
+wheel force as previews. **No real wheel has tried any of them yet**, and how strong each should
+be is a guess.
+
+Each is off until you turn it on: **Settings > Controls > Wheel force > Previews**, once Wheel force
+itself is on. Strength and the stop key are the same for every game. For a game's first try:
+
+1. Set **Strength** to 20 or 25%, whatever you use in Indianapolis 500.
+2. Keep both hands on the wheel, thumbs outside the spokes. These games are likelier to make a
+   wheel swing when you let go of it.
+3. Go up 5 at a time, and [tell us](https://github.com/asdfgasfhsn/reModel/issues/25) what you feel: which way it pulls
+   in a corner, walls, other cars, grass.
 
 ## The test
 

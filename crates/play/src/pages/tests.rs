@@ -1067,8 +1067,8 @@ fn waiting_row() -> Player {
 impl Player {
     fn play(&mut self) {
         let wheel = self.pages.wheel.here().unwrap().wheel.clone().unwrap();
-        self.pages.wheel.start();
-        self.pages.wheel.frame(1, Default::default(), (true, true), Some(&wheel));
+        self.pages.wheel.start(crate::wheel_force::games::find("indy500").unwrap());
+        self.pages.wheel.frame(1, crate::wheel_force::games::Asks::default(), (true, true), Some(&wheel));
         assert!(self.pages.wheel.live());
     }
 

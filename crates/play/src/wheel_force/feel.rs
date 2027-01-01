@@ -5,7 +5,8 @@
 //! wheel's full force, right positive; the rim is counted in the game's own
 //! steps (docs/force-feedback.md, section 9).
 
-use model2::wheel_board::{Commands, Motion, Power, FULL, RATE};
+use super::games::Asks;
+use model2::wheel_board::{Motion, Power, FULL, RATE};
 
 /// The steering reading goes this many steps each way (0x10 to 0xF0), over
 /// the 135 degrees that are the game's full lock.
@@ -23,6 +24,10 @@ const FLOOR_SHARE: f32 = 1.0 / 3.0;
 /// go wheel with a tenth of its force in friction is at rest within 2 s,
 /// 30 ms late: `t09_...`.)
 pub const DAMPING: f32 = 0.10;
+/// As much more of it while the game's own force steers: that follows the
+/// wheel of two frames ago, and a let go wheel swings on it. (More than this
+/// settles hardly more wheels; docs/force-feedback.md, section 10.)
+const LATE_DAMPS: f32 = 3.0;
 /// What the board damps by itself, the same way.
 const BOARD_DAMPS: f32 = 0.036 * 100.0 / FULL;
 /// The brake holds with a third of the motor at half a turn a second.
@@ -85,7 +90,14 @@ impl Feel {
     }
 
     /// The force there, not over the strength.
-    pub fn force(&mut self, c: &Commands, dt: f32, way: Way) -> f32 {
+    pub fn force(&mut self, asks: &Asks, dt: f32, way: Way) -> f32 {
+        let damping = |more: f32, speed: f32| more * way.strength * speed / 100.0;
+        if let Some(push) = asks.push {
+            let force =
+                shaped(push.clamp(-1.0, 1.0), way.floor, way.strength) - damping(way.damping * LATE_DAMPS, self.speed);
+            return force.clamp(-way.strength, way.strength);
+        }
+        let c = &asks.board;
         let at = self.at.unwrap_or(0.0);
         self.owed += dt * RATE as f32;
         let mut power = Power::default();
@@ -102,7 +114,11 @@ impl Feel {
         force -= (braked * way.strength).copysign(self.speed);
         if c.damps() {
             force += power.damping / FULL * way.strength;
-            force -= (way.damping - BOARD_DAMPS).max(0.0) * way.strength * self.speed / 100.0;
+            force -= damping((way.damping - BOARD_DAMPS).max(0.0), self.speed);
+        } else if asks.steers {
+            // (Its pushes are its pull to the middle: the board damps only one of
+            // its own.)
+            force -= damping(way.damping * LATE_DAMPS, self.speed);
         }
         force.clamp(-way.strength, way.strength)
     }
@@ -127,6 +143,7 @@ pub fn slew(from: f32, to: f32, most: f32) -> f32 {
 mod tests {
     use super::super::sim::Rim;
     use super::*;
+    use model2::wheel_board::Commands;
 
     const TICK: f32 = 0.004;
 
@@ -168,7 +185,7 @@ mod tests {
 
     fn step(f: &mut Feel, c: &Commands, at: f32, way: Way) -> f32 {
         f.follow(at, TICK);
-        f.force(c, TICK, way)
+        f.force(&(*c).into(), TICK, way)
     }
 
     fn told(bytes: &[u8]) -> Commands {

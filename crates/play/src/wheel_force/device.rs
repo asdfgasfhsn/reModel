@@ -2,6 +2,7 @@
 //! `devices.txt`.
 
 use super::engine::{Limits, Tune, MIN_MAX, STRENGTH_MAX};
+use super::games::Previews;
 use romset::bindings::joy::{Element, ElementKind};
 use winit::keyboard::KeyCode;
 
@@ -165,6 +166,8 @@ pub struct Saved {
     pub strength_auto: Option<bool>,
     pub min: u8,
     pub stop: Stop,
+    /// The games it has force in beside `indy500`.
+    pub previews: Previews,
 }
 
 impl Saved {
@@ -182,6 +185,7 @@ impl Saved {
             "wheel_min" => self.min = percent(20).unwrap_or(0).min(MIN_MAX),
             // (Releases up to 0.26 had a setting for the pull to the middle.)
             "wheel_centring" => {}
+            "wheel_games" => self.previews = Previews::parse(v),
             "wheel_stop" => self.stop = Stop::parse(v).unwrap_or_default(),
             _ => return false,
         }
@@ -210,6 +214,9 @@ impl Saved {
         }
         if self.min > 0 {
             s += &format!("wheel_min = {}\n", self.min);
+        }
+        if !self.previews.is_empty() {
+            s += &format!("wheel_games = {}\n", self.previews.text());
         }
         if let Some(v) = self.stop.text() {
             s += &format!("wheel_stop = {v}\n");

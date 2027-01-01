@@ -5,8 +5,9 @@
 //! sections 8 and 9).
 
 use super::feel::{floor, slew, Feel, Way, DAMPING};
+use super::games::Asks;
 use super::guard::{Guard, Tick};
-use model2::wheel_board::{Commands, MIDDLE};
+use model2::wheel_board::MIDDLE;
 use std::time::{Duration, Instant};
 
 /// How much may be sent, by system (the same on both at present).
@@ -76,8 +77,8 @@ impl Default for Tune {
 #[derive(Clone, Copy, Debug)]
 pub struct Frame {
     pub at: Instant,
-    /// What the game has told its steering board.
-    pub board: Commands,
+    /// What the game asks of the wheel.
+    pub asks: Asks,
     /// The wheel from its centre, degrees, right positive; None: not read yet.
     pub wheel: Option<f32>,
     /// The game's steps from the centre to the axis' end.
@@ -306,7 +307,7 @@ impl Engine {
         self.feel.follow(at, dt);
         let speed = self.feel.speed();
         let strength = f32::from(self.tune.strength.min(self.limits.strength)) / 100.0;
-        let middle = f32::from(f.board.centre()) - f32::from(MIDDLE);
+        let middle = f32::from(f.asks.board.centre()) - f32::from(MIDDLE);
         let part = self.guard.step(Tick {
             dt,
             at: at - middle,
@@ -315,7 +316,7 @@ impl Engine {
             end: f.steps,
             // (As the wheel turns under it, not as it is written.)
             sent: if self.tune.invert { -self.out } else { self.out },
-            centres: f.board.only_centres(),
+            centres: f.asks.only_centres(),
         });
         let part = match part {
             Ok(part) => part,
@@ -326,7 +327,7 @@ impl Engine {
         };
         let measured = f32::from(self.tune.min.min(MIN_MAX)) / 100.0;
         let way = Way { strength, floor: floor(measured, strength), damping: DAMPING };
-        let push = self.feel.force(&f.board, dt, way) * part;
+        let push = self.feel.force(&f.asks, dt, way) * part;
         // (The cap, after every sum and curve.)
         let most = strength.min(self.limits.total);
         let push = push.clamp(-most, most) * ramp;

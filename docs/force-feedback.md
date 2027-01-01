@@ -1234,6 +1234,43 @@ and how wide the worst swings after a minute, degrees each side:
   and fades in; so it is after a pause or a lost focus, without the turn. On Windows the clock is taken to go on: the tick
   after the sleep comes late, and the force fades in. [By reading; no computer was put to sleep.]
 
+## 10. The previews (2027-01-01: `stcc`, `daytona`, `srallyc`, `sgt24h`, `overrev`)
+
+`wheel_force::games`. **No real wheel has played any of them**, and how strong each is meant to be is not known. Each is off until
+turned on for the wheel (Wheel force > Previews; `wheel_games` in `devices.txt`), on top of the push test.
+
+| Game | How its force is made |
+|---|---|
+| `stcc` | the steering board of section 9, which the machine has. Its `0x5n`/`0x6n` are its steering force and not blows |
+| `daytona` | the same model, fed the game's bytes by the player. That `daytona`'s board does the same with them is *unconfirmed*; the families have the same names (7.1). It sends a push once and takes it back later, up to 352 frames (6 s) along a wall in a recording, so a push ends here after 17 frames (0.3 s) and the last pull to the middle is back. Our choice |
+| `srallyc` | the game's own signed level of 32, as even steps |
+| `sgt24h`, `overrev` | the level of 15 and the side in the lamp byte, as even steps, for the cabinet types of 7.5 |
+
+- The highest level is **half the motor** for the last three: `stcc`'s strongest push comes to 30 of 63 and `daytona`'s to 32, so one
+  Strength does for all. A level not said again for 9 frames is over.
+- **Driven**: the race clock or state of the game's ground table (section 6); `overrev` the byte at `0x595CA5`.
+- **The guard** (9.3) watches for runs away against any force of the last three and of `stcc`, not only against a pull to the middle.
+- **Three times our damping** for those four: their force follows the wheel of two frames ago, so a let go wheel swings on it.
+
+On made-up wheels (`ride_tests/previews.rs`, `make wheel-sim`; the games' curves are rough readings of our recordings). Let go at 45
+degrees on a 2.2 Nm wheel, 27 settings each with 5 to 12% friction: how many still swing over 5 degrees after 20 s, and the widest, degrees each side.
+
+| | our damping once, 50 / 100% Strength | three times |
+|---|---|---|
+| `stcc` | 9, 82 / 15, 93 | 5, 22 / 4, 14 |
+| `overrev` | 13, 66 / 17, 74 | 7, 20 / 9, 18 |
+| `sgt24h` | 7, 62 / 12, 63 | 0 / 0 |
+| `srallyc` | 1, 32 / 0 | 0 / 0 |
+| `daytona` (the board's own pull: no change) | 1, 30 / 3, 39 | |
+
+A wheel the wrong way round, let go and brought back again and again for two minutes, 300 wheels a game, 25 to 100% Strength: every one that
+ran twice had its force ended for good, after two runs, or three in 4 (`srallyc`) and 1 (`stcc`). Driven hard, 5 hours a game: 18 to 29 fades and one
+stop for good each.
+
+`make wheel-rom-test` runs each game itself: with the wheel held to a side none pushes it further out on the whole.
+
+**Left out**: `manxtt`, `waverunr`, `motoraid` and `skisuprg` have no steering wheel. `daytona`'s other sets and `srallycb`, `srallyp` and `overrevb` have none yet.
+
 ## Sources
 
 Stage 1 host-side research: gilrs 0.11.2 (`ff/{mod,base_effect,effect_source,server,time}.rs`,

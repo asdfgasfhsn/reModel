@@ -8,6 +8,8 @@
 //! The rule's own numbers were settled on `Set::Long`; `Set::Last` is a second
 //! set of settings and seeds that they were not settled on.
 
+mod previews;
+
 use super::engine::{Cause, Command, Engine, Frame, State, Tune};
 use super::feel::STEP_DEGREES;
 use super::sim::Rim;
@@ -96,6 +98,8 @@ enum Hand {
 
 struct Ride {
     engine: Engine,
+    /// A preview's own commands, for `says`.
+    heard: Option<previews::Heard>,
     board: Commands,
     says: Says,
     rim: Rim,
@@ -116,6 +120,7 @@ impl Ride {
         (rim.motor, rim.dead, rim.drag) = (wheel.motor, wheel.dead, wheel.drag);
         (rim.reversed, rim.end) = (wheel.reversed, wheel.end + wheel.beyond);
         Ride {
+            heard: None,
             engine: Engine::new(Tune { strength, min, invert: false }),
             board: told(&[0x73]),
             says,
@@ -138,9 +143,15 @@ impl Ride {
             self.read = ((self.rim.at / size).round() * size).clamp(-self.wheel.end, self.wheel.end);
         }
         if self.ms.is_multiple_of(17) {
-            (self.says)(self.ms / 17).iter().for_each(|&b| self.board.command(b));
-            let (board, wheel, steps) = (self.board, Some(self.read * STEP_DEGREES), self.wheel.end);
-            self.engine.frame(Frame { at: now, board, wheel, steps, driven: true, present: true });
+            let asks = match &mut self.heard {
+                Some(h) => h.frame(self.read, &mut self.board),
+                None => {
+                    (self.says)(self.ms / 17).iter().for_each(|&b| self.board.command(b));
+                    self.board.into()
+                }
+            };
+            let (wheel, steps) = (Some(self.read * STEP_DEGREES), self.wheel.end);
+            self.engine.frame(Frame { at: now, asks, wheel, steps, driven: true, present: true });
         }
         if self.ms == self.next {
             let command = self.engine.tick(now, Some(self.read / self.wheel.end));

@@ -195,13 +195,13 @@ fn notices() -> (String, String) {
     d.open_force();
     let mut wheel = d.force.here().unwrap().wheel.clone().unwrap();
     (wheel.saved.on, wheel.saved.tested) = (true, true);
-    d.force.start();
-    d.force.frame(1, Default::default(), (true, true), Some(&wheel));
+    d.force.start(crate::wheel_force::games::find("indy500").unwrap());
+    d.force.frame(1, crate::wheel_force::games::Asks::default(), (true, true), Some(&wheel));
     std::thread::sleep(Duration::from_millis(60));
-    d.force.frame(2, Default::default(), (true, true), Some(&wheel));
+    d.force.frame(2, crate::wheel_force::games::Asks::default(), (true, true), Some(&wheel));
     d.force.stop_key();
     let stopped = d.force.take_notice().unwrap_or_default();
-    d.force.frame(3, Default::default(), (true, true), None);
+    d.force.frame(3, crate::wheel_force::games::Asks::default(), (true, true), None);
     (stopped, d.force.take_notice().unwrap_or_default())
 }
 

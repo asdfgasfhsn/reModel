@@ -1,7 +1,7 @@
 //! Steering wheel force feedback (issue #25, docs/force-feedback.md section
-//! 8): `indy500` only, on Linux (evdev) and, experimental, on
-//! Windows (DirectInput); off until the wheel has passed the push
-//! test. The player (`main.rs`) calls [`Force`]; nothing here touches
+//! 8): `indy500`, and as previews the games of [`games`], on Linux (evdev)
+//! and, experimental, on Windows (DirectInput); off until the wheel has
+//! passed the push test. The player (`main.rs`) calls [`Force`]; nothing here touches
 //! emulation.
 
 // (macOS has no device to drive; the rest still builds and is tested.)
@@ -16,6 +16,7 @@ mod engine;
 #[cfg(target_os = "linux")]
 mod evdev;
 mod feel;
+pub mod games;
 mod guard;
 mod output;
 mod push_test;
@@ -45,6 +46,7 @@ pub use screens::{Ended, Offer, Why};
 
 use crate::joy::Joy;
 use engine::Frame;
+use games::{Asks, Game, Listener};
 pub use guard::Cut;
 use model2::wheel_board::Commands;
 use output::{Failed, Output};
@@ -59,7 +61,7 @@ pub const STOP_KEY: winit::keyboard::KeyCode = winit::keyboard::KeyCode::F10;
 /// Two alike cannot be told apart, so neither gets force.
 const NOT_X: &str = "on Windows the steering must be on the wheel's first axis (X)";
 const TWINS: &str = "two wheels of this kind are connected: unplug one";
-/// The one game with wheel force.
+/// The game with wheel force that is no preview.
 pub const GAME: &str = "indy500";
 /// A wheel whose rotation the player has not said is taken to turn this far:
 /// the arming then asks for more, not less.
@@ -420,6 +422,8 @@ fn marker_in(data: Option<&Path>, (v, p): (u16, u16)) -> Option<output::Marker> 
 /// A game being played.
 #[derive(Default)]
 struct Playing {
+    game: Option<&'static Game>,
+    listener: Listener,
     out: Option<(PathBuf, Output)>,
     number: Option<u64>,
     restarts: u32,
@@ -522,8 +526,8 @@ impl Force {
 
     /// A game that has wheel force started (not a preview, a link or a
     /// network game, or `--fast`).
-    pub fn start(&mut self) {
-        self.playing = Some(Playing::default());
+    pub fn start(&mut self, game: &'static Game) {
+        self.playing = Some(Playing { game: Some(game), ..Playing::default() });
     }
 
     /// Another game: a runaway in the last one holds the force off no longer.
@@ -536,6 +540,18 @@ impl Force {
         self.playing = None;
         self.listen(false);
         self.status = Status { held: self.held, ..Status::default() };
+    }
+
+    /// The game being played.
+    pub fn game(&self) -> Option<&'static Game> {
+        self.playing.as_ref().and_then(|p| p.game)
+    }
+
+    /// What the game asks of the wheel after a frame in which it sent `sent`,
+    /// or told the steering board the machine has.
+    pub fn hear(&mut self, proto: romset::FfProtocol, sent: &[u8], machine: Option<&Commands>) -> Asks {
+        let Some(p) = &mut self.playing else { return Asks::default() };
+        p.game.map(|g| p.listener.frame(g, proto, sent, machine)).unwrap_or_default()
     }
 
     /// A device is open for force (the stop key then has something to stop).
@@ -633,17 +649,18 @@ impl Force {
         }
     }
 
-    /// Once after each game frame: its number, what the game has told its
-    /// steering board, whether it is being driven and by someone who is there
+    /// Once after each game frame: its number, what the game asks of the wheel
+    /// ([`Force::hear`]), whether it is being driven and by someone who is there
     /// ([`Presence`]), and the steering device.
     /// Returns the fields for the `--ff-log` line, if a device is open.
     pub fn frame(
         &mut self,
         number: u64,
-        board: Commands,
+        asks: impl Into<Asks>,
         (driven, present): (bool, bool),
         steering: Option<&Steering>,
     ) -> Option<String> {
+        let asks = asks.into();
         let self_run = self.screens.run.is_some();
         let Force { cli, data, held, focused, notice, playing, status, open, restoring, broken, busy, .. } = self;
         let p = playing.as_mut()?;
@@ -662,8 +679,12 @@ impl Force {
         }
         let jumped = p.number.replace(number).is_some_and(|n| n + 1 != number);
         p.restarts += u32::from(jumped);
+        if jumped {
+            p.listener = Listener::default();
+        }
 
-        let wheel = steering.map(|s| (s, allowed(*cli, s)));
+        let wanted = |s: &Steering| p.game.is_none_or(|g| s.saved.previews.allow(g));
+        let wheel = steering.map(|s| (s, if wanted(s) { allowed(*cli, s) } else { Err(None) }));
         let want = match &wheel {
             Some((s, Ok(driver))) => s.path.as_ref().map(|path| (*s, *driver, path.clone())),
             _ => None,
@@ -702,7 +723,7 @@ impl Force {
         let mut report = None;
         let mut fields = None;
         if let (Some((path, out)), Some((s, _, _))) = (&p.out, &want) {
-            let frame = Frame { at: Instant::now(), board, wheel: s.degrees(), steps: s.steps(), driven, present };
+            let frame = Frame { at: Instant::now(), asks, wheel: s.degrees(), steps: s.steps(), driven, present };
             let (tune, restarts) = (s.saved.tune(), p.restarts);
             out.tell(|i| {
                 i.frame = Some(frame);
@@ -807,6 +828,9 @@ impl Force {
         let line = match steering {
             None => Some("no wheel is set up on the steering".to_string()),
             Some(s) if !cli.unwrap_or(s.saved.on) => Some("force is off: turned off in the settings".into()),
+            Some(s) if p.game.is_some_and(|g| !s.saved.previews.allow(g)) => {
+                Some("force is off: a preview in this game, not turned on".into())
+            }
             Some(_) if refusal.is_some() || p.why.is_some() => {
                 Some(format!("force is off: {}", refusal.as_deref().or(p.why.as_deref()).unwrap_or_default()))
             }
@@ -838,8 +862,7 @@ impl Force {
         }
         if driven && r.sent != 0.0 && !std::mem::replace(&mut p.sent_logged, true) {
             // (What was written first is only the start of a ramp.)
-            let (effect, offset) = (board.effect(), board.offset());
-            run::note(&format!("game: first force sent: the board has {effect:?}, offset {offset}"));
+            run::note(&format!("game: first force sent: {}", asks.text()));
         }
         *status = Status {
             device: steering.map(|s| s.name.clone()),
@@ -909,13 +932,4 @@ pub const RAN_OUT: &str = "Wheel force stopped: the wheel ran out to one side tw
 
 pub fn cut_notice(why: Cut) -> String {
     format!("Wheel force faded out: {}. It comes back once it is turned back.", why.text())
-}
-
-/// Whether `indy500` is being driven, as its ground table says: the drive
-/// board is also sent centring outside a race.
-pub fn driven(peek: impl Fn(u32, usize) -> Option<u32>) -> bool {
-    romset::games::ground::ground(GAME).is_some_and(|g| {
-        let ((at, len), from, to) = g.only_while;
-        peek(at, len as usize).is_some_and(|v| (from..=to).contains(&v))
-    })
 }

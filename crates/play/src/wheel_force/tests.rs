@@ -122,7 +122,7 @@ impl Rig {
         if self.frames && self.ms.is_multiple_of(17) {
             let f = Frame {
                 at: self.now,
-                board: self.board,
+                asks: self.board.into(),
                 wheel: self.wheel,
                 steps: STEPS,
                 driven: self.driven,
@@ -252,7 +252,7 @@ fn played_back_inputs_open_no_wheel() {
     let (mut f, opens) = counted(None);
     f.scripted();
     f.focus(true);
-    f.start();
+    f.start(crate::wheel_force::games::find("indy500").unwrap());
     let end = Instant::now() + 500 * MS;
     for n in 0.. {
         f.frame(n, told(&[0x54]), (true, true), Some(&steering(READY)));
@@ -288,7 +288,7 @@ fn slow_ticks_give_no_force_until_a_pause() {
             now += ms * MS;
             let wheel = Some(if i == 0 { 0.0 } else { 40.0 });
             let board = told(&[0x35]);
-            e.frame(Frame { at: now, board, wheel, steps: STEPS, driven: true, present: true });
+            e.frame(Frame { at: now, asks: board.into(), wheel, steps: STEPS, driven: true, present: true });
             e.paused = paused;
             last = e.tick(now, Some(0.1));
         }
@@ -348,6 +348,7 @@ const READY: Saved = Saved {
     strength_auto: None,
     min: 0,
     stop: Stop::F10,
+    previews: games::NONE,
 };
 
 #[test]
@@ -368,7 +369,7 @@ fn t01_nothing_is_opened_until_everything_says_so() {
     ];
     for (i, (cli, s)) in cases.into_iter().enumerate() {
         let (mut f, opens) = counted(cli);
-        f.start();
+        f.start(crate::wheel_force::games::find("indy500").unwrap());
         for n in 0..3 {
             f.frame(n, told(&[0x54]), (true, true), s.as_ref());
         }
@@ -377,7 +378,7 @@ fn t01_nothing_is_opened_until_everything_says_so() {
     let (mut f, opens) = counted(None);
     f.frame(0, told(&[0x54]), (true, true), Some(&base));
     assert_eq!(opens.load(Ordering::SeqCst), 0, "no game started");
-    f.start();
+    f.start(crate::wheel_force::games::find("indy500").unwrap());
     f.frame(0, told(&[0x54]), (true, true), Some(&base));
     assert_eq!(opens.load(Ordering::SeqCst), usize::from(supported()));
 }
@@ -625,12 +626,12 @@ fn after_a_runaway_the_player_or_the_next_game_has_it_back() {
         opens.load(Ordering::SeqCst) > before
     };
     for again in [Force::resume as fn(&mut Force), Force::next_game] {
-        f.start();
+        f.start(crate::wheel_force::games::find("indy500").unwrap());
         f.held = Some(Cause::Runaway);
         assert!(!opened(&mut f) && f.stopped() && !f.held_off());
         // (As when the rumble setting changes.)
         f.leave();
-        f.start();
+        f.start(crate::wheel_force::games::find("indy500").unwrap());
         assert!(!opened(&mut f) && f.stopped());
         again(&mut f);
         assert!(opened(&mut f) && !f.stopped() && f.status().held.is_none());
@@ -696,13 +697,13 @@ fn a_pulse_is_small_and_ends() {
 #[test]
 fn the_stop_key_holds_until_resumed() {
     let (mut f, _) = counted(None);
-    f.start();
+    f.start(crate::wheel_force::games::find("indy500").unwrap());
     f.stop_key();
     f.frame(0, told(&[0x54]), (true, true), Some(&steering(READY)));
     assert!(!f.live());
     assert_eq!(f.status().held, Some(Cause::Key));
     f.leave();
-    f.start();
+    f.start(crate::wheel_force::games::find("indy500").unwrap());
     f.frame(0, told(&[0x54]), (true, true), Some(&steering(READY)));
     assert!(!f.live(), "held over games");
     f.resume();
@@ -724,6 +725,7 @@ fn settings_are_kept_in_devices_txt() {
         // (20 in an older release's file.)
         min: 15,
         stop: Stop::F10,
+        previews: games::NONE,
     };
     assert_eq!(k.wheel, want);
     // (The centring setting of older releases is read over, and not kept.)
@@ -996,7 +998,7 @@ impl Game {
             }),
             ..Force::default()
         };
-        force.start();
+        force.start(crate::wheel_force::games::find("indy500").unwrap());
         Game { force, device, wheel: steering(READY), number: 0, board: told(&[0x73]) }
     }
 
@@ -1191,7 +1193,7 @@ fn a_panic_in_the_output_thread_restores_and_is_not_on() {
     let frame = |turned| {
         let f = Frame {
             at: Instant::now(),
-            board: told(&[0x67]),
+            asks: told(&[0x67]).into(),
             wheel: Some(turned),
             steps: STEPS,
             driven: true,
@@ -1455,16 +1457,24 @@ fn replay_a_log() {
 
 // With the game itself (`make wheel-rom-test`).
 
-/// Run `indy500` for `frames` with `script`, each frame's bytes and whether
-/// it is driven given to `each` when `tapped`; returns the state hash. None
+/// Run `id` for `frames` with `script`, each frame's bytes, what they ask for
+/// and whether it is driven given to `each` when `tapped`; returns the state hash. None
 /// (with a line) without the ROM.
-fn play(script: &str, frames: u64, tapped: bool, mut each: impl FnMut(u64, &[u8], Commands, bool)) -> Option<u64> {
-    let game = romset::games::find(GAME).unwrap();
+fn play(
+    id: &str,
+    script: &str,
+    frames: u64,
+    tapped: bool,
+    mut each: impl FnMut(u64, &[u8], games::Asks, bool),
+) -> Option<u64> {
+    let game = romset::games::find(id).unwrap();
+    let (wheel, proto, mut listener) =
+        (games::find(id).unwrap(), game.force_feedback.unwrap(), games::Listener::default());
     let rom = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../rom"));
     let roms = match romset::RomSet::load(game, rom, false) {
         Ok(r) => r,
         Err(e) => {
-            println!("SKIPPED: no {GAME} ROM ({e})");
+            println!("SKIPPED: no {id} ROM ({e})");
             return None;
         }
     };
@@ -1485,9 +1495,10 @@ fn play(script: &str, frames: u64, tapped: bool, mut each: impl FnMut(u64, &[u8]
         last = m.frames;
         if tapped {
             let cmds = m.bus.ff_tap.as_mut().map(std::mem::take).unwrap_or_default();
-            let driven = driven(|at, n| m.bus.peek(at, n));
-            let board = *m.bus.drive.as_ref().and_then(|d| d.wheel()).expect("its board");
-            each(last, &cmds, board, driven);
+            let cmds = proto.commands(cmds, m.bus.lamp_latch(), |at| m.bus.peek(at, 1));
+            let driven = wheel.driven(|at, n| m.bus.peek(at, n));
+            let asks = listener.frame(wheel, proto, &cmds, m.bus.drive.as_ref().and_then(|d| d.wheel()));
+            each(last, &cmds, asks, driven);
         }
         script.apply(last, &mut m.bus);
     }
@@ -1496,16 +1507,16 @@ fn play(script: &str, frames: u64, tapped: bool, mut each: impl FnMut(u64, &[u8]
 
 /// The game's frames through the engine, the wheel turned at the start and
 /// held 10 degrees off, so that only the game decides.
-fn through(script: &str, frames: u64, mut each: impl FnMut(u64, &[u8], &Command)) -> Option<u64> {
+fn through(id: &str, script: &str, frames: u64, mut each: impl FnMut(u64, &[u8], &Command)) -> Option<u64> {
     let mut engine = Engine::new(Tune { strength: STRENGTH_MAX, ..Tune::default() });
     let start = Instant::now();
     let mut ms = 0;
-    play(script, frames, true, |n, cmds, board, driven| {
+    play(id, script, frames, true, |n, cmds, asks, driven| {
         for _ in 0..4 {
             ms += TICK_MS;
             let now = start + Duration::from_millis(ms);
             let wheel = Some(if n < 10 { 0.0 } else { 10.0 });
-            engine.frame(Frame { at: now, board, wheel, steps: STEPS, driven, present: true });
+            engine.frame(Frame { at: now, asks, wheel, steps: STEPS, driven, present: true });
             each(n, cmds, &engine.tick(now, wheel.map(|w| w / HALF_TURN)));
         }
     })
@@ -1522,7 +1533,7 @@ fn t15_attract_and_the_test_menu_say_nothing() {
         script += &format!(",service@{at}-{},test@{}-{}", at + 10, at + 100, at + 110);
     }
     let mut frames = 0;
-    let done = through(&script, 45_000, |n, _, c| {
+    let done = through(GAME, &script, 45_000, |n, _, c| {
         assert!(!c.on && c.push == 0.0, "frame {n}: {c:?}");
         frames = n;
     });
@@ -1535,7 +1546,7 @@ fn t14_indy500_the_game_itself() {
     let script = "coin-start,gas=0xff@2300-9000,wheel=0x20@3600-3900";
     let (mut walls, mut centred, mut dips) = (0, 0, 0);
     let (mut left, mut right, mut road) = (false, false, 0);
-    let done = through(script, 9000, |n, cmds, c| {
+    let done = through(GAME, script, 9000, |n, cmds, c| {
         for &b in cmds {
             match b >> 4 {
                 // (The push of the frame, once ramped in.)
@@ -1562,12 +1573,41 @@ fn t14_indy500_the_game_itself() {
 fn t19_the_machine_is_the_same_with_and_without() {
     let script = "coin-start,gas=0xff@2300-9000,wheel=0x20@3600-3900";
     let mut forces = 0;
-    let with = through(script, 5000, |_, _, c| forces += u32::from(c.on));
-    let without = play(script, 5000, false, |_, _, _, _| {});
+    let with = through(GAME, script, 5000, |_, _, c| forces += u32::from(c.on));
+    let without = play(GAME, script, 5000, false, |_, _, _, _| {});
     assert_eq!(with, without);
     if with.is_some() {
         assert!(forces > 100, "it did play");
     }
+}
+
+/// The previews themselves: driven in a race, and with the wheel held to a side
+/// no push further that way on the whole, never more than half the motor and
+/// what the smallest force adds.
+#[test]
+#[ignore = "needs the ROMs: make wheel-rom-test"]
+fn t16_the_previews_never_push_the_wheel_out() {
+    let script = "coin-start,gas=0xff@2300-9000,wheel=0x50@3300-3420,wheel=0xb0@3600-3720";
+    std::thread::scope(|s| {
+        for g in &games::PREVIEWS {
+            s.spawn(move || {
+                let (mut sides, mut most, mut driven) = ([0.0f32; 2], 0.0f32, 0);
+                let done = through(g.id, script, 5000, |n, _, c| {
+                    (most, driven) = (most.max(c.push.abs()), driven + u32::from(c.on));
+                    match n {
+                        3320..=3419 => sides[0] += c.push / 400.0,
+                        3620..=3719 => sides[1] += c.push / 400.0,
+                        _ => {}
+                    }
+                });
+                if done.is_some() {
+                    println!("{}: {driven} ticks, left {:+.3}, right {:+.3}, most {most:.2}", g.id, sides[0], sides[1]);
+                    assert!(driven > 2000 && most > 0.05 && most <= 0.6, "{}", g.id);
+                    assert!(sides[0] > -0.05 && sides[1] < 0.05, "{}: {sides:?}", g.id);
+                }
+            });
+        }
+    });
 }
 
 #[test]

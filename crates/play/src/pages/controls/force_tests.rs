@@ -574,8 +574,8 @@ fn waiting_in_a_live_game() -> Desk {
 
 fn play(d: &mut Desk, frame: u64) {
     let wheel = d.force.here().unwrap().wheel.clone().unwrap();
-    d.force.start();
-    d.force.frame(frame, Default::default(), (true, true), Some(&wheel));
+    d.force.start(crate::wheel_force::games::find("indy500").unwrap());
+    d.force.frame(frame, crate::wheel_force::games::Asks::default(), (true, true), Some(&wheel));
 }
 
 fn the_stop_button_works(d: &mut Desk, after: &str) {
@@ -722,9 +722,9 @@ fn where_there_is_no_wheel_force_nothing_arms() {
     d.run(20);
     let mut wheel = d.force.here().unwrap().wheel.clone().unwrap();
     (wheel.saved.on, wheel.saved.tested) = (true, true);
-    d.force.start();
+    d.force.start(crate::wheel_force::games::find("indy500").unwrap());
     for n in 1..4 {
-        d.force.frame(n, Default::default(), (true, true), Some(&wheel));
+        d.force.frame(n, crate::wheel_force::games::Asks::default(), (true, true), Some(&wheel));
         d.force_run(50);
     }
     assert!(!d.force.live() && d.force.busy() == 0);
@@ -740,6 +740,34 @@ fn game_settings_point_to_settings_for_the_wheel_s_force() {
         let row = super::force::row(&d.view()).expect("a row");
         assert!(matches!(&row.control, Control::Info { value } if value == place), "{:?}", row.control);
         assert_ne!(row.id, super::force::ROW, "nothing to follow from here");
+    }
+}
+
+/// Each preview has its own switch, off at first and greyed until the wheel's
+/// force is on; the pause menu says when it is why there is none.
+#[test]
+fn a_preview_is_turned_on_by_itself() {
+    use crate::wheel_force::games;
+    let mut d = desk();
+    d.run(20);
+    let mut ready = d.force.here().unwrap().saved;
+    (ready.on, ready.tested) = (true, true);
+    let key = d.force.here().unwrap().key;
+    d.rig.j.set_wheel(key, ready).unwrap();
+    d.run(20);
+    d.open_force();
+    for (i, g) in games::PREVIEWS.iter().enumerate() {
+        assert!(!saved(&d).previews.has(g.id), "{}", g.id);
+        d.act(Event::Set(format!("wheel-preview-{}", g.id), Value::Index(1)));
+        d.run(20);
+        assert_eq!(saved(&d).previews.text().split(' ').count(), i + 1);
+    }
+    d.act(Event::Set("wheel-preview-daytona".into(), Value::Index(0)));
+    d.run(20);
+    assert_eq!(saved(&d).previews.text(), "stcc srallyc sgt24h overrev");
+    for (title, there) in [("Daytona USA", true), ("Top Skater", false)] {
+        d.game = Some(title);
+        assert_eq!(super::force::row(&d.view()).is_some(), there, "{title}");
     }
 }
 
@@ -1086,8 +1114,8 @@ fn the_pause_menu_says_what_force_is_doing() {
     d.act(Event::Button(1));
     let mut wheel = d.force.here().unwrap().wheel.clone().unwrap();
     let play = |d: &mut Desk, wheel: &crate::wheel_force::Steering| {
-        d.force.start();
-        d.force.frame(1, Default::default(), (true, true), Some(wheel));
+        d.force.start(crate::wheel_force::games::find("indy500").unwrap());
+        d.force.frame(1, crate::wheel_force::games::Asks::default(), (true, true), Some(wheel));
         paused(&d.force)
     };
     // (No wheel force on macOS: the row says so.)
@@ -1136,7 +1164,7 @@ fn a_tested_wheel_is_asked_for_its_range_and_keeps_its_test() {
 /// (0x57), on the wheel as `joy` has it; whether anything was sent.
 fn board_pushes(d: &mut Desk) -> bool {
     d.force.leave();
-    d.force.start();
+    d.force.start(crate::wheel_force::games::find("indy500").unwrap());
     d.device.forget();
     let mut board = model2::wheel_board::Commands::default();
     board.command(0x57);
@@ -1244,9 +1272,9 @@ fn a_wheel_that_keeps_the_general_logitech_id_is_told_why() {
 /// `indy500` started on `d`'s devices: whether the wheel gets force.
 fn force_in_a_game(d: &mut Desk) -> bool {
     d.force.leave();
-    d.force.start();
+    d.force.start(crate::wheel_force::games::find("indy500").unwrap());
     let wheel = d.force.here().expect("a wheel").wheel.clone().expect("connected");
-    d.force.frame(1, Default::default(), (true, true), Some(&wheel));
+    d.force.frame(1, crate::wheel_force::games::Asks::default(), (true, true), Some(&wheel));
     d.force.live()
 }
 

@@ -10,7 +10,7 @@ use crate::kit::spec::{
 };
 use crate::kit::Value;
 use crate::wheel_force::{
-    Cause, Ended, Limits, Offer, Push, Refusal, Saved, Saw, Side, Stage, State, Stop, Why, GAME, PULSE_FIRST,
+    games, Cause, Ended, Limits, Offer, Push, Refusal, Saved, Saw, Side, Stage, State, Stop, Why, GAME, PULSE_FIRST,
     PULSE_MAX, WARNING,
 };
 use romset::bindings::Capture as Pressed;
@@ -27,6 +27,8 @@ const ELSEWHERE: &str = "wheel-force-elsewhere";
 const EVERY_GAME: &str = "For this wheel, in every game.";
 /// The direction step's row that asks for the same push once more.
 pub const AGAIN: &str = "wheel-again";
+/// A preview's row: this and the game's id.
+const PREVIEW: &str = "wheel-preview-";
 const STEP_NAMES: [&str; 4] = ["Before you start", "Direction", "Stop key", "Strength"];
 const LEAVING: &str = "Leaving now leaves wheel force off.";
 /// Our effects are finite, so Windows should end one the program left; no
@@ -35,15 +37,20 @@ const CRASH: &str = " If reModel crashes mid-push, the push should end within a 
     untried on a real wheel, so keep a hand near the plug.";
 const LEAVING_PASSED: &str = "Start again tests anew, and clears this pass.";
 
+/// The title of a game with wheel force.
+fn title_of(id: &'static str) -> &'static str {
+    romset::games::find(id).map_or(id, |g| g.title)
+}
+
 fn title() -> &'static str {
     romset::games::find(GAME).map_or("Indianapolis 500", |g| g.title)
 }
 
 fn scope(os: &str) -> String {
     if os == "windows" {
-        format!("Experimental, barely tried on real wheels: only {}.", title())
+        format!("Experimental, barely tried on real wheels: {} and the previews.", title())
     } else {
-        format!("Experimental: only {} sends forces so far.", title())
+        format!("Experimental: {} and the previews.", title())
     }
 }
 
@@ -87,6 +94,8 @@ pub fn paused(force: &crate::wheel_force::Force) -> Option<String> {
         }
     } else if !saved.tested {
         "Off: not tested"
+    } else if force.game().is_some_and(|g| !saved.previews.allow(g)) {
+        "Off: a preview here"
     } else if status.refusal.as_deref() == Some(crate::wheel_force::RANGE_TEXT) {
         "Off: range not measured"
     } else if status.failed.is_some() {
@@ -103,7 +112,8 @@ pub fn paused(force: &crate::wheel_force::Force) -> Option<String> {
 /// forces, a line saying where it is, for it is the wheel's and not the
 /// game's. None where this system has no wheel force.
 pub fn row(v: &View) -> Option<Row> {
-    if v.game.is_some_and(|g| g != title()) || !matches!(v.force.system(), "linux" | "windows") {
+    let ours = |g: &str| g == title() || games::PREVIEWS.iter().any(|p| title_of(p.id) == g);
+    if v.game.is_some_and(|g| !ours(g)) || !matches!(v.force.system(), "linux" | "windows") {
         return None;
     }
     let here = v.force.here()?;
@@ -371,6 +381,14 @@ impl Controls {
         let mut state = Row::info(STATUS, "Status", &state).help(&help);
         state.scope_line = Some(scope(v.force.system()));
         p.groups.push(Group::new("Stop and check", vec![Entry::Row(stop), grey(test, test_off), Entry::Row(state)]));
+        let previews = games::PREVIEWS.iter().map(|g| {
+            let id = format!("{PREVIEW}{}", g.id);
+            let row = Row::switch(&id, title_of(g.id), ["Off", "On"], usize::from(saved.previews.has(g.id))).help(
+                "Wheel force here is a guess no real wheel has tried. Start at 20 to 25% Strength, hands on the wheel.",
+            );
+            grey(row, off)
+        });
+        p.groups.push(Group::new("Previews", previews.collect()));
     }
 
     /// Keep the wheel's settings.
@@ -398,10 +416,15 @@ impl Controls {
 
     /// A row of the page was set; false: not one of them.
     pub(super) fn set_force(&mut self, id: &str, value: &Value, v: &mut View) -> Option<Vec<Outcome>> {
-        if ![ROW, STRENGTH].contains(&id) {
+        let preview = id.strip_prefix(PREVIEW);
+        if ![ROW, STRENGTH].contains(&id) && preview.is_none() {
             return None;
         }
         let Some(mut saved) = v.force.here().map(|h| h.saved) else { return Some(Vec::new()) };
+        if let (Some(game), Value::Index(i)) = (preview, value) {
+            saved.previews.set(game, *i == 1);
+            return Some(self.keep_wheel(saved, v));
+        }
         match (id, value) {
             (ROW, Value::Index(1)) if !saved.tested => return Some(self.start_run(v)),
             (ROW, Value::Index(i)) => {

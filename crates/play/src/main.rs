@@ -518,7 +518,8 @@ usage: remodel-play [options] [FILE]
                      command: the bytes, what they decode to and the
                      motor magnitudes (for tuning; works with no pad)
   --wheel-force off|on
-                     force feedback to a steering wheel in indy500,
+                     force feedback to a steering wheel in indy500 (and
+                     the previews turned on in Settings),
                      over the wheel's own setting (off by default; needs
                      its turning range and the push test; experimental;
                      F10 stops it; docs/wheel-force.md)
@@ -6478,19 +6479,20 @@ impl Play {
         self.ff = None;
         s.machine.bus.ff_tap = None;
         self.menu.pages.wheel.leave();
-        let wheel = s.game.id == wheel_force::GAME
-            && !s.preview
+        let wheel = wheel_force::games::find(s.game.id).filter(|_| {
+            !s.preview
             && s.link.is_none()
             && s.net.is_none()
             && !self.opts.fast
             // (Turned on in the menu, it starts in the game being played.)
-            && self.menu.pages.wheel.cli != Some(false);
+            && self.menu.pages.wheel.cli != Some(false)
+        });
         let want = values.force_feedback == ff::Mode::Rumble;
         if want && cfg!(target_os = "macos") {
             println!("ff            no rumble on macOS (gilrs has none there)");
             return;
         }
-        if s.preview || s.link.is_some() || !(want || wheel || self.opts.ff_log.is_some()) {
+        if s.preview || s.link.is_some() || !(want || wheel.is_some() || self.opts.ff_log.is_some()) {
             return;
         }
         let Some(proto) = s.game.force_feedback else {
@@ -6508,8 +6510,8 @@ impl Play {
         }
         s.machine.bus.ff_tap = Some(Vec::new());
         self.ff = Some(run);
-        if wheel {
-            self.menu.pages.wheel.start();
+        if let Some(game) = wheel {
+            self.menu.pages.wheel.start(game);
         }
     }
 
@@ -6531,14 +6533,15 @@ impl Play {
             if let Some((_, steering)) = &mut found {
                 steering.lock = self.values.wheel.lock;
             }
-            let driven = wheel_force::driven(|at, n| bus.peek(at, n));
-            let board = bus.drive.as_ref().and_then(|d| d.wheel()).copied().unwrap_or_default();
+            let board = bus.drive.as_ref().and_then(|d| d.wheel());
+            let asks = self.menu.pages.wheel.hear(run.protocol(), &cmds, board);
+            let driven = self.menu.pages.wheel.game().is_some_and(|g| g.driven(|at, n| bus.peek(at, n)));
             let pedals = s.game.controls.analogs.iter().filter(|a| !a.steering);
             let pedals = pedals.map(|a| (bus.analog[a.channel as usize], a.centre));
             let force = &mut self.menu.pages.wheel;
             let present = force.presence.frame(pedals, bus.inputs);
             wheel_fields = force
-                .frame(s.machine.frames, board, (driven, present), found.as_ref().map(|w| &w.1))
+                .frame(s.machine.frames, asks, (driven, present), found.as_ref().map(|w| &w.1))
                 .unwrap_or_default();
             if let Some(notice) = self.menu.pages.wheel.take_notice() {
                 self.menu.warn(notice);
