@@ -33,8 +33,11 @@ const OUT_IN: f32 = 0.03;
 const IN_IN: f32 = 1.0;
 const CALM: f32 = 40.0;
 const CALM_FOR: f32 = 1.0;
-/// So many runs: no force until it is turned on again.
+/// So many runs, each within so many seconds of force of the one before: no
+/// force until it is turned on again. (A wheel the wrong way round runs as soon
+/// as it is let go; a driver's quick turn in a crash is now and then.)
 const RUNS_MOST: u32 = 2;
+const RUNS_WITHIN: f32 = 20.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cut {
@@ -72,6 +75,9 @@ pub struct Guard {
     pub cut: Option<Cut>,
     /// How often it cut for each, for the log.
     pub cuts: [u32; 2],
+    /// Runs in a row, and the time played since the last.
+    runs_in_a_row: u32,
+    since_run: f32,
     /// The part of the force that is out, and how long the rim has been calm.
     out: f32,
     calm: f32,
@@ -92,6 +98,8 @@ impl Guard {
         *self = Guard {
             cut: self.cut,
             cuts: self.cuts,
+            runs_in_a_row: self.runs_in_a_row,
+            since_run: self.since_run,
             out: if self.cut.is_some() { 1.0 } else { 0.0 },
             ..Guard::default()
         };
@@ -104,12 +112,17 @@ impl Guard {
             (self.began, self.took, self.stretches) = (t.at, 0.0, 0);
         }
         let far = t.at.abs() > LOCK_STEPS + SPARE || t.at.abs() >= t.end * END;
+        self.since_run += t.dt;
         let found = if self.runs(&t) { Some(Cut::Runs) } else { self.lies(&t).then_some(Cut::Still) };
         if let Some(why) = found.filter(|_| self.cut.is_none()) {
             (self.cut, self.calm) = (Some(why), 0.0);
             self.cuts[why as usize] += 1;
-            if self.cuts[Cut::Runs as usize] >= RUNS_MOST {
-                return Err(why);
+            if why == Cut::Runs {
+                self.runs_in_a_row = if self.since_run <= RUNS_WITHIN { self.runs_in_a_row + 1 } else { 1 };
+                self.since_run = 0.0;
+                if self.runs_in_a_row >= RUNS_MOST {
+                    return Err(why);
+                }
             }
         }
         if self.cut.is_some() {
@@ -161,5 +174,42 @@ impl Guard {
             self.lies += t.dt;
         }
         self.lies >= long
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Turned outwards against the pull, ever quicker, then back and calm.
+    fn run(g: &mut Guard) -> Result<(), Cut> {
+        let (mut at, mut speed) = (1.0, 60.0);
+        while at < 100.0 {
+            speed *= 1.02;
+            at += speed * 0.004;
+            drive(g, at, speed)?;
+        }
+        (0..500).try_for_each(|_| drive(g, 5.0, 0.0))
+    }
+
+    fn drive(g: &mut Guard, at: f32, speed: f32) -> Result<(), Cut> {
+        let t = Tick { dt: 0.004, at, middle: 0.0, speed, end: 373.0, sent: -0.2, centres: true };
+        g.step(t).map(|_| ())
+    }
+
+    #[test]
+    fn only_runs_close_together_end_the_force_for_good() {
+        let wait = |g: &mut Guard, s: f32| (0..(s * 250.0) as u32).for_each(|_| drive(g, 5.0, 0.0).unwrap());
+        let mut g = Guard::default();
+        for n in 1..=4 {
+            assert_eq!((run(&mut g), g.cuts[0], g.cut), (Ok(()), n, None), "now and then");
+            wait(&mut g, RUNS_WITHIN);
+            // (A pause or a loaded state counts as no time at all.)
+            g.forget();
+        }
+        assert_eq!(run(&mut g), Ok(()));
+        g.forget();
+        wait(&mut g, RUNS_WITHIN / 2.0);
+        assert_eq!(run(&mut g), Err(Cut::Runs));
     }
 }

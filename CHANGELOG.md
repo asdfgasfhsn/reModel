@@ -15,6 +15,8 @@ creates the annotated tag `vx.y.z` without pushing. Details in
 
 ## Unreleased
 
+- Wheel force no longer stays off after two quick turns of the wheel far apart in a game. It does so only when they come within 20 seconds, as on a wheel that is the wrong way round. (#25)
+
 ## 0.31.1 (2027-01-01): crosshairs, and wheel force in Indy 500
 
 - **Crosshair settings** for light gun games: turn it off, set its size, and give each player a colour. Pause and choose **Tune the picture**, or look for **Crosshair** in the game's settings. The mouse now aims with the same crosshair. (#58)

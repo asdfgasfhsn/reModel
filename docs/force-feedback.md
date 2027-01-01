@@ -1123,8 +1123,10 @@ motor and never turns the force round to find something out.
 | Runs | outwards against the pull over 4 stretches of 17 steps, each at least 1.12 times quicker than the one before | slower than 40 steps a second for 1 s, and no longer beyond the lock or near the end |
 | Lies still | under 5% of force or more: beyond the game's lock by 8 steps, within 2 steps for 1 s; in the last tenth of the axis, within 2 steps for 6 s | the same |
 
-Out over 0.03 s, back in over 1 s. After a **second** run in a game the force stays off until the player turns it on again
-(pause, Wheel force) or the next game starts. The push test's pass stays; the message suggests the test if the
+Out over 0.03 s, back in over 1 s. After a **second** run within 20 seconds of force the force stays off until the player turns it on again
+(pause, Wheel force) or the next game starts. (Until 2027-01-01 any second run in a game did that. The one player with a real
+wheel, the right way round, had a run on 2026-12-31 and another on 2027-01-01, the second by their account in a big crash [issue #25]:
+a driver's runs are now and then, a reversed wheel's come as soon as it is let go.) The push test's pass stays; the message suggests the test if the
 wheel pulls away from the middle. A middle that the board moves starts the counts again.
 
 What the player sees: "Wheel force faded out: the wheel ran out to one side. It comes back once it is turned back." once for
@@ -1176,7 +1178,10 @@ What driving loses, 240 minutes each, on a 900 and a 270 degree wheel:
 | Corrections without a pause | 0, 0 | 0, 0 | 0, 0 | 0, 0 | 0.2, 0.2% |
 
 A driver the right way round should never be stopped for a runaway, and is: on the second set twice in 16 hours of gentle and
-normal driving, eight times in 8 hours of hard weaving. Turning the force on again is then enough.
+normal driving, eight times in 8 hours of hard weaving. Turning the force on again is then enough. **With the 20 seconds** (2027-01-01, both sets
+together, 16 hours a driver) hard weaving is stopped 5 times, not 16, normal driving once, not twice, gentle driving never, not once; every row
+about a reversed wheel is as it was. 45 seconds gave 10, 1 and 1; 120 changed nothing. A drive here is two minutes long, so what
+a longer one gains is not in this. The table is from before.
 
 **With slow writes**, 16 ms each, so 20 ms from tick to tick (`slow_writes_...`; "reversed" is in the sweeps both ways, the
 rest was run so once): the force stays on, and a wall's push is at nine tenths after 55 ms at most, not 39. A wheel the

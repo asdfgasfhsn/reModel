@@ -141,12 +141,12 @@ Do the test again, answering **I felt nothing** if you did, and raise Strength.
 **"Wheel force faded out: ..."** The message says why:
 
 - *the wheel ran out to one side*: it went outwards faster and faster. Turn it back and the
-  force returns. The second time it stops, see next.
+  force returns. If it happens again within 20 seconds it stops, see next.
 - *the wheel did not move*: it lay still under force, further out than the game's own lock (about 145 degrees on
   a wheel that turns 900) for **1 second**, or near its own end for 6. Holding it still out there does that too: the
   game steers no further than its lock, so turn it back.
 
-**It stopped after the wheel ran out to one side twice.** The force stays off until you turn it on again (pause, then
+**It stopped after the wheel ran out to one side twice**, within 20 seconds. The force stays off until you turn it on again (pause, then
 **Wheel force**) or start the next game. If the wheel pulls away from the middle, left and right are the wrong way
 round: do the test again, on the Wheel force page (stopping does not take back the test you passed). If it does not, turn
 the force on and drive on: now and then hard weaving, or a quick turn far past the game's lock, looks the same. (Turn the
