@@ -448,6 +448,13 @@ impl FirstRun {
         self.out.tell(|i| i.freeze = true);
     }
 
+    /// Tests: a machine that runs the device's thread late is no reason to
+    /// stop (`Inbox::steady`).
+    #[cfg(test)]
+    pub fn steady(&self) {
+        self.out.tell(|i| i.steady = true);
+    }
+
     /// The same push once more.
     pub fn again(&mut self, now: Instant) {
         let asked = matches!(self.push, Push::Asking { .. } | Push::Rested);

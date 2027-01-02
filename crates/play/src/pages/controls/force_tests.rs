@@ -1403,6 +1403,8 @@ fn stiff_push(d: &mut Desk) -> f32 {
 fn stiff_passed(first: Event) -> Desk {
     let mut d = stiff();
     d.start_test();
+    // (The screens' clock is made up: a slow machine must not stop the force.)
+    d.force.run().unwrap().steady();
     d.act(Event::Button(0));
     d.force_run(100);
     assert_eq!(stiff_push(&mut d), 0.15);

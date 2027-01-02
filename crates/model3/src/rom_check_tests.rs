@@ -120,10 +120,10 @@ fn a_versions_chips_under_another_name_of_its_title_are_found() {
     let want = [("d.17".to_string(), KID17.to_vec()), ("p.18".to_string(), DAD18.to_vec())];
     assert_eq!((program(&set), set.warnings.len()), (want, 0));
     let none = folder("family-none", &[("vf3", &[("p.18", DAD18)])]);
-    let d = none.display();
+    let (d, sub) = (none.display(), none.join("model3"));
     assert_eq!(
         Set::open_with(&none, "vf3d", &["vf3a".into()], Some(files)).err().unwrap(),
-        format!("vf3d: no vf3d.zip or vf3d.7z in {d} or {d}/model3 (1 of its chips is in no other zip)")
+        format!("vf3d: no vf3d.zip or vf3d.7z in {d} or {} (1 of its chips is in no other zip)", sub.display())
     );
     for d in [dir, none] {
         std::fs::remove_dir_all(d).unwrap();
@@ -165,19 +165,23 @@ fn a_set_and_its_parent_in_7z_archives_open_as_zips_do() {
 #[test]
 fn a_missing_parent_zip_is_named_to_add() {
     let dir = folder("no-parent", &[("kid", &[("k.17", KID17)])]);
-    let d = dir.display();
+    let (d, sub) = (dir.display(), dir.join("model3"));
     assert_eq!(
         open(&dir).err().unwrap(),
-        format!("kid: 1 of its chips is dad's, and there is no dad.zip or dad.7z in {d} or {d}/model3: add dad.zip")
+        format!(
+            "kid: 1 of its chips is dad's, and there is no dad.zip or dad.7z in {d} or {}: add dad.zip",
+            sub.display()
+        )
     );
     // Neither zip: its own is named first.
     let empty = folder("neither", &[]);
-    let e = empty.display();
+    let (e, sub) = (empty.display(), empty.join("model3"));
+    let sub = sub.display();
     assert_eq!(
         open(&empty).err().unwrap(),
         format!(
-            "kid: no kid.zip or kid.7z in {e} or {e}/model3 (1 of its chips is in no other zip); \
-             1 of its chips is dad's, and there is no dad.zip or dad.7z in {e} or {e}/model3: add dad.zip"
+            "kid: no kid.zip or kid.7z in {e} or {sub} (1 of its chips is in no other zip); \
+             1 of its chips is dad's, and there is no dad.zip or dad.7z in {e} or {sub}: add dad.zip"
         )
     );
     for d in [dir, empty] {
