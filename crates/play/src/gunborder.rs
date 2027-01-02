@@ -46,6 +46,15 @@ pub fn fit(
     (picture, origin)
 }
 
+/// [`fit`] for a picture that is stretched to its place and has no view: its
+/// left, top, width and height.
+pub fn place((w, h): (u32, u32), aspect: f32, percent: u8) -> [u32; 4] {
+    let (most_w, most_h) = room(w, h, percent);
+    let high = most_h.min((most_w as f32 / aspect) as u32).max(1);
+    let wide = ((high as f32 * aspect).round() as u32).clamp(1, most_w);
+    [(w - wide.min(w)) / 2, (h - high.min(h)) / 2, wide, high]
+}
+
 /// The border of one frame: the four strips round the picture, each x, y,
 /// width and height in window pixels, and their grey.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -201,6 +210,9 @@ mod tests {
                     let (most_w, most_h) = room(w, h, percent);
                     assert!(vw <= most_w && vh <= most_h, "{at}");
                     assert!(most_h - vh < 1 || most_w - vw <= 2, "{at}");
+                    let [px, py, pw, ph] = place((w, h), aspect, percent);
+                    assert!(px >= b + band && py >= b + band && pw <= most_w && ph <= most_h, "{at}");
+                    assert!(pw.abs_diff(vw) <= 2 && ph.abs_diff(vh) <= 2, "{at}: {pw}x{ph}");
                     let border = Border::around((x, y), (vw, vh), h, percent, 100);
                     let [top, bottom, left, right] = border.strips;
                     assert_eq!(top, [x - b, y - b, vw + 2 * b, b], "{at}");

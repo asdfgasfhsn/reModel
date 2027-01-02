@@ -32,6 +32,8 @@ mod native;
 #[cfg(not(target_arch = "wasm32"))]
 mod pool;
 #[cfg(not(target_arch = "wasm32"))]
+pub mod ppc;
+#[cfg(not(target_arch = "wasm32"))]
 pub use copro::CoproStats;
 #[cfg(not(target_arch = "wasm32"))]
 pub use hotlist::{Chip, HotList};

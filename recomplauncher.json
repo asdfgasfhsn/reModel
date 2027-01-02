@@ -6,7 +6,7 @@
   "inputs": [
     {
       "id": "game",
-      "label": "Your folder of Sega Model 2 ROM sets (MAME-style zips or folders). Each game plays when its set is in it.",
+      "label": "Your folder of Sega Model 2 and Model 3 ROM sets (MAME-style zips or folders). Each game plays when its set is in it.",
       "help": "Sets are found by name and by SHA-1, so it can be a folder you already use with another emulator. reModel ships no game code.",
       "formats": [
         {
@@ -924,6 +924,336 @@
         "{data}/vonj/sram.bin",
         "{data}/vonj/controls.txt",
         "{data}/vonj/settings.txt"
+      ],
+      "opens": "game"
+    },
+    {
+      "id": "vf3a",
+      "name": "Virtua Fighter 3",
+      "args": [
+        "--game",
+        "vf3a"
+      ],
+      "saves": [
+        "{data}/model3/vf3a/saves",
+        "{data}/model3/vf3a/vf3a.kept",
+        "{data}/model3/vf3a/controls.txt",
+        "{data}/model3/vf3a/settings.txt",
+        "{data}/model3/vf3/saves",
+        "{data}/model3/vf3/vf3.kept",
+        "{data}/model3/vf3/controls.txt",
+        "{data}/model3/vf3/settings.txt",
+        "{data}/model3/vf3c/saves",
+        "{data}/model3/vf3c/vf3c.kept",
+        "{data}/model3/vf3c/controls.txt",
+        "{data}/model3/vf3c/settings.txt",
+        "{data}/model3/vf3d/saves",
+        "{data}/model3/vf3d/vf3d.kept",
+        "{data}/model3/vf3d/controls.txt",
+        "{data}/model3/vf3d/settings.txt",
+        "{data}/model3/vf3tb/saves",
+        "{data}/model3/vf3tb/vf3tb.kept",
+        "{data}/model3/vf3tb/controls.txt",
+        "{data}/model3/vf3tb/settings.txt"
+      ],
+      "opens": "game"
+    },
+    {
+      "id": "scud",
+      "name": "Scud Race",
+      "args": [
+        "--game",
+        "scud"
+      ],
+      "saves": [
+        "{data}/model3/scud/saves",
+        "{data}/model3/scud/scud.kept",
+        "{data}/model3/scud/controls.txt",
+        "{data}/model3/scud/settings.txt",
+        "{data}/model3/scuda/saves",
+        "{data}/model3/scuda/scuda.kept",
+        "{data}/model3/scuda/controls.txt",
+        "{data}/model3/scuda/settings.txt",
+        "{data}/model3/scudj/saves",
+        "{data}/model3/scudj/scudj.kept",
+        "{data}/model3/scudj/controls.txt",
+        "{data}/model3/scudj/settings.txt",
+        "{data}/model3/scudplus/saves",
+        "{data}/model3/scudplus/scudplus.kept",
+        "{data}/model3/scudplus/controls.txt",
+        "{data}/model3/scudplus/settings.txt",
+        "{data}/model3/scudplusa/saves",
+        "{data}/model3/scudplusa/scudplusa.kept",
+        "{data}/model3/scudplusa/controls.txt",
+        "{data}/model3/scudplusa/settings.txt"
+      ],
+      "opens": "game"
+    },
+    {
+      "id": "srally2",
+      "name": "Sega Rally 2",
+      "args": [
+        "--game",
+        "srally2"
+      ],
+      "saves": [
+        "{data}/model3/srally2/saves",
+        "{data}/model3/srally2/srally2.kept",
+        "{data}/model3/srally2/controls.txt",
+        "{data}/model3/srally2/settings.txt",
+        "{data}/model3/srally2x/saves",
+        "{data}/model3/srally2x/srally2x.kept",
+        "{data}/model3/srally2x/controls.txt",
+        "{data}/model3/srally2x/settings.txt"
+      ],
+      "opens": "game"
+    },
+    {
+      "id": "lostwsga",
+      "name": "The Lost World",
+      "args": [
+        "--game",
+        "lostwsga"
+      ],
+      "saves": [
+        "{data}/model3/lostwsga/saves",
+        "{data}/model3/lostwsga/lostwsga.kept",
+        "{data}/model3/lostwsga/controls.txt",
+        "{data}/model3/lostwsga/settings.txt",
+        "{data}/model3/lostwsgo/saves",
+        "{data}/model3/lostwsgo/lostwsgo.kept",
+        "{data}/model3/lostwsgo/controls.txt",
+        "{data}/model3/lostwsgo/settings.txt"
+      ],
+      "opens": "game"
+    },
+    {
+      "id": "vs2",
+      "name": "Virtua Striker 2",
+      "args": [
+        "--game",
+        "vs2"
+      ],
+      "saves": [
+        "{data}/model3/vs2/saves",
+        "{data}/model3/vs2/vs2.kept",
+        "{data}/model3/vs2/controls.txt",
+        "{data}/model3/vs2/settings.txt",
+        "{data}/model3/vs215/saves",
+        "{data}/model3/vs215/vs215.kept",
+        "{data}/model3/vs215/controls.txt",
+        "{data}/model3/vs215/settings.txt",
+        "{data}/model3/vs215o/saves",
+        "{data}/model3/vs215o/vs215o.kept",
+        "{data}/model3/vs215o/controls.txt",
+        "{data}/model3/vs215o/settings.txt",
+        "{data}/model3/vs29815/saves",
+        "{data}/model3/vs29815/vs29815.kept",
+        "{data}/model3/vs29815/controls.txt",
+        "{data}/model3/vs29815/settings.txt",
+        "{data}/model3/vs299/saves",
+        "{data}/model3/vs299/vs299.kept",
+        "{data}/model3/vs299/controls.txt",
+        "{data}/model3/vs299/settings.txt",
+        "{data}/model3/vs299a/saves",
+        "{data}/model3/vs299a/vs299a.kept",
+        "{data}/model3/vs299a/controls.txt",
+        "{data}/model3/vs299a/settings.txt",
+        "{data}/model3/vs299b/saves",
+        "{data}/model3/vs299b/vs299b.kept",
+        "{data}/model3/vs299b/controls.txt",
+        "{data}/model3/vs299b/settings.txt",
+        "{data}/model3/vs29915/saves",
+        "{data}/model3/vs29915/vs29915.kept",
+        "{data}/model3/vs29915/controls.txt",
+        "{data}/model3/vs29915/settings.txt",
+        "{data}/model3/vs2v991/saves",
+        "{data}/model3/vs2v991/vs2v991.kept",
+        "{data}/model3/vs2v991/controls.txt",
+        "{data}/model3/vs2v991/settings.txt"
+      ],
+      "opens": "game"
+    },
+    {
+      "id": "harley",
+      "name": "Harley-Davidson & L.A. Riders",
+      "args": [
+        "--game",
+        "harley"
+      ],
+      "saves": [
+        "{data}/model3/harley/saves",
+        "{data}/model3/harley/harley.kept",
+        "{data}/model3/harley/controls.txt",
+        "{data}/model3/harley/settings.txt",
+        "{data}/model3/harleya/saves",
+        "{data}/model3/harleya/harleya.kept",
+        "{data}/model3/harleya/controls.txt",
+        "{data}/model3/harleya/settings.txt",
+        "{data}/model3/harleyb/saves",
+        "{data}/model3/harleyb/harleyb.kept",
+        "{data}/model3/harleyb/controls.txt",
+        "{data}/model3/harleyb/settings.txt"
+      ],
+      "opens": "game"
+    },
+    {
+      "id": "fvipers2",
+      "name": "Fighting Vipers 2",
+      "args": [
+        "--game",
+        "fvipers2"
+      ],
+      "saves": [
+        "{data}/model3/fvipers2/saves",
+        "{data}/model3/fvipers2/fvipers2.kept",
+        "{data}/model3/fvipers2/controls.txt",
+        "{data}/model3/fvipers2/settings.txt",
+        "{data}/model3/fvipers2o/saves",
+        "{data}/model3/fvipers2o/fvipers2o.kept",
+        "{data}/model3/fvipers2o/controls.txt",
+        "{data}/model3/fvipers2o/settings.txt"
+      ],
+      "opens": "game"
+    },
+    {
+      "id": "daytona2",
+      "name": "Daytona USA 2",
+      "args": [
+        "--game",
+        "daytona2"
+      ],
+      "saves": [
+        "{data}/model3/daytona2/saves",
+        "{data}/model3/daytona2/daytona2.kept",
+        "{data}/model3/daytona2/controls.txt",
+        "{data}/model3/daytona2/settings.txt",
+        "{data}/model3/dayto2pe/saves",
+        "{data}/model3/dayto2pe/dayto2pe.kept",
+        "{data}/model3/dayto2pe/controls.txt",
+        "{data}/model3/dayto2pe/settings.txt"
+      ],
+      "opens": "game"
+    },
+    {
+      "id": "lemans24",
+      "name": "Le Mans 24",
+      "args": [
+        "--game",
+        "lemans24"
+      ],
+      "saves": [
+        "{data}/model3/lemans24/saves",
+        "{data}/model3/lemans24/lemans24.kept",
+        "{data}/model3/lemans24/controls.txt",
+        "{data}/model3/lemans24/settings.txt"
+      ],
+      "opens": "game"
+    },
+    {
+      "id": "eca",
+      "name": "Emergency Call Ambulance",
+      "args": [
+        "--game",
+        "eca"
+      ],
+      "saves": [
+        "{data}/model3/eca/saves",
+        "{data}/model3/eca/eca.kept",
+        "{data}/model3/eca/controls.txt",
+        "{data}/model3/eca/settings.txt",
+        "{data}/model3/ecau/saves",
+        "{data}/model3/ecau/ecau.kept",
+        "{data}/model3/ecau/controls.txt",
+        "{data}/model3/ecau/settings.txt",
+        "{data}/model3/ecaj/saves",
+        "{data}/model3/ecaj/ecaj.kept",
+        "{data}/model3/ecaj/controls.txt",
+        "{data}/model3/ecaj/settings.txt",
+        "{data}/model3/ecap/saves",
+        "{data}/model3/ecap/ecap.kept",
+        "{data}/model3/ecap/controls.txt",
+        "{data}/model3/ecap/settings.txt"
+      ],
+      "opens": "game"
+    },
+    {
+      "id": "swtrilgy",
+      "name": "Star Wars Trilogy",
+      "args": [
+        "--game",
+        "swtrilgy"
+      ],
+      "saves": [
+        "{data}/model3/swtrilgy/saves",
+        "{data}/model3/swtrilgy/swtrilgy.kept",
+        "{data}/model3/swtrilgy/controls.txt",
+        "{data}/model3/swtrilgy/settings.txt",
+        "{data}/model3/swtrilgya/saves",
+        "{data}/model3/swtrilgya/swtrilgya.kept",
+        "{data}/model3/swtrilgya/controls.txt",
+        "{data}/model3/swtrilgya/settings.txt",
+        "{data}/model3/swtrilgyp/saves",
+        "{data}/model3/swtrilgyp/swtrilgyp.kept",
+        "{data}/model3/swtrilgyp/controls.txt",
+        "{data}/model3/swtrilgyp/settings.txt"
+      ],
+      "opens": "game"
+    },
+    {
+      "id": "oceanhun",
+      "name": "The Ocean Hunter",
+      "args": [
+        "--game",
+        "oceanhun"
+      ],
+      "saves": [
+        "{data}/model3/oceanhun/saves",
+        "{data}/model3/oceanhun/oceanhun.kept",
+        "{data}/model3/oceanhun/controls.txt",
+        "{data}/model3/oceanhun/settings.txt",
+        "{data}/model3/oceanhuna/saves",
+        "{data}/model3/oceanhuna/oceanhuna.kept",
+        "{data}/model3/oceanhuna/controls.txt",
+        "{data}/model3/oceanhuna/settings.txt"
+      ],
+      "opens": "game"
+    },
+    {
+      "id": "skichamp",
+      "name": "Ski Champ",
+      "args": [
+        "--game",
+        "skichamp"
+      ],
+      "saves": [
+        "{data}/model3/skichamp/saves",
+        "{data}/model3/skichamp/skichamp.kept",
+        "{data}/model3/skichamp/controls.txt",
+        "{data}/model3/skichamp/settings.txt"
+      ],
+      "opens": "game"
+    },
+    {
+      "id": "bass",
+      "name": "Sega Bass Fishing",
+      "args": [
+        "--game",
+        "bass"
+      ],
+      "saves": [
+        "{data}/model3/bass/saves",
+        "{data}/model3/bass/bass.kept",
+        "{data}/model3/bass/controls.txt",
+        "{data}/model3/bass/settings.txt",
+        "{data}/model3/getbass/saves",
+        "{data}/model3/getbass/getbass.kept",
+        "{data}/model3/getbass/controls.txt",
+        "{data}/model3/getbass/settings.txt",
+        "{data}/model3/bassdx/saves",
+        "{data}/model3/bassdx/bassdx.kept",
+        "{data}/model3/bassdx/controls.txt",
+        "{data}/model3/bassdx/settings.txt"
       ],
       "opens": "game"
     }

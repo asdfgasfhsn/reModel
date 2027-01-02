@@ -16,12 +16,17 @@ pub fn dir(set: &str) -> PathBuf {
 /// Where a game's resume state goes: written on leaving it, offered by the
 /// launcher as Continue.
 pub fn resume_file(set: &str) -> PathBuf {
-    dir(set).join("resume.save")
+    resume_in(&dir(set))
 }
 
 /// Where the state a fresh run's end replaced is kept, one deep.
 pub fn before_file(set: &str) -> PathBuf {
-    dir(set).join("before.save")
+    before_in(&dir(set))
+}
+
+/// The state before in the save state folder `saves`, either board's.
+pub fn before_in(saves: &Path) -> PathBuf {
+    saves.join("before.save")
 }
 
 /// A place under this many frames of game (about five minutes) is a short
@@ -75,11 +80,90 @@ pub fn replace_resume(resume: &Path, data: &[u8], keep: bool, frames: u64) -> st
 
 /// The state of save slot `slot` (0 is the quick save).
 pub fn slot_file(set: &str, slot: u8) -> PathBuf {
-    dir(set).join(if slot == 0 { "quick.save".to_string() } else { format!("slot{slot}.save") })
+    slot_in(&dir(set), slot)
 }
 
-/// A link session's combined state hash, as the player says it at a save
-/// and a load: `remodel link-run`'s.
+/// The resume state in the save state folder `saves`: both boards' name
+/// for it (a Model 3 set's folder is its home's `saves/`, `m3::home_of`).
+pub fn resume_in(saves: &Path) -> PathBuf {
+    saves.join("resume.save")
+}
+
+/// Save slot `slot`'s state (0 is the quick save) in the save state
+/// folder `saves`, on both boards: `quick.save`, `slot1.save`, ...
+pub fn slot_in(saves: &Path, slot: u8) -> PathBuf {
+    saves.join(if slot == 0 { "quick.save".to_string() } else { format!("slot{slot}.save") })
+}
+
+/// Write `bytes` to `path` whole or not at all, its folder made if need
+/// be: to `PATH.part` beside it first, then renamed over it, so a crash or
+/// a full disk never leaves half a file and a reader never sees one. Every
+/// file the player keeps goes through this, on both boards: save states,
+/// resume states, thumbnails, what the cabinet keeps (EEPROM, settings,
+/// backup memory, a Model 3 set's `.kept`) and the settings files.
+pub fn write_whole(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    if let Some(folder) = path.parent().filter(|f| !f.as_os_str().is_empty()) {
+        std::fs::create_dir_all(folder)?;
+    }
+    let mut part = path.as_os_str().to_owned();
+    part.push(".part");
+    let part = PathBuf::from(part);
+    std::fs::write(&part, bytes).and_then(|()| std::fs::rename(&part, path)).inspect_err(|_| {
+        let _ = std::fs::remove_file(&part);
+    })
+}
+
+/// What a slot is called in the corner's notices, on both boards: "Saved:
+/// quick save", "Saved: slot 2", "Loaded: quick save", "Loaded: slot 2".
+pub fn slot_said(slot: u8, saved: bool) -> String {
+    match (slot, saved) {
+        (0, true) => "Saved: quick save".into(),
+        (0, false) => "Loaded: quick save".into(),
+        (n, true) => format!("Saved: slot {n}"),
+        (n, false) => format!("Loaded: slot {n}"),
+    }
+}
+
+/// What a load says in the corner: `done`, and that cheats are on if the
+/// state was made with some on.
+pub fn loaded_said(done: impl Into<String>, marked: bool) -> String {
+    let done = done.into();
+    if marked {
+        format!("{done}, cheats on")
+    } else {
+        done
+    }
+}
+
+/// A load of slot `slot` that has no state.
+pub fn empty_said(slot: u8) -> &'static str {
+    if slot == 0 {
+        "No quick save yet"
+    } else {
+        "That slot is empty"
+    }
+}
+
+/// Reset game done.
+pub const GAME_RESET: &str = "Game reset";
+
+/// Factory settings done (More), on both boards.
+pub const FACTORY_RESTORED: &str = "Factory settings restored";
+
+/// A save whose file can't be read or loaded (its reason is in the log), and
+/// a game that stopped by itself, on both boards.
+pub const UNREADABLE: &str = "That save can't be read. The log has the details.";
+pub const GAME_STOPPED: &str = "The game stopped and can't go on. The log has the details.";
+
+/// What a network game refuses, on both boards: a save or a load (the
+/// others' machines would not follow), Reset game and Factory settings
+/// (one machine can't restart the session).
+pub const NET_SAVES: &str = "Save states are off in a network game";
+pub const NET_RESET: &str = "A network game can't be reset from one machine";
+pub const NET_FACTORY: &str = "Factory settings aren't available in a network game";
+
+/// A link session's combined state hash, as both boards' players say it
+/// at a save, a load and the end of a run: `remodel link-run`'s.
 pub fn link_hash_line(hash: u64, frame: u64, what: &str) -> String {
     format!("link          combined state hash {hash:016x} at frame {frame} ({what})")
 }
@@ -110,14 +194,22 @@ pub fn thumb_path(save: &Path) -> PathBuf {
 }
 
 /// The slot at `save`, if it's saved: its file's time and header (the first
-/// bytes only; the state isn't read).
+/// bytes only; the state isn't read). Either board's: a Model 3 state's
+/// header says who made it and whether this build loads it too
+/// (`model3::save::info`), and the cheats it was made with, by the set's
+/// Model 3 poke table (`romset::pokes::m3_cheats`).
 pub fn read_info(save: &Path) -> Option<SlotInfo> {
     let time = std::fs::metadata(save).and_then(|m| m.modified()).ok()?;
     let mut head = Vec::new();
     std::fs::File::open(save).ok()?.take(512).read_to_end(&mut head).ok()?;
-    let info = model2::save_info(&head);
     let thumb = thumb_path(save);
     let thumb = std::fs::metadata(&thumb).and_then(|m| m.modified()).ok().map(|t| (thumb, t));
+    if let Some(m3) = model3::save::info(&head) {
+        let table = m3.set.as_deref().map(romset::pokes::m3_cheats).unwrap_or_default();
+        let cheats = labels(m3.cheats, &table);
+        return Some(SlotInfo { time, made_by: m3.made_by, loads: m3.loads, thumb, cheats });
+    }
+    let info = model2::save_info(&head);
     Some(SlotInfo {
         time,
         made_by: info.as_ref().and_then(|i| i.made_by.clone()),
@@ -126,17 +218,20 @@ pub fn read_info(save: &Path) -> Option<SlotInfo> {
         cheats: info.map_or_else(Vec::new, |i| {
             let game = i.game.as_deref().and_then(|g| romset::games::find(g).ok());
             let table = game.map(romset::pokes::cheats).unwrap_or_default();
-            i.cheats
-                .into_iter()
-                .map(|n| table.iter().find(|p| p.name == n).and_then(|p| p.cheat.clone()).unwrap_or(n))
-                .collect()
+            labels(i.cheats, &table)
         }),
     })
 }
 
+/// Cheats by the poke table's names, as their labels (the name where the
+/// table has no such cheat any more).
+fn labels(names: Vec<String>, table: &[romset::pokes::Poke]) -> Vec<String> {
+    names.into_iter().map(|n| table.iter().find(|p| p.name == n).and_then(|p| p.cheat.clone()).unwrap_or(n)).collect()
+}
+
 /// Write the thumbnail `rgba` (`w` x `h`, alpha ignored) to `path` on its
-/// own thread: encoding it isn't the game's business. Written beside its
-/// name first so a reader never sees half a file.
+/// own thread: encoding it isn't the game's business. Written whole
+/// ([`write_whole`]).
 pub fn write_thumb(path: PathBuf, w: u32, h: u32, rgba: Vec<u8>) {
     let spawned =
         std::thread::Builder::new().name("thumbnail".into()).spawn(move || write_thumb_now(&path, w, h, &rgba));
@@ -149,11 +244,8 @@ pub fn write_thumb(path: PathBuf, w: u32, h: u32, rgba: Vec<u8>) {
 pub fn write_thumb_now(path: &Path, w: u32, h: u32, rgba: &[u8]) {
     let rgb: Vec<u8> = rgba.as_chunks::<4>().0.iter().flat_map(|p| [p[0], p[1], p[2]]).collect();
     let png = png::encode_rgb(w as usize, h as usize, &rgb);
-    let part = path.with_extension("png.part");
-    let done = std::fs::write(&part, png).and_then(|_| std::fs::rename(&part, path));
-    if let Err(e) = done {
+    if let Err(e) = write_whole(path, &png) {
         eprintln!("{}: can't keep the thumbnail: {e}", path.display());
-        let _ = std::fs::remove_file(&part);
     }
 }
 
@@ -323,6 +415,16 @@ pub fn meta(info: &SlotInfo) -> String {
 mod tests {
     use super::*;
 
+    /// Both boards' players say the same of a save or a load.
+    #[test]
+    fn the_notices_name_the_slot() {
+        assert_eq!(slot_said(0, true), "Saved: quick save");
+        assert_eq!(slot_said(0, false), "Loaded: quick save");
+        assert_eq!(slot_said(3, true), "Saved: slot 3");
+        assert_eq!(loaded_said(slot_said(2, false), true), "Loaded: slot 2, cheats on");
+        assert_eq!(loaded_said("Continued", false), "Continued");
+    }
+
     #[test]
     fn a_save_that_is_gone_or_broken_is_not_started_from() {
         let dir = std::env::temp_dir().join(format!("remodel-gone-{}", std::process::id()));
@@ -424,9 +526,85 @@ mod tests {
         assert_eq!(meta(&info), "Not a reModel save");
     }
 
+    /// A Model 3 state's slot reads as a Model 2 one's: when, by whom, and
+    /// whether this build loads it (the committed golden state, and one
+    /// of a machine format no build has).
+    #[test]
+    fn a_model3_states_slot_reads_too() {
+        let golden = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../model3/golden")
+            .join(format!("state-{}.save", model3::save::MACHINE));
+        let info = read_info(&golden).expect("the golden state reads");
+        assert!(info.loads && info.cheats.is_empty() && info.made_by.is_some(), "{info:?}");
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../out/scratch")
+            .join(format!("saves-m3-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let newer = dir.join("slot1.save");
+        let head = format!(
+            "REMODEL-M3-STATE-2\nmade-by v99\nset vf3a\nboard first\nprogram 0\nmachine {}\n",
+            model3::save::MACHINE + 1
+        );
+        std::fs::write(&newer, head).unwrap();
+        let info = read_info(&newer).unwrap();
+        assert!(!info.loads && info.made_by.as_deref() == Some("v99"), "{info:?}");
+        assert_eq!(meta(&info), "reModel 99 · needs a newer reModel");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A file is written whole: the new bytes or the old, never a `.part`
+    /// left behind, its folder made; a write that fails leaves the old file.
+    #[test]
+    fn files_are_written_whole() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../out/scratch")
+            .join(format!("saves-whole-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let file = dir.join("deep/quick.save");
+        write_whole(&file, b"one").unwrap();
+        write_whole(&file, b"two").unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), b"two");
+        assert!(!dir.join("deep/quick.save.part").exists());
+        // A folder where the file would go: the write fails, nothing is left over.
+        std::fs::create_dir_all(dir.join("deep/slot1.save")).unwrap();
+        assert!(write_whole(&dir.join("deep/slot1.save"), b"x").is_err());
+        assert!(!dir.join("deep/slot1.save.part").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// One set of names for both boards' slots.
+    #[test]
+    fn slots_have_one_set_of_names() {
+        let saves = Path::new("d/model3/vf3a/saves");
+        assert_eq!(slot_in(saves, 0), saves.join("quick.save"));
+        assert_eq!(slot_in(saves, 3), saves.join("slot3.save"));
+        assert_eq!(resume_in(saves), saves.join("resume.save"));
+        assert_eq!(slot_file("vf2", 2), dir("vf2").join("slot2.save"));
+        assert_eq!(resume_file("vf2"), dir("vf2").join("resume.save"));
+    }
+
     #[test]
     fn thumbnails_sit_beside_their_state() {
         assert_eq!(thumb_path(Path::new("a/saves/quick.save")), Path::new("a/saves/quick.png"));
         assert_eq!(thumb_path(Path::new("a/saves/slot3.save")), Path::new("a/saves/slot3.png"));
+    }
+}
+
+#[cfg(test)]
+mod replace_tests {
+    /// A failed write leaves the earlier file (`write_whole`).
+    #[test]
+    fn a_failed_write_keeps_the_old_file() {
+        let dir = std::env::temp_dir().join(format!("remodel-replace-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("resume.save");
+        super::write_whole(&path, b"one").unwrap();
+        super::write_whole(&path, b"two").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"two");
+        // The side file can't be written: a folder has its name.
+        std::fs::create_dir(dir.join("resume.save.part")).unwrap();
+        assert!(super::write_whole(&path, b"three").is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"two");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

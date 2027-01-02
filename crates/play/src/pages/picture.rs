@@ -56,8 +56,13 @@ pub(super) fn build(cx: &Cx, out: &mut Out) {
             } else {
                 &["Rendering", "Screen", "Materials", "Comic look"]
             };
+            // The Model 3 renderer has no texture pack, all that Materials sets: its tab
+            // is left out.
+            let model3 = cx.view.offers.model3;
+            let names: Vec<&str> = names.iter().copied().filter(|n| !model3 || *n != "Materials").collect();
             out.page.sub_tabs = names.iter().map(|n| Tab::new(n)).collect();
             out.page.sub_tab = tab.min(names.len() - 1);
+            let tab = if model3 && tab >= 2 { tab + 1 } else { tab };
             match tab {
                 0 => rendering(cx, out),
                 1 => {
@@ -79,8 +84,8 @@ const FILTER_HELP: &str = "How the screen shows the finished picture: a tube's l
                            pixels. It works with any picture style.";
 
 /// A light-gun game: a curve would take the picture from under the aim.
-pub(super) fn gun(game: Option<&romset::Game>) -> bool {
-    game.is_some_and(crate::settings::light_guns)
+pub(super) fn gun(view: &crate::menu::View) -> bool {
+    view.system.is_none() && view.entry().is_some_and(|e| e.controls().has_guns())
 }
 
 /// The filter's name, said to be off where it was too slow, and its help.
@@ -99,11 +104,11 @@ fn filter_words(cx: &Cx, f: gpu::Filter) -> (String, String) {
 }
 
 /// The list the Screen filter row opens.
-pub(super) fn filter_list(now: gpu::Filter, game: Option<&romset::Game>) -> List {
+pub(super) fn filter_list(now: gpu::Filter, view: &crate::menu::View) -> List {
     let items = gpu::Filter::ALL.map(|f| {
         let note = match f {
             gpu::Filter::Off => "",
-            gpu::Filter::ArcadeCrt if gun(game) => "Slot mask, flat",
+            gpu::Filter::ArcadeCrt if gun(view) => "Slot mask, flat",
             gpu::Filter::ArcadeCrt => "Slot mask, curved",
             gpu::Filter::StudioCrt => "Fine stripes, flat",
             gpu::Filter::Lines => "No mask, flat",
@@ -178,7 +183,7 @@ fn controls(cx: &Cx, out: &mut Out) -> Vec<Entry> {
         move |t, m| tune(t, &|f| f[1] = Some(m).filter(|m| *m != own.mask).map(|m| m as u8)),
     ));
     let (id, help) = (("curve", "Curve"), "How far the picture bulges, and its corners round.");
-    rows.push(if gun(cx.view.game) {
+    rows.push(if gun(cx.view) {
         out.unavailable(cx, id, keys(2), "Light-gun games are flat", help)
     } else {
         let slider = percent(now.curve, Some("Flat"));
@@ -212,19 +217,19 @@ fn first_sentence(help: &str) -> String {
 fn top(cx: &Cx, out: &mut Out) {
     let (s, game) = (cx.s, cx.view.game);
     let at = Preset::ALL.iter().position(|p| *p == s.preset).unwrap_or(0);
+    let line = if cx.view.offers.model3 { model3_style_line(s.preset, game) } else { style_line(s.preset, game) };
     // (Custom is what Fine tuning makes, so it is there once it has.)
     let custom = s.preset == Preset::Custom || cx.mixed;
     let styles = Preset::ALL.iter().filter(|p| **p != Preset::Custom || custom);
     let choices = styles.map(|p| p.label().to_string()).collect();
-    let mut row =
-        Row::new("preset", "Picture style", Control::Stepper { choices, at }).help(&style_line(s.preset, game));
+    let mut row = Row::new("preset", "Picture style", Control::Stepper { choices, at }).help(&line);
     if cx.view.inherit.is_some() {
         row.scope_line = Some(format!("Other games use {}.", cx.view.keeps.all_games.label()));
     }
     let chosen = out.row(cx, row, style_keys(), |t, did| {
         if let Did::Set(Value::Index(i)) = did {
             if let Some(p) = Preset::ALL.get(*i) {
-                t.picture.choose_style(t.s, *p, t.game);
+                t.picture.choose_style(t.s, *p, t.game, t.owner);
             }
         }
     });
@@ -316,7 +321,7 @@ fn top(cx: &Cx, out: &mut Out) {
                     scene instead: aiming and reloading are the same.";
         rows.push(out.switch(cx, id, &["trigger_flash"], s.trigger_flash, help, |t, v| t.s.trigger_flash = v));
     }
-    if cx.game() && gun(game) {
+    if cx.game() && gun(cx.view) {
         border(cx, out, &mut rows);
     }
     out.group("Light", rows);
@@ -384,11 +389,83 @@ fn light_link(cx: &Cx, out: &mut Out) -> Entry {
 
 /// The row that opens Fine tuning.
 fn fine_link(cx: &Cx, out: &mut Out) -> Entry {
-    let row = Row::link(FINE, "Fine tuning", "").help("Rendering, the texture pack and the comic look, one by one.");
+    // (A Model 3 set's has no texture pack: no Materials tab.)
+    let help = if cx.view.offers.model3 {
+        "Rendering, the screen and the comic look, one by one."
+    } else {
+        "Rendering, the texture pack and the comic look, one by one."
+    };
+    let row = Row::link(FINE, "Fine tuning", "").help(help);
     out.row(cx, row, &[], |t, did| t.fine |= matches!(did, Did::Activate))
 }
 
+/// What a style is on a Model 3 board, whose picture has edge smoothing,
+/// glow and the CRT and Comic looks of the Model 2 renderer's styles
+/// (`gpu::m3::Styles`): Smooth modern's other rows are the Model 2
+/// renderer's.
+pub(crate) fn model3_style_line(p: Preset, game: Option<&romset::Game>) -> String {
+    match p {
+        Preset::Enhanced => {
+            "Sharp, as this board has it: it lights its polygons smoothly itself, and in-between frames are for \
+             Model 2 games."
+                .into()
+        }
+        Preset::Sharp => "Clean edges: the same picture, crisper.".into(),
+        _ => style_line(p, game),
+    }
+}
+
+/// The edge smoothing row's help on a Model 3 board.
+const MODEL3_AA_HELP: &str = "Softens jagged edges: the picture is drawn 4 or 9 times the pixels and each pixel is \
+                              their mean.";
+
+/// The edge smoothing row's note on a Model 3 board where the system's
+/// style has it (`Offers::aa_aside`).
+const MODEL3_AA_ASIDE: &str = "Off unless chosen for this game: the system's style has it, but here it is 4 or 9 \
+                               times the pixels.";
+
+/// The most times the board's resolution a Model 3 set's Render
+/// resolution row offers.
+pub const RESOLUTION_MOST: u8 = 4;
+
+/// A Model 3 set's Render resolution: the window's, or the board's a whole
+/// number of times (it draws at no share of the window).
+fn model3_render(cx: &Cx, out: &mut Out) -> Entry {
+    use gpu::RenderRes::{Board, Screen};
+    let s = cx.s;
+    let label = |r: gpu::RenderRes| match r {
+        Board(k) => format!("Board ×{k}"),
+        _ => "The window's".to_string(),
+    };
+    let mut list: Vec<(gpu::RenderRes, String)> =
+        std::iter::once(Screen).chain((1..=RESOLUTION_MOST).map(Board)).map(|r| (r, label(r))).collect();
+    if !list.iter().any(|o| o.0 == s.render) {
+        list.push((s.render, label(s.render)));
+    }
+    let help = "The pixels the picture is drawn with: the window's, or the board's own a whole number of times.";
+    out.pick(cx, ("render", "Render resolution"), &["render"], list, &s.render, help, |t, v| t.s.render = v)
+}
+
+/// Fine tuning's Rendering on a Model 3 board: what its renderer has (its
+/// screen filter is Style's row, as a Model 2 game's).
+fn model3_rendering(cx: &Cx, out: &mut Out) {
+    let s = cx.s;
+    let mut rows = vec![model3_render(cx, out)];
+    let list = vec![(0, "Off".to_string()), (4, "4×".to_string()), (8, "8×".to_string())];
+    let mut aa = out.pick(cx, ("aa", "Edge smoothing"), &["aa"], list, &s.aa, MODEL3_AA_HELP, |t, v| t.s.aa = v);
+    if let (Entry::Row(row), true) = (&mut aa, cx.view.offers.aa_aside) {
+        row.scope_line = Some(MODEL3_AA_ASIDE.into());
+    }
+    rows.push(aa);
+    let list = with_current(&BLOOM, s.bloom);
+    rows.push(out.pick(cx, ("bloom", "Bloom"), &["bloom"], list, &s.bloom, BLOOM_HELP, |t, v| t.s.bloom = v));
+    out.group("Rendering", rows);
+}
+
 fn rendering(cx: &Cx, out: &mut Out) {
+    if cx.view.offers.model3 {
+        return model3_rendering(cx, out);
+    }
     let (s, view) = (cx.s, cx.view);
     let temporal = s.temporal_on() && view.temporal_supported;
     let screen = view.picture.map(|p| (p[2].round().max(1.0) as u32, p[3].round().max(1.0) as u32));

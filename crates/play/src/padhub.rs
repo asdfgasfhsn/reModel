@@ -111,6 +111,14 @@ impl<I: Copy + Eq + Hash> PadHub<I> {
         self.pads.get(&id).is_some_and(|p| Self::sees(p, b))
     }
 
+    /// Whether `b` of pad `id` is held now, through its gate (not a press
+    /// since let go: [`PadHub::pad_button`] has those too). A Model 3 set's
+    /// board model reads on a thread of its own and is handed a press that
+    /// is over apart from what is held (`m3::feel::Held::tapped`).
+    pub fn pad_held(&self, id: I, b: Button) -> bool {
+        self.pads.get(&id).is_some_and(|p| p.gate.passes(b, p.held.contains(&b)))
+    }
+
     fn sees(p: &Pad, b: Button) -> bool {
         p.gate.passes(b, p.held.contains(&b) || pad::tappable(b) && p.taps.contains(&b))
     }

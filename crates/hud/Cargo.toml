@@ -1,0 +1,11 @@
+[package]
+name = "remodel-hud"
+description = "A wide view's HUD at the edges: the 2D HUD found as elements and placed by thirds, shared by the boards"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[lib]
+name = "hud"
+
+[dependencies]

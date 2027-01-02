@@ -39,6 +39,8 @@ pub enum Speed {
     /// An `f32` of metres a frame, taken as 60 frames a second (the games'
     /// own speedometers do).
     PerFrame(u32),
+    /// An `f32` of metres a second.
+    PerSecond(u32),
 }
 
 impl Speed {
@@ -47,6 +49,7 @@ impl Speed {
             Speed::Kmh(w) => peek(w.0, w.1 as usize),
             // (A negative one, or no number, is 0.)
             Speed::PerFrame(at) => peek(at, 4).map(|v| (f32::from_bits(v) * 216.0) as u32),
+            Speed::PerSecond(at) => peek(at, 4).map(|v| (f32::from_bits(v) * 3.6) as u32),
         }
     }
 }
@@ -94,6 +97,15 @@ pub struct Under {
 }
 
 impl Ground {
+    /// The words the ground is read from (as [`crate::Bumps::words`]).
+    pub fn words(&'static self) -> impl Iterator<Item = Word> {
+        let speed = match self.speed {
+            Speed::Kmh(w) => w,
+            Speed::PerFrame(at) | Speed::PerSecond(at) => (at, 4),
+        };
+        self.left.iter().chain(self.right).copied().chain([speed, self.only_while.0])
+    }
+
     /// The ground of the frame that ended, or `None` with the car on the
     /// road, standing, or not being driven. `peek` reads so many bytes at an
     /// address, without side effects.
@@ -169,6 +181,15 @@ mod tests {
         assert_eq!(s.kmh(|_, _| Some((-1.0f32).to_bits())), Some(0));
         assert_eq!(s.kmh(|_, _| Some(f32::NAN.to_bits())), Some(0));
         assert_eq!(s.kmh(|_, _| None), None);
+        assert_eq!(Speed::PerSecond(0).kmh(|_, _| Some(25.0f32.to_bits())), Some(90));
+    }
+
+    #[test]
+    fn every_word_read_is_listed() {
+        let want = [(0, 4), (4, 4), (8, 4), (12, 4), (16, 4)];
+        assert_eq!(G.words().collect::<Vec<_>>(), want);
+        let listed = |at, n: usize| want.contains(&(at, n as u8)).then_some(60);
+        assert!(Ground { kinds: Kinds::Bits, ..G }.under(listed).is_some());
     }
 
     #[test]

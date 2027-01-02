@@ -127,6 +127,45 @@ pub struct Mode {
     /// in a row since have changed nothing (photo mode then idles).
     pub last_job: Option<JobKey>,
     pub quiet: u32,
+    /// What the board's renderer offers beyond the camera, the scrub and
+    /// the look (`Caps`), and its frames a second (the scrub's seconds).
+    pub caps: Caps,
+    pub fps: f64,
+}
+
+/// What a board's photos can do beyond what every board's can (the free
+/// camera with the frame's scene, the time scrub, depth of field, the look,
+/// the effects of the finish, the HUD and 2D background rows): the rows
+/// that need more are left out where it can't, as a row that does nothing
+/// as things are is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Caps {
+    /// Motion blur (the scene posed between the frame before and this:
+    /// Model 2's smooth motion).
+    pub blur: bool,
+    /// Motion blur's images are whole pictures held, one a frame, with
+    /// nothing between them (Model 3's history): the shutter is the share
+    /// of the images that are frames of their own ([`held_pictures`]).
+    pub held: bool,
+    /// The Model 2 renderer's picture rows: shading, bloom, depth buffer.
+    pub picture: bool,
+}
+
+/// The Model 2 player's: all of them.
+impl Default for Caps {
+    fn default() -> Self {
+        Caps { blur: true, held: false, picture: true }
+    }
+}
+
+/// With whole pictures for motion blur's images ([`Caps::held`]): how
+/// many of the pictures before the one shown, and it, `blur` images over
+/// `shutter` take (at least two; one is no blur).
+pub fn held_pictures(blur: u32, shutter: f32) -> u32 {
+    if blur <= 1 {
+        return 1;
+    }
+    ((blur as f32 * shutter).round() as u32).clamp(2, blur)
 }
 
 /// What a [`Job`] draws, to tell a redraw that changes the photo.
@@ -183,6 +222,8 @@ impl Mode {
             renders: 0,
             last_job: None,
             quiet: 0,
+            caps: Caps::default(),
+            fps: model2::pacing::FPS,
         }
     }
 
@@ -408,8 +449,9 @@ impl Mode {
             Row::Frame => self.range.is_some(),
             Row::Zoom | Row::Roll | Row::Reset | Row::Near => self.free,
             Row::Focus | Row::Aperture | Row::Bokeh => self.dof,
-            Row::Blur => self.free,
-            Row::Shutter => self.free && self.opts.blur > 1,
+            Row::Blur => self.free && self.caps.blur,
+            Row::Shutter => self.free && self.caps.blur && self.opts.blur > 1,
+            Row::Shading | Row::Bloom | Row::Depth => self.caps.picture,
             _ => true,
         }
     }
@@ -471,7 +513,7 @@ impl Mode {
                         if at == self.live {
                             "Live".into()
                         } else {
-                            format!("{:.2} s before", (b.max(self.live) - at) as f64 / model2::pacing::FPS)
+                            format!("{:.2} s before", (b.max(self.live) - at) as f64 / self.fps)
                         }
                     }
                     None => "Live".into(),
@@ -496,6 +538,9 @@ impl Mode {
             }
             Row::Blur => {
                 ("Motion blur", if self.opts.blur > 1 { format!("{} images", self.opts.blur) } else { "Off".into() })
+            }
+            Row::Shutter if self.caps.held => {
+                ("Shutter", format!("{} frames", held_pictures(self.opts.blur, self.opts.shutter)))
             }
             Row::Shutter => ("Shutter", format!("{:.0}% of a frame", self.opts.shutter * 100.0)),
             Row::Hud => ("HUD", if self.opts.hud { "Shown" } else { "Hidden" }.into()),
@@ -616,7 +661,7 @@ fn multisampling(w: u32, h: u32, k: u32, cost: f64) -> u32 {
 }
 
 /// What a fault says.
-fn fault_text(e: &gpu::GpuFault) -> String {
+pub(crate) fn fault_text(e: &gpu::GpuFault) -> String {
     match e {
         gpu::GpuFault::OutOfMemory => "out of GPU memory".into(),
         gpu::GpuFault::Other(e) => e.clone(),
@@ -627,7 +672,7 @@ fn fault_text(e: &gpu::GpuFault) -> String {
 /// `max_side` a side and buffers up to `max_buffer` bytes, if it cannot: a
 /// very wide window at a big size, or a size whose readback buffer is
 /// over the limit.
-fn refusal(w: u32, h: u32, max_side: u32, max_buffer: u64) -> Option<String> {
+pub(crate) fn refusal(w: u32, h: u32, max_side: u32, max_buffer: u64) -> Option<String> {
     if w > max_side || h > max_side {
         return Some(format!(
             "A {w}x{h} photo is over this GPU's largest picture ({max_side} a side): choose a smaller size, or a narrower window"
@@ -830,6 +875,123 @@ impl Mode {
     }
 }
 
+/// `--photo`'s runner, one for both boards' players: which session is
+/// next (the earliest, however the sessions were given), the order its
+/// steps run in (`back`, `save`, `name`, `stay` and the rest, as written),
+/// `stay=` (photo mode left open as a player has it, the photo taken and
+/// photo mode closed once its time is up), and its log lines. What is a
+/// board's own is behind [`ScriptHost`]: how photo mode opens on the frame
+/// reached, how the scrub reaches a frame, how a moment is kept and how
+/// the picture is grabbed, which differ because the boards' machines and
+/// renderers do (Model 2 runs its studio machine again from the history;
+/// Model 3 lists the history's pictures again, the board model stopped
+/// on its own thread).
+pub(crate) trait ScriptHost {
+    /// Photo mode while open.
+    fn script_mode(&mut self) -> Option<&mut Mode>;
+    /// Open photo mode on the frame reached (an error: it stays closed,
+    /// and the game goes on).
+    fn script_open(&mut self) -> Result<(), String>;
+    /// The scrub to `frame` (`back=`).
+    fn script_go(&mut self, frame: u64) -> Result<(), String>;
+    /// `save=`: keep the moment shown, as F5 in photo mode does.
+    fn script_save_moment(&mut self);
+    /// The photo, named `name` (None: the next free name), written before
+    /// it returns; its log line.
+    fn script_take(&mut self, name: Option<&str>) -> Result<String, String>;
+    /// Close photo mode after a session (the game goes on).
+    fn script_close(&mut self);
+}
+
+/// Take the earliest of `--photo`'s sessions due by game frame `frame`
+/// (sessions given out of order run in frame order).
+pub fn next_script(queue: &mut std::collections::VecDeque<Script>, frame: u64) -> Option<Script> {
+    let (i, _) = queue.iter().enumerate().filter(|(_, s)| s.at <= frame).min_by_key(|(_, s)| s.at)?;
+    queue.remove(i)
+}
+
+/// The frame the earliest session waits for.
+pub fn first_script_at(queue: &std::collections::VecDeque<Script>) -> Option<u64> {
+    queue.iter().map(|s| s.at).min()
+}
+
+/// Run one of `--photo`'s sessions: open photo mode, set it up, then take
+/// the photo and close, or with `stay=` leave it open until
+/// [`script_stay_due`].
+pub(crate) fn run_script(host: &mut impl ScriptHost, script: &Script) {
+    let t = Instant::now();
+    if let Err(e) = host.script_open() {
+        eprintln!("--photo: {e}");
+        return;
+    }
+    if let Some(m) = host.script_mode() {
+        println!(
+            "photo         opened in {:.0} ms on frame {} (the scene's scale {:.1})",
+            t.elapsed().as_secs_f64() * 1000.0,
+            m.live,
+            m.scale
+        );
+    }
+    let mut name = None;
+    let mut stay = None;
+    for (k, v) in &script.sets {
+        let Some(m) = host.script_mode() else { break };
+        match k.as_str() {
+            "stay" => match v.parse::<f64>() {
+                Ok(secs) if secs >= 0.0 => stay = Some(Duration::from_secs_f64(secs)),
+                _ => eprintln!("--photo: stay={v} wants seconds"),
+            },
+            "back" => {
+                let back: u64 = v.parse().unwrap_or(0);
+                let to = m.range.map_or(m.frame, |r| m.live.saturating_sub(back).max(r.0));
+                let t = Instant::now();
+                match host.script_go(to) {
+                    Ok(()) => {
+                        println!("photo         back to frame {to} in {:.1} ms", t.elapsed().as_secs_f64() * 1000.0)
+                    }
+                    Err(e) => eprintln!("--photo: back={v}: {e}"),
+                }
+            }
+            "name" => name = Some(v.clone()),
+            "save" => host.script_save_moment(),
+            _ => {
+                if let Err(e) = m.script(k, v) {
+                    eprintln!("{e}");
+                }
+            }
+        }
+    }
+    if let (Some(d), Some(m)) = (stay, host.script_mode()) {
+        (m.redraws, m.renders) = (0, 0);
+        m.stay = Some((Instant::now() + d, name));
+        return;
+    }
+    script_end(host, name.as_deref());
+}
+
+/// The end of a session: the photo, then close.
+fn script_end(host: &mut impl ScriptHost, name: Option<&str>) {
+    match host.script_take(name) {
+        Ok(line) => println!("photo         {line}"),
+        Err(e) => eprintln!("--photo: {e}"),
+    }
+    host.script_close();
+}
+
+/// `stay=`: once its time is up, what the session cost (redraws, and how
+/// many drew the photo again), the photo, and close. True if it closed.
+pub(crate) fn script_stay_due(host: &mut impl ScriptHost) -> bool {
+    let Some(m) = host.script_mode() else { return false };
+    let Some((at, _)) = &m.stay else { return false };
+    if Instant::now() < *at {
+        return false;
+    }
+    let (_, name) = m.stay.take().unwrap();
+    println!("photo         stayed: {} redraws, {} drew the photo", m.redraws, m.renders);
+    script_end(host, name.as_deref());
+    true
+}
+
 /// The toast for a photo written, from `take_photo`'s line: "Saved
 /// NAME.png (3840x2160)" (None: the line is a failure's).
 pub fn saved_notice(line: &str) -> Option<String> {
@@ -1025,12 +1187,122 @@ pub fn picture_rect(origin: (u32, u32), view: &model2::video::View, ppp: f32) ->
     )
 }
 
+impl Mode {
+    /// One redraw's held controls: keys (`keys`, those held) and the pad's
+    /// sticks and triggers move the camera, its d-pad repeats in the dock.
+    /// `sticks`: whether the left and right sticks fly the camera
+    /// ([`camera_sticks`]: not one that points a gun).
+    pub fn steer(
+        &mut self,
+        now: Instant,
+        keys: &std::collections::HashSet<KeyCode>,
+        pad: Option<gilrs::Gamepad>,
+        sticks: [bool; 2],
+    ) {
+        let [left, right] = sticks;
+        let m = self;
+        let dt = (now - m.last_update).as_secs_f32().min(0.1);
+        m.last_update = now;
+        let key = |k: KeyCode| keys.contains(&k) as i32 as f32;
+        let fast = if key(KeyCode::ShiftLeft) + key(KeyCode::ShiftRight) > 0.0 {
+            4.0
+        } else if key(KeyCode::ControlLeft) > 0.0 {
+            0.25
+        } else {
+            1.0
+        };
+        let mut mv = [
+            key(KeyCode::KeyD) - key(KeyCode::KeyA),
+            key(KeyCode::KeyR) - key(KeyCode::KeyF),
+            key(KeyCode::KeyW) - key(KeyCode::KeyS),
+        ];
+        let mut look =
+            [key(KeyCode::ArrowRight) - key(KeyCode::ArrowLeft), key(KeyCode::ArrowDown) - key(KeyCode::ArrowUp)];
+        let mut roll = key(KeyCode::KeyE) - key(KeyCode::KeyQ);
+        let mut zoom = key(KeyCode::KeyX) - key(KeyCode::KeyZ);
+        if let Some(p) = pad {
+            let axis = |a: gilrs::Axis| {
+                let v = p.value(a);
+                if v.abs() < 0.15 {
+                    0.0
+                } else {
+                    v
+                }
+            };
+            let button = |b: gilrs::Button| p.button_data(b).map_or(0.0, |d| d.value());
+            if left {
+                mv[0] += axis(gilrs::Axis::LeftStickX);
+                mv[2] += axis(gilrs::Axis::LeftStickY);
+            }
+            if right {
+                look[0] += axis(gilrs::Axis::RightStickX);
+                look[1] -= axis(gilrs::Axis::RightStickY);
+            }
+            // LB and RB switch the dock's tabs: the stick clicks roll.
+            roll += p.is_pressed(gilrs::Button::RightThumb) as i32 as f32
+                - p.is_pressed(gilrs::Button::LeftThumb) as i32 as f32;
+            let held = |n: Nav| match n {
+                Nav::Up => p.is_pressed(gilrs::Button::DPadUp),
+                Nav::Down => p.is_pressed(gilrs::Button::DPadDown),
+                Nav::Left => p.is_pressed(gilrs::Button::DPadLeft),
+                _ => p.is_pressed(gilrs::Button::DPadRight),
+            };
+            m.repeat_held(now, held);
+            zoom += button(gilrs::Button::RightTrigger2) - button(gilrs::Button::LeftTrigger2);
+        }
+        m.fly(dt, mv.map(|v| v * fast), look, roll, zoom);
+    }
+
+    /// Mouse input in photo mode (not over the dock), the pointer `at`:
+    /// drags move the camera, a double-click picks the focus, the wheel
+    /// moves in and out.
+    pub fn mouse(&mut self, ev: &winit::event::WindowEvent, at: Option<(f64, f64)>) {
+        let m = self;
+        use winit::event::{ElementState, MouseScrollDelta, WindowEvent};
+        match ev {
+            WindowEvent::MouseInput { state, button, .. } => {
+                if *state == ElementState::Pressed {
+                    if let Some(at) = at {
+                        m.drag = Some((*button, at));
+                        let double = m.last_click.is_some_and(|t| t.elapsed() < Duration::from_millis(350));
+                        if *button == winit::event::MouseButton::Left {
+                            if double {
+                                m.pick = Some(at);
+                                m.last_click = None;
+                            } else {
+                                m.last_click = Some(Instant::now());
+                            }
+                        }
+                    }
+                } else {
+                    m.drag = None;
+                }
+                m.pad_used = false;
+            }
+            WindowEvent::CursorMoved { position, .. } => {
+                if let Some((b, from)) = m.drag {
+                    m.drag_by(b, (position.x - from.0) as f32, (position.y - from.1) as f32);
+                    m.drag = Some((b, (position.x, position.y)));
+                }
+            }
+            WindowEvent::MouseWheel { delta, .. } => {
+                let lines = match delta {
+                    MouseScrollDelta::LineDelta(_, y) => *y,
+                    MouseScrollDelta::PixelDelta(p) => p.y as f32 / 40.0,
+                };
+                m.wheel(lines);
+            }
+            _ => {}
+        }
+    }
+}
+
 // ---- The player's side: opening and closing, controls, captures. ----
 
 /// Why photo mode won't open over this game, if it won't: link play draws
 /// several machines (a photo is one machine's picture), and a network game
 /// would hold up the other players while this machine stood still.
-fn refused(link: bool, net: bool) -> Option<&'static str> {
+pub(crate) fn refused(link: bool, net: bool) -> Option<&'static str> {
     if link {
         Some("not in link play (it is one machine's picture)")
     } else if net {
@@ -1044,7 +1316,7 @@ impl crate::Play {
     /// A redraw in photo mode: the controls, then the photo drawn into the
     /// window with the dock over it (the game stays paused).
     pub(crate) fn photo_frame(&mut self) {
-        if self.photo_stay_due() {
+        if script_stay_due(self) {
             return;
         }
         self.photo_update();
@@ -1100,6 +1372,7 @@ impl crate::Play {
             border: None,
             hash: self.frame_log.is_some(),
             time_gpu,
+            warm: false,
         };
         g.drawer.submit(job);
         if !g.drawer.overlaps() {
@@ -1477,56 +1750,7 @@ impl crate::Play {
         // A stick that points a gun does not fly the camera.
         let [left, right] = camera_sticks(self.pointing_right());
         let Some(m) = &mut self.photo else { return };
-        let dt = (now - m.last_update).as_secs_f32().min(0.1);
-        m.last_update = now;
-        let key = |k: KeyCode| self.keys.contains(&k) as i32 as f32;
-        let fast = if key(KeyCode::ShiftLeft) + key(KeyCode::ShiftRight) > 0.0 {
-            4.0
-        } else if key(KeyCode::ControlLeft) > 0.0 {
-            0.25
-        } else {
-            1.0
-        };
-        let mut mv = [
-            key(KeyCode::KeyD) - key(KeyCode::KeyA),
-            key(KeyCode::KeyR) - key(KeyCode::KeyF),
-            key(KeyCode::KeyW) - key(KeyCode::KeyS),
-        ];
-        let mut look =
-            [key(KeyCode::ArrowRight) - key(KeyCode::ArrowLeft), key(KeyCode::ArrowDown) - key(KeyCode::ArrowUp)];
-        let mut roll = key(KeyCode::KeyE) - key(KeyCode::KeyQ);
-        let mut zoom = key(KeyCode::KeyX) - key(KeyCode::KeyZ);
-        if let Some(p) = pad {
-            let axis = |a: gilrs::Axis| {
-                let v = p.value(a);
-                if v.abs() < 0.15 {
-                    0.0
-                } else {
-                    v
-                }
-            };
-            let button = |b: gilrs::Button| p.button_data(b).map_or(0.0, |d| d.value());
-            if left {
-                mv[0] += axis(gilrs::Axis::LeftStickX);
-                mv[2] += axis(gilrs::Axis::LeftStickY);
-            }
-            if right {
-                look[0] += axis(gilrs::Axis::RightStickX);
-                look[1] -= axis(gilrs::Axis::RightStickY);
-            }
-            // LB and RB switch the dock's tabs: the stick clicks roll.
-            roll += p.is_pressed(gilrs::Button::RightThumb) as i32 as f32
-                - p.is_pressed(gilrs::Button::LeftThumb) as i32 as f32;
-            let held = |n: Nav| match n {
-                Nav::Up => p.is_pressed(gilrs::Button::DPadUp),
-                Nav::Down => p.is_pressed(gilrs::Button::DPadDown),
-                Nav::Left => p.is_pressed(gilrs::Button::DPadLeft),
-                _ => p.is_pressed(gilrs::Button::DPadRight),
-            };
-            m.repeat_held(now, held);
-            zoom += button(gilrs::Button::RightTrigger2) - button(gilrs::Button::LeftTrigger2);
-        }
-        m.fly(dt, mv.map(|v| v * fast), look, roll, zoom);
+        m.steer(now, &self.keys, pad, [left, right]);
         let saved = reap(&mut m.saving, false);
         let wanted = m.wanted.take().filter(|t| *t != m.frame);
         for line in saved {
@@ -1584,43 +1808,9 @@ impl crate::Play {
     /// Mouse input in photo mode (not over the dock): drags move the
     /// camera, a double-click picks the focus, the wheel moves in and out.
     pub(crate) fn photo_mouse(&mut self, ev: &winit::event::WindowEvent) {
-        use winit::event::{ElementState, MouseScrollDelta, WindowEvent};
         let at = self.mouse;
-        let Some(m) = &mut self.photo else { return };
-        match ev {
-            WindowEvent::MouseInput { state, button, .. } => {
-                if *state == ElementState::Pressed {
-                    if let Some(at) = at {
-                        m.drag = Some((*button, at));
-                        let double = m.last_click.is_some_and(|t| t.elapsed() < Duration::from_millis(350));
-                        if *button == winit::event::MouseButton::Left {
-                            if double {
-                                m.pick = Some(at);
-                                m.last_click = None;
-                            } else {
-                                m.last_click = Some(Instant::now());
-                            }
-                        }
-                    }
-                } else {
-                    m.drag = None;
-                }
-                m.pad_used = false;
-            }
-            WindowEvent::CursorMoved { position, .. } => {
-                if let Some((b, from)) = m.drag {
-                    m.drag_by(b, (position.x - from.0) as f32, (position.y - from.1) as f32);
-                    m.drag = Some((b, (position.x, position.y)));
-                }
-            }
-            WindowEvent::MouseWheel { delta, .. } => {
-                let lines = match delta {
-                    MouseScrollDelta::LineDelta(_, y) => *y,
-                    MouseScrollDelta::PixelDelta(p) => p.y as f32 / 40.0,
-                };
-                m.wheel(lines);
-            }
-            _ => {}
+        if let Some(m) = &mut self.photo {
+            m.mouse(ev, at);
         }
     }
 
@@ -1676,24 +1866,31 @@ impl crate::Play {
         self.slot_cache = None;
     }
 
-    /// `--photo`'s next session, when the game has reached its frame:
-    /// open photo mode, set it up, take a photo, check the studio against
-    /// the game, close it.
+    /// `--photo`'s next session, once the game has reached its frame
+    /// (`run_script`, the runner both boards' players share).
     pub(crate) fn photo_script(&mut self) {
         let due = self.session.as_ref().filter(|s| !s.preview).map(|s| s.machine.frames);
         let Some(frames) = due else { return };
-        if self.photo.is_some() || self.opts.photo.front().is_none_or(|p| p.at > frames) {
+        if self.photo.is_some() {
             return;
         }
-        let script = self.opts.photo.pop_front().unwrap();
-        let t = Instant::now();
-        if let Err(e) = self.enter_photo() {
-            eprintln!("--photo: {e}");
-            return;
+        if let Some(script) = next_script(&mut self.opts.photo, frames) {
+            run_script(self, &script);
         }
-        let entered = t.elapsed();
-        // The studio's frame against the game's: the same machine state,
-        // when it is the game's own frame (no run-ahead).
+    }
+}
+
+/// The Model 2 player's side of `--photo`'s runner.
+impl ScriptHost for crate::Play {
+    fn script_mode(&mut self) -> Option<&mut Mode> {
+        self.photo.as_mut()
+    }
+
+    /// Photo mode on the frame shown; the studio's frame checked against
+    /// the game's: the same machine state, when it is the game's own frame
+    /// (no run-ahead; `make photo-check` reads this line).
+    fn script_open(&mut self) -> Result<(), String> {
+        self.enter_photo()?;
         if let (Some(s), Some(m)) = (&mut self.session, &self.photo) {
             let (real, real_hash) = (s.machine.frames, s.machine.bus.state_hash());
             if let Some(st) = s.studio.as_mut().filter(|_| m.frame == real && m.range.is_some()) {
@@ -1704,69 +1901,29 @@ impl crate::Play {
                 );
             }
         }
-        let mut name = None;
-        let mut stay = None;
-        for (k, v) in &script.sets {
-            match k.as_str() {
-                "stay" => match v.parse::<f64>() {
-                    Ok(secs) if secs >= 0.0 => stay = Some(Duration::from_secs_f64(secs)),
-                    _ => eprintln!("--photo: stay={v} wants seconds"),
-                },
-                "back" => {
-                    let m = self.photo.as_mut().unwrap();
-                    let back: u64 = v.parse().unwrap_or(0);
-                    let to = m.range.map_or(m.frame, |r| m.live.saturating_sub(back).max(r.0));
-                    if let Err(e) = self.photo_go(to) {
-                        eprintln!("--photo: back={v}: {e}");
-                    }
-                }
-                "name" => name = Some(v.clone()),
-                "save" => self.save_moment(),
-                _ => {
-                    if let Err(e) = self.photo.as_mut().unwrap().script(k, v) {
-                        eprintln!("{e}");
-                    }
-                }
-            }
-        }
-        println!("photo         opened in {:.0} ms", entered.as_secs_f64() * 1000.0);
-        if let Some(d) = stay {
-            let m = self.photo.as_mut().unwrap();
-            (m.redraws, m.renders) = (0, 0);
-            m.stay = Some((Instant::now() + d, name));
-            return;
-        }
-        self.photo_script_end(name.as_deref());
+        Ok(())
     }
 
-    /// The end of a scripted session: the photo, then close.
-    fn photo_script_end(&mut self, name: Option<&str>) {
-        match self.take_photo(name, true) {
-            Ok(line) => println!("photo         {line}"),
-            Err(e) => eprintln!("--photo: {e}"),
-        }
+    fn script_go(&mut self, frame: u64) -> Result<(), String> {
+        self.photo_go(frame)
+    }
+
+    fn script_save_moment(&mut self) {
+        self.save_moment();
+    }
+
+    fn script_take(&mut self, name: Option<&str>) -> Result<String, String> {
+        self.take_photo(name, true)
+    }
+
+    fn script_close(&mut self) {
         self.leave_photo();
-    }
-
-    /// `stay=`: once its time is up, what the session cost (redraws, and
-    /// how many drew the photo again), the photo, and close. True if it
-    /// closed.
-    pub(crate) fn photo_stay_due(&mut self) -> bool {
-        let Some(m) = &mut self.photo else { return false };
-        let Some((at, _)) = &m.stay else { return false };
-        if Instant::now() < *at {
-            return false;
-        }
-        let (_, name) = m.stay.take().unwrap();
-        println!("photo         stayed: {} redraws, {} drew the photo", m.redraws, m.renders);
-        self.photo_script_end(name.as_deref());
-        true
     }
 }
 
 /// Which of the pad's sticks, left and right, fly the camera: all but the
 /// one that points a gun (`gun`: whether that is the right one).
-fn camera_sticks(gun: Option<bool>) -> [bool; 2] {
+pub fn camera_sticks(gun: Option<bool>) -> [bool; 2] {
     [gun != Some(false), gun != Some(true)]
 }
 
@@ -1799,6 +1956,33 @@ mod tests {
     }
 
     const MAX: u32 = 16384;
+
+    /// Both boards' runner takes the sessions in frame order, however
+    /// they were written, and only once their frame is reached.
+    #[test]
+    fn script_sessions_run_in_frame_order() {
+        let mut q: std::collections::VecDeque<Script> =
+            parse_scripts("900:name=c;300:name=a,stay=1;600:name=b").unwrap().into();
+        assert_eq!(first_script_at(&q), Some(300));
+        assert!(next_script(&mut q, 299).is_none());
+        let at = |s: Option<Script>| s.map(|s| s.at);
+        assert_eq!(at(next_script(&mut q, 1000)), Some(300));
+        assert_eq!(first_script_at(&q), Some(600));
+        assert_eq!(at(next_script(&mut q, u64::MAX)), Some(600));
+        assert_eq!(at(next_script(&mut q, 900)), Some(900));
+        assert!(next_script(&mut q, u64::MAX).is_none() && first_script_at(&q).is_none());
+    }
+
+    /// Model 3's motion blur: the shutter is the share of the images that
+    /// are frames of their own, two at least.
+    #[test]
+    fn held_pictures_follow_the_shutter() {
+        assert_eq!(held_pictures(1, 1.0), 1);
+        assert_eq!(held_pictures(8, 0.5), 4);
+        assert_eq!(held_pictures(8, 1.0), 8);
+        assert_eq!(held_pictures(4, 0.05), 2);
+        assert_eq!(held_pictures(32, 0.25), 8);
+    }
     const PLAIN: f64 = 28.0;
     /// The HUD and motion blur both on.
     const FULL: f64 = 44.0;

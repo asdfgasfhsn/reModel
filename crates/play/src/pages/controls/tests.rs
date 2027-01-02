@@ -95,10 +95,84 @@ fn all(d: &mut Desk) -> Vec<Screen> {
     v
 }
 
+/// Every set of both boards.
+fn both_boards() -> Vec<romset::catalogue::Entry> {
+    let model2 = romset::games::ALL.iter().map(|g| romset::catalogue::Entry::model2(g));
+    model2.chain(romset::games::model3::SETS.iter().copied()).collect()
+}
+
+/// The rows of Controls one board's games have and the other's of the same
+/// controls have not, and why; the inputs' own rows are each game's.
+/// A new one fails [`both_boards_have_every_controls_row`] until it reaches
+/// both, or is listed here with its reason (docs/design/board-interface.md).
+const MODEL2_ROWS: &[(&str, &str)] = &[];
+const MODEL3_ROWS: &[(&str, &str)] =
+    &[("sticks: stick_aim", "swtrilgy's lever puts a sight where it points (m3/lever.rs); no Model 2 lever does yet")];
+
+#[test]
+fn both_boards_have_every_controls_row() {
+    use romset::catalogue::System;
+    use std::collections::{BTreeMap, BTreeSet};
+    let mut rows: BTreeMap<(String, bool), BTreeSet<String>> = BTreeMap::new();
+    for set in both_boards() {
+        for (running, players_set) in [(false, false), (true, false), (true, true)] {
+            let mut d = Desk::of(&set);
+            (d.running, d.players_set) = (running, players_set);
+            d.rumble.sends = Some((set.title.to_string(), true));
+            // What the cabinet has, whatever it is called.
+            let c = d.rig.b.controls();
+            let pedal = |a: &romset::AnalogInput| matches!(a.axis, PadAxis::LeftTrigger | PadAxis::RightTrigger);
+            let has = [
+                ("a wheel", c.analogs.iter().any(|a| a.steering)),
+                ("pedals", c.analogs.iter().any(pedal)),
+                ("sticks", c.analogs.iter().any(|a| !a.steering && !pedal(a))),
+                ("guns", !c.guns.is_empty()),
+                ("its own sight", c.draws_own_sight()),
+            ];
+            let kind = has.iter().filter(|h| h.1).map(|h| h.0).collect::<Vec<_>>().join(", ");
+            d.wheel();
+            let ids = all(&mut d).into_iter().flat_map(|s| match s.layout {
+                Layout::Page(p) => p.groups.into_iter().flat_map(|g| g.entries).collect(),
+                _ => Vec::new(),
+            });
+            let ids = ids.filter_map(|e| if let Entry::Row(r) = e { Some(r.id) } else { None });
+            let general = ids.filter(|id| !["pad.", "key.", "device."].iter().any(|p| id.starts_with(p)));
+            rows.entry((kind, set.system == System::Model3)).or_default().extend(general);
+        }
+    }
+    let (mut only2, mut only3) = (BTreeSet::new(), BTreeSet::new());
+    let mut compared = 0;
+    for ((kind, _), model2) in rows.iter().filter(|(k, _)| !k.1) {
+        // (A cabinet only one board has is nothing to compare.)
+        let Some(model3) = rows.get(&(kind.clone(), true)) else { continue };
+        compared += 1;
+        only2.extend(model2.difference(model3).map(|id| format!("{kind}: {id}")));
+        only3.extend(model3.difference(model2).map(|id| format!("{kind}: {id}")));
+    }
+    assert!(compared >= 3, "{compared} sorts of cabinet on both boards");
+    let listed = |l: &[(&str, &str)]| l.iter().map(|e| e.0.to_string()).collect::<BTreeSet<_>>();
+    assert_eq!(only2, listed(MODEL2_ROWS), "rows only Model 2 games have");
+    assert_eq!(only3, listed(MODEL3_ROWS), "rows only Model 3 games have");
+}
+
+/// The Shortcuts tab names every key the player takes.
+#[test]
+fn the_shortcuts_tab_has_every_key() {
+    let mut d = Desk::new("daytona");
+    d.act(Event::SubTab(SHORTCUTS));
+    let p = page(&mut d);
+    let text = format!("{p:?}");
+    // (F10 stops wheel force: its row is among the wheel's.)
+    for key in romset::bindings::RESERVED_KEYS.iter().filter(|k| **k != "F10") {
+        let name = if *key == "Escape" { "Esc" } else { key };
+        assert!(text.contains(name), "{key}");
+    }
+}
+
 #[test]
 fn every_games_page_keeps_the_kits_limits() {
-    for g in romset::games::ALL {
-        let mut d = Desk::new(g.id);
+    for g in both_boards() {
+        let mut d = Desk::of(&g);
         d.wheel();
         assert_eq!(problems(&all(&mut d), &[]), Vec::<String>::new(), "{}", g.id);
         d.game = None;
@@ -112,8 +186,8 @@ fn every_games_page_keeps_the_kits_limits() {
 
 #[test]
 fn ids_are_unique_and_every_input_of_the_game_has_a_row() {
-    for g in romset::games::ALL {
-        let mut d = Desk::new(g.id);
+    for g in both_boards() {
+        let mut d = Desk::of(&g);
         for tab in [DEVICES, PAD, KEYS] {
             d.act(Event::SubTab(tab));
             let p = page(&mut d);
@@ -491,6 +565,18 @@ fn a_device_with_buttons_only_is_set_row_by_row() {
     d.begin_set_up(key);
     assert!(matches!(&d.said[..], [Outcome::Focus(id), Outcome::Toast(_)] if id.starts_with("device.")));
     page(&mut d);
+}
+
+/// A lever that aims a sight has "Stick aim" too, in its own words, and its
+/// stick's rows work either way.
+#[test]
+fn stick_aim_is_for_a_levers_sight_too() {
+    let mut d = Desk::of(&romset::catalogue::find("swtrilgy").unwrap());
+    d.act(Event::SubTab(PAD));
+    d.act(Event::Activate("response".into()));
+    assert!(find(&mut d, "stick_aim").help.contains("lever"));
+    assert_eq!(d.act(Event::Set("stick_aim".into(), Value::Index(1))), vec![Outcome::Keep(vec!["stick_aim"])]);
+    assert!(d.settings.stick_point && find(&mut d, "stick_dead").unavailable.is_none());
 }
 
 /// "Stick aim" is offered where a stick moves a crosshair, and there alone;

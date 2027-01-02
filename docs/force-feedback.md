@@ -4,8 +4,9 @@ Status: sections 1 to 5 are research and design (2026-12-10); stage 1, pad
 rumble, is built (section 6), and wheel force for `indy500` on Linux (section 8,
 2026-12-25, untested on any real wheel). What the commands do was worked out from the games' code and
 test menus on 2026-12-23, and the steering board is modelled since 2026-12-28 (section 9): **section 7 replaces section 1's readings and corrects the guesses in 2
-and 6**. Each claim carries a confidence marker: **[observed]** from our
-own scripted runs, **[code]** read in our own code or docs, **[src]** read in
+and 6**. Section 11, Model 3's drive boards, is research (2026-12-19). Each claim carries a
+confidence marker: **[observed]** from our own scripted runs, **[code]** read in our own code or
+docs (in section 11: in the game's own program, through `m3-boot --dis`), **[src]** read in
 a dependency's source at the version in `Cargo.lock`, **[doc]** from an
 official host-API page, **[unconfirmed]** a hypothesis or not checked.
 
@@ -178,7 +179,9 @@ never made to rumble); `force_feedback = off|rumble` and `ff_gain` in the settin
 - `crates/romset/src/feedback.rs`: what the game asks for. `Feedback { kind,
   strength 0..1, push -1..1 or none }` and `FfProtocol::{Stcc, Indy500, Rally,
   Daytona, LampByte}` with each game's byte decoding (the per-game data:
-  `Game::force_feedback` in `crates/romset/src/games/`). It knows nothing of
+  `Game::force_feedback` in `crates/romset/src/games/`; Model 3's `Rally2` and
+  `Nibble`, whose `Vibrate` is a vibration held until told, are "Stage 2 on
+  Model 3", below). It knows nothing of
   pads, so a wheel can use it as it is. A byte not decoded makes no rumble.
 - `Bus::ff_tap` (`crates/model2/src/bus.rs`): when a player switches it on,
   the command bytes written to the drive register (4, or 17 on the original
@@ -421,6 +424,218 @@ Built since: the menu rows (Rumble, Rumble strength, Test rumble: Settings >
 Controls > Pad > Rumble, docs/play.md "Rumble"). Not built: wheels (constant
 force, spring), the trigger motors, slew limiting beyond the 6-frame pulse,
 macOS rumble ("Later: macOS rumble", below).
+
+### Model 3 (plumbing built; the decoders are "Stage 2 on Model 3", below)
+
+The same stage 1 on the Model 3 board, sharing everything after the bytes
+(docs/play.md, "Rumble", "On a Model 3 board"):
+
+- `Bus::ff_tap` (`crates/model3/src/bus.rs`): when switched on, each byte
+  written to a port in `FF_PORTS` (now `0xF004_0010`, the byte for another
+  board, docs/hw/model3.md "I/O ports"; a list to extend) is pushed with the
+  instruction count it was written at and its port. Not machine state:
+  never saved, hashed or copied, `None` outside the player's rumble and
+  `m3-boot --ff-log`. The later board's port (`daytona2`: `0xFE04_0010`) is
+  the same entry: `Board::place` moves the later board's registers down to
+  the first board's before the tap looks; the tap keeps the address the
+  game wrote, so the log names `fe040010` for the later board (since
+  2026-12-19; the runs in section 11 were logged as `f0040010`).
+- Run-ahead: the bytes are the real machine's (`crates/play/src/m3/rumble.rs`:
+  the board model's thread turns the tap on before each real frame and hands
+  that frame's bytes to the window after it); the shadow has no tap. Rumble
+  is therefore run-ahead's frames behind the picture, and a frame ahead that
+  is thrown away never rumbles.
+- Per set: `romset::games::m3_force_feedback(SET)` gives a set's
+  `FfProtocol` (the racers: "Stage 2 on Model 3", below). Some Model 3
+  games send a byte only when it changes, with other classes of command
+  between, so a protocol answers four ways (`FfProtocol::read`,
+  `Decoded`): a request, not decoded (the force stops: the Model 2
+  protocols and `Rally2`, which restate it every frame, but for
+  `Rally2`'s few bytes that are not forces), no change (the
+  force goes on; logged `=`) or stop everything (logged `x`). State
+  across frames is `ff::Driver`'s; a protocol whose bytes come in pairs
+  or depend on the port would keep its state there too.
+- The game's RAM: the board model's thread reads the words the set's bump
+  and ground tables name (`romset::games::m3_feedback_words`) after each
+  real frame and hands them on with its bytes (`m3::rumble::Frame`), and
+  the window reads them as the Model 2 player reads its bus.
+- The player: `Play::m3_ff` (main.rs) drives the same `ff::Run` from each
+  wake's frames, one game frame at a time; the Controls page's Rumble says
+  whether the set's commands are decoded.
+- The research tool: `remodel m3-boot SET --ff-log FILE` writes a line a
+  byte, `FRAME PORT BYTE` (`123 f0040010 5e`), from the same tap. The
+  player's `--ff-log` on a set with no decoder writes each frame's bytes
+  as they are (`123 raw=1f,93 not decoded`), so a set can be read while
+  played by hand.
+
+To decode a set: run it with `m3-boot --ff-log` (with `--keys` for a race),
+read what the bytes do, add an `FfProtocol` variant (or reuse one) with the
+readings and GUESSes marked (its requests in `decode`, its "no change" bytes
+in `read`), point the set at it in `m3_force_feedback`, and
+record the findings in the game's page.
+
+### Stage 2 on Model 3: the racers decoded (2026-12-19)
+
+Section 9's readings turned into pad rumble for the Model 3 racers. As
+in stage 1, nothing was felt: no pad here, and every choice of feel below
+is a **GUESS** to tune by hand. The code: `FfProtocol::{Rally2, Nibble}`
+(`crates/romset/src/feedback.rs`), `ff::Driver`
+(`crates/play/src/ff.rs`), `m3_force_feedback`
+(`crates/romset/src/games/mod.rs`).
+
+| Protocol | Sets (each logged through a race with `m3-boot --ff-log`) | Bytes |
+|---|---|---|
+| `Rally2` | `srally2`, `eca`, `ecau`, `ecaj`, `ecap` | `0x01`-`0x3F` left N/63, `0x41`-`0x7F` right; `0x00`, `0x40` and the state bytes `0xC1`, `0xC4`, `0xC7`, `0xC8`, `0xC9` (the last two `eca`'s, after its race) no force; no change (`Decoded::Keep`): the test menu's `0xD1`, `0xD2`, the echo check's `0xF0`-`0xFF` and `ecap`'s `0x90` ("the same again"). Nothing of it is played on a pad (below) |
+| `Nibble { side_full: 7, sided: true, from: 1 }` | `scud`, `scuda`, `scudj`, `scudplus`, `scudplusa` | `0x31`-`0x3F` a vibration N/15 held until `0x30`; `0x5N`/`0x6N` (N > 0) a kick, a pulse of N/7, `0x5N` on the right and `0x6N` on the left (since 2026-12-19, section 11.2, "Which side 5 and 6 push"); `0x47`/`0x4F` a kick at full strength, both sides; `0x8N` and `0xCN` stop everything; every other byte no change |
+| `Nibble { side_full: 7, sided: false, from: 4 }` | `lemans24` | the same, the kicks on both sides; kicks below level 4 are no change: `0x51`, `0x53`, `0x61` and `0x63` come over and over for as long as a corner lasts (docs/games/lemans24.md) |
+| `Nibble { side_full: 14, sided: true, from: 1 }` | `daytona2`, `dayto2pe` | as `scud`'s, kicks N/14 (its kicks are even levels to 14) |
+| `Kicks` | `dirtdvls` | `Nibble`'s classes, without its vibration: the game sends `0x31`-`0x3D` for as long as the wheels turn on dirt and rock, which its courses are made of |
+| `LampPulse { bit: 0x40 }` | `oceanhun`, `oceanhuna` | Not a drive board's byte: the lamps port's, read a frame at a time (`m3::rumble`'s feed takes `inputs.lamps` in place of the tapped bytes). Bit 6, player 1's CONTROLLER REACTION pulsing with the shots, a kick of 4/7 while it is set (since 2026-12-30, section 11.1) |
+
+Not wired: the other Model 3 sets (section 11.1: nothing a pad should
+feel).
+
+#### `Rally2`: nothing of the force (2027-01-02)
+
+Until 2027-01-02 a pad played the *change* of this force over two frames.
+On a race of `srally2` that was a rumble all the way round (96% of its
+frames), and so it was reported. Why, from the program's code (read with
+Ghidra) and its RAM over a race:
+
+- `0x3B694` makes the force of every frame of a stage, a float at
+  `0x224490`: centring, a drag against the wheel's turning, a shake in
+  step with the speed, and a **random** road noise scaled by the
+  suspension and the surface (the table at `0x1354CC`). `0x3164` puts a
+  `0x00` between two forces of opposite sign, and `0x78DE4` sends it.
+- So it changes on every frame, on a straight tarmac road too. No dead
+  zone tells a hit from it, and it has none of its own for a hit.
+
+A pad now plays nothing of it, as it plays none of a Model 2 game's
+steering force (section 6, "events rumble, levels do not"). The hits and
+the ground come from the game's RAM, as `srallyc`'s do, by the same tables
+(`games/bumps.rs`, `games/ground.rs`; what each word is:
+docs/games/srally2.md and eca.md, "Drive board").
+
+- `ecap` has `eca`'s words `0x23160` on (its gate there was read by
+  running it, its blow is **unconfirmed**).
+- `srally2x` has its own program and nobody has looked for its words
+  (its dump is not on the machine this was done on), so it has no rumble.
+- `ecap` sends `0x90` where the force is the one before (never the same
+  byte on both sides of a run of them): `Rally2` reads it as no change.
+  What the real board does with it is **unconfirmed**.
+
+#### Rumble from the games' RAM (2027-01-02)
+
+| Set | Bump (strength) | Where |
+|---|---|---|
+| `srally2` | wall, car (3/7), once in 61 frames along one; a hit (0.7), a crash (1) by the push; grass on the small motor | its own counts and pushes |
+| `eca`, `ecau`, `ecaj`, `ecap` | scrape (3/7), hit (0.7), crash (1) | the size of the blow |
+| `dirtdvls` | anything touched (4/7); another car's blow by its level, from the board's `0x5N`, `0x6N` | the frames since a touch |
+| `harley`, `harleya`, `harleyb` | hit (0.6), crash (1) | the speed lost in one frame: brakes take 1 to 3 km/h |
+| `magtruck` | crash (5/7) | the byte it sends its board |
+
+How much of a race rumbles (`make m3-rumble-trace`, a blind script or a
+random wheel, the gas held; the strong motor is a hit's, the small one
+alone the grass):
+
+| Run | Frames | A motor on | Strong motor | What |
+|---|--:|--:|--:|---|
+| `srally2`, play-through (the script leaves the road) | 9,000 (3,001 of them raced) | 2,668 | 432 (14% of the race) | 36 wall taps, 61 frames apart; the rest is grass. The same with memory kept from a race before |
+| `srally2`, Practice on Mountain | 7,000 (3,601) | 847 | 847 | wall taps |
+| `srally2`, Practice on Snowy | 7,000 (3,601) | 648 | 648 | wall taps |
+| `srally2`, no input | 16,000 | 0 | 0 | |
+| `eca`, two drives | 12,000 (4,064; 4,332) | 232; 316 | the same | the first: 6 crashes, 9 hits, 12 scrapes |
+| `dirtdvls` | 12,000 | 746 | 746 | 81 touches |
+| `harleyb` | 9,500 (5,049) | 252 | 252 | 3 crashes, 18 hits |
+| `magtruck` | 12,000 | 72 | 72 | 6 crashes |
+| `scuda` | 8,520 | 24 | 24 | 2 kicks |
+| `daytona2`, no steering (it leans on the wall) | 11,088 | 3,549 | 3,549 | the scrape, and 222 kicks |
+| `lemans24`, no steering; random steering | 11,243; 6,301 | 2,087; 1,159 | the same | gravel and grass, 228; 103 kicks |
+
+With no input `eca`, `dirtdvls` and `harleyb` rumble on no frame either.
+
+#### Finding what a Model 3 game knows
+
+`remodel m3-ram SET trace --at F,T --region LO-HI[,LO-HI] --file FILE`
+writes the RAM between the addresses after every frame, and what the game
+sends its drive board to `FILE.ff`. Two ways in that worked:
+
+- From the board: find the routine that writes `0xF004_0010` (a write
+  trace, then the code that calls it). What it tests before each command is
+  what the game knows: `scud`, `daytona2`, `dirtdvls` and `srally2` were
+  read so.
+- From the picture: list the frames the speed falls at once, and look for
+  words of the car's record that leave 0, or count up from 0, at those
+  frames and few others. `eca`'s blow was found so.
+
+Then gate it (a word that is 0 in attract, checked over a long run with no
+input), and put it in the tables. `make m3-rumble-trace SET=... AT=F,T`
+plays the run through the rumble and lists each bump and how much of the
+run a motor runs.
+
+#### `Nibble`: what changed from section 11.2's proposal
+
+- `0x30` ends the vibration only, not a running kick: `lemans24`'s ring
+  restates `0x30` every few frames, and with it stopping everything its
+  kicks would last a frame or two. `0x8N` and `0xCN` stop both
+  (`Decoded::Stop`).
+- `0x50`/`0x60` (a kick of level 0) are no change: they come a few
+  frames after a kick in `scud` and would cut its 100 ms short.
+- The kicks had no side (both motors) at first; since 2026-12-19
+  `scud`'s and `daytona2`'s have one, from their drive boards' programs
+  (`0x5N` right, `0x6N` left: section 11.2, "Which side 5 and 6 push"),
+  and `lemans24`'s stay on both. `0x47`/`0x4F` are full strength on
+  both motors: the board swings the wheel both ways. Since section 6's
+  rule of 2026-12-23 a pad plays every kick on both motors alike, as the
+  Model 2 games' (`Feedback::push` keeps the side, for a wheel).
+- A kick is a pulse (stage 1's `PULSE_FRAMES`: 6 frames then, 12 since
+  2026-12-23, with its tail); `scud` sent
+  `0x53` at frame 4,409 and nothing more of that class for 2,400 frames,
+  so as a level it would have stuck.
+
+Runs of 2026-12-19, before the changes of 2027-01-02 above (a scratch Python mirror of `Driver`, not kept, over `m3-boot
+--ff-log` logs, checked against the player's own `--ff-log` in the smoke
+runs below; the `Rally2` table above was made the same way; motor values
+at the default gain):
+
+| Run | Race frames rumbling | Levels | After the race; menus; attract |
+|---|---|---|---|
+| `scudj` play-through | 0.3% (one kick, 12 frames) | 0.30 | none; none; none |
+| `scudj`, wheel held left 4,000-5,500 then right to 7,000 | 3.2% (133 frames, all kicks) | 0.70 (full) mostly | none; none; none |
+| `scud`, `scuda`, `scudplus`, `scudplusa` (`scudj`'s keys) | 0.2-0.3% | 0.30 | none; none; none |
+| `daytona2` play-through (the car scrapes the wall most of the race) | 62% (3,401 vibration, 66 kick frames) | 0.51 (the scrape's `0x3B`) mostly, 0.70 | none (2,079 frames); none; none |
+| `daytona2`, wheel held left 4,500-6,000 then right | 42% (1,356 vibration, 332 kick) | 0.25-0.70 | 6 frames (a kick before the result); none; none (3,806 frames) |
+| `dayto2pe` play-through | 57% | 0.51 mostly | 6 frames; none; none |
+| `lemans24` play-through | 30% (1,198 vibration, 644 kick) | 0.33, 0.47, 0.50 | none (1,280 frames); none; none |
+| `lemans24`, wheel held left 6,000-7,500 then right | 51% (858 vibration, 2,487 kick: its ring renews them) | 0.25-0.50 | none; none; none |
+
+Nothing stays on at a race's end or into the attract mode: each game
+sends a state byte (`0xC7`/`0xC8`/`0xC9`), which stops everything.
+
+The player itself (hidden windows, `make hidden-play M3=1`, the
+play-through's keys, `--force-feedback rumble --ff-log`; no pad, so
+`sink=none`): `srally2`, 7,440 frames logged, its `now`/`motors` the
+same as the Python mirror's on every frame; the race (2,673-5,732) 96%
+on at a mean of 0.47, nothing before it or in the 1,713 frames after.
+`scud` (set to stand alone, `--kept`; the wheel held left then right):
+142 frames with bytes, 22 kicks (`0x67` 15 times, `0x57`, `0x47`,
+`0x53`), each over within its 6 frames; `0xC9`, `0xC8`, `0xC1` after
+the race, motors off.
+
+Since 2027-01-02 a vibration held for over a second settles at 0.6 of its
+level until it stops, as a Model 2 game's long scrape does
+(`SCRAPE_FRAMES`, `SCRAPE_LEVEL`).
+
+#### What someone with a pad should try first
+
+1. `srally2`: the road should be still, the grass a light buzz, a wall a
+   tap a second while you lean on it and a hard hit a thump.
+2. `daytona2` against a wall: the scrape's vibration should run while it
+   scrapes and stop when the car leaves the wall.
+3. `scud` into a barrier: one short kick per hit, on the pad's side
+   the board would push the wheel (`0x6N` left). Whether 100 ms is
+   enough to feel, and whether a side is felt on a pad at all (the
+   other motor runs at half).
 
 ### Host side, verified (2026-12-11, source reads of gilrs 0.11.2 / gilrs-core 0.6.8, the Linux kernel and SDL's public headers/drivers used as a hardware reference, Microsoft and Valve pages)
 
@@ -1283,7 +1498,591 @@ stop for good each.
 
 `make wheel-rom-test` runs each game itself: with the wheel held to a side none pushes it further out on the whole.
 
-**Left out**: `manxtt`, `waverunr`, `motoraid` and `skisuprg` have no steering wheel. `daytona`'s other sets and `srallycb`, `srallyp` and `overrevb` have none yet.
+**Left out** of the Model 2 games: `manxtt`, `waverunr`, `motoraid` and `skisuprg` have no steering wheel. `daytona`'s other sets and `srallycb`, `srallyp` and `overrevb` have none yet.
+
+### 10.1 Model 3's (2027-01-02: `scud`, `daytona2`, `lemans24`, `srally2`, `dirtdvls`, `eca`)
+
+Previews as the five above, each off until turned on for the wheel. **No real wheel has played any of them.** Their
+session (`m3::Session`) has the player's own `wheel_force::Force` lent while it runs, so the push test, the guard, the
+stop key, the fades and the strength are the Model 2 games'; `Force::game_frame` takes a frame of either board.
+
+| Game | How its force is made | What it rests on |
+|---|---|---|
+| `scud`, `scuda`, `scudj`, `scudplus` | its drive board's commands put in the words of section 9's (`wheel_force::drive_board`, below) | the board's own program, EPR-19338 [code] |
+| `daytona2`, `dayto2pe` | the same, its pushes of 14 levels | EPR-20985 [code] |
+| `dirtdvls` | the same as `scud`, a byte every third frame | its zip has `scud`'s program, EPR-19338A [code] |
+| `lemans24` | section 9's model, fed the game's bytes | its board is that one, EPR-18261: confirmed by the chip |
+| `srally2` | the game's own signed level of 63, as even steps, at most half the motor | the game's code; its board's program gives each step one step of the motor [code] |
+| `eca`, `ecau`, `ecaj`, `ecap` | as `srally2` | the same bytes; no program of its board is in the zip |
+
+What `drive_board` makes of each class. Which way, what rises with the level and that each holds until the next is from
+the programs; **how strong each was on the rim is not, and the strengths are ours**:
+
+| Byte | Board | Here |
+|---|---|---|
+| `0x1N` | a pull to the middle, stiffer with N | the spring of section 9, up to `indy500`'s on the road (26 of 63) at 7 |
+| `0x2N` | the wheel's weight, 16 levels | a brake |
+| `0x3N` | a vibration until `0x30` | a shake of 32 ms a side, 2 to 8 of 63 |
+| `0x4N` | a swing one way, then the other | nothing: the wheel is let go. How fast it swung is not known |
+| `0x5N`, `0x6N` | a push right, a push left | the same, 6 to 34 of 63, for 17 frames at most as `daytona`'s |
+| `0x8N`, `0xCN` | the test menu's rows; a new state of the game | everything off |
+| `0x0N`, `0x9N`, `0xAN` | the road, a gear change's and a landing's jolt | left out: shapes of a few per cent |
+
+- **Driven**: the race clock of `scud` (`0x104010`; `scudj` `0x102010`), `daytona2` and `dayto2pe` (`0x105010`) and
+  `lemans24` (`0x17FD70`, an `f32`), `srally2`'s stage (`0x22CF80` is 1), `dirtdvls`' halfword `0x21B048` (1) and `eca`'s
+  `0x2AC0C8` (6). In every run each came on and went off within 6 frames of the game's own `0xC7` and `0xC8` or
+  `0xC9`, and never in 9,000 to 12,000 frames of attract. (`ecau`'s and `ecaj`'s are taken to be `eca`'s: **unconfirmed**.)
+- **Which way** `srally2` and `eca` push was checked against the wheel, a race with a random wheel each: the force goes against
+  the wheel of two frames ago (correlation -0.86 and -0.73), 20 of 63 on average half way out (`srally2`), 17 (`eca`).
+
+Races through the engine and a made-up wheel (`make m3-wheel-trace SET=...`), 50% Strength, a 2.2 Nm wheel; of full force:
+
+| Race | Driven | Most | Mean, a light hand | Held 25 degrees left; right |
+|---|--:|--:|--:|---|
+| `scuda`, random wheel | 4,111 frames | 0.27 | 0.075 | +0.130; -0.138 |
+| `scudplus`, the same keys | 4,937 | 0.27 | 0.072 | +0.123; -0.131 |
+| `daytona2`, random wheel | 5,615 | 0.29 | 0.079 | +0.043; -0.117 (the wall it leans on pushes left) |
+| `lemans24`, random wheel | 6,801 | 0.17 | 0.016 | +0.012; -0.015 |
+| `dirtdvls`, its play-through | 6,998 | 0.18 | 0.054 | +0.036; -0.037 |
+| `srally2`, random wheel | 3,601 | 0.16 | 0.054 | its force follows the game's wheel, not the made-up one |
+| `eca`, random wheel | 4,525 | 0.09 | 0.054 | the same |
+
+None came after a race's end but for the fall of its last 15 ms, none was cut by the guard, and the light hand's wheel went
+17 degrees out at most. `lemans24` is the faintest: its ring sends each command for one frame in two to five.
+
+On made-up wheels as above (`make wheel-sim`, 300 wheels a game). The curves of `srally2` and `eca` are those of the races with a random
+wheel, `lemans24`'s a rough one, and `scud`, `daytona2` and `dirtdvls` have the centring at its hardest.
+
+| | Let go at 45 degrees, still swinging after 20 s, of 27: 25 / 50 / 100% Strength | Widest then, degrees | The wrong way round: over two runs, most runs, **not ended for good in two minutes** |
+|---|---|---|---|
+| `scud`, `daytona2`, `dirtdvls` | 0 / 6 / 10 | 49 at 50%, 70 at 100% | 0, 2, 0 |
+| `srally2` | 0 / 0 / 0 | | 2, 3, 0 |
+| `eca` | 0 / 0 / 0 | | 11, 4, **3** |
+| `lemans24` | 6 / 10 / 9 | 44 (let go at 45: it may only tremble there, which the test does not tell apart) | 5, 4, **4** |
+
+So the guard ends the two faintest forces for good a little less surely than the others on a wheel the wrong way round; no run of any was held
+out too long (each was faded). Driven hard, 5 hours a game: 22 to 25 fades and one stop for good each, as the Model 2 previews.
+
+**Left out**: `harley` sends its motors nothing, so there is no force to play; `scudplusa` and `srally2x` send the same bytes
+but nobody has looked when they are driven (their dumps are not on this machine); `srally2p`, `dirtdvlsa` and the others that steer are not
+decoded; `magtruck`, `skichamp` and the rest have no steering wheel.
+
+## 11. Model 3
+
+The Model 3 games talk to a drive or feedback board through the byte
+port at `0xF004_0010` (written; `0xFE04_0010` on the later board) and
+read its answer at `0xF004_000C` [code: `crates/model3/src/inputs.rs`,
+`SENT` and `SECOND`; docs/hw/model3.md, "Inputs"]. Nothing in the board
+model answers but the stand-ins listed there.
+
+### 11.1 `srally2`, `harley`, `vf3a`, `vs2` and the experimental titles (2026-12-19)
+
+Method as in section 1: a temporary `eprintln!` of (frame, port, byte,
+PC) at the bus's writes to `+0x10`, `+0x14` and `+0x20` and its reads of
+`+0x0C` (removed again; the tree has no code changes), the play-through
+scripts (`tools/m3-playthrough.sh`) and `m3-boot --keys` runs of the test
+menus. What a byte does on a real board is **[unconfirmed]** throughout:
+nothing was measured on a cabinet.
+
+| Set | Output | Rate | Observed |
+|---|---|---|---|
+| `srally2` | drive board, `+0x10` | exactly 1 write per frame (8,996 of 8,996 frames), all but one from one routine that reads `+0x0C` just before [observed] | `0x00` from frame 2, `0xC1` from 400 (attract and test menu), one `0xC7` at the coin and again before the stage's title card, then `0x00` in the menus; in a stage `0x00`-`0x3F` and `0x40`-`0x7F` (below); `0x00` at the time-up, `0xC1` again in the attract mode. Test menu only: `0xF0`-`0xFF`, `0xD1`, `0xD2` |
+| `harley`, `harleya` | none | never writes `+0x10` (a 9,500-frame play-through, a 5,000-frame `harleya` ride, and no store to it among the program's 120 references to the I/O ports) [observed, code] | Writes `+0x14` only: its OUTPUT TEST lists START, VIEW CHANGE and MUSIC SELECT lamps and CABINET LOCK. Its test menu has no reaction or feedback test |
+| `vf3a` | another board, `+0x10` | sparse: 264 writes in 9,000 frames, at most one a frame (a queue) [observed] | `0x1F`, `0x3F`, `0x5F`, `0x7F`, `0x97`, `0x9F`, `0x8F` (its OUTPUT TEST's CLEAR CHECK sends exactly these), `0xF0` `0x93` (1P SIDE CHECK), `0xF9` `0x9B` (2P SIDE CHECK); in a fight pairs `0x21`-`0x23` then `0x00`-`0x09` every 70-350 frames, and `0x90`, `0x92`, `0xA0`, `0xA6`, `0xA8` at scene changes |
+| `vs2` | the same kind of board, `+0x10` | a burst of ~700,000 writes of the clear sequence in frames 126-131 (start-up), then 60 in 12,000 frames; **none** from the kick-off (frame 1,954) to the time-up (9,943) [observed] | The same vocabulary as `vf3a`'s clear sequence, `0x90`, `0xA1` |
+| `eca` (experimental) | drive board, `+0x10` | 1 per frame (7,927 of 7,927) [observed] | Its start-up echo check `0xF0`-`0xFF` (frames 224-239), `0xC1` and `0x00` in turn in the attract mode, `0xC7` from the coin, `0xC4` (frames 3,389-4,265, before the drive), then `0x00`-`0x7F` as `srally2`'s |
+| `skichamp` (experimental) | ski platform's drive board, `+0x10` (with `0x5E` at `+0x20`) | 1 per frame [observed] | `0x00`, `0x88`, `0xC2` at start-up, `0xC1`, then a three-frame cycle `0x40`, `0xD1`, `0x10` and `0x43`-`0x4C` in the run: moves the skis, not a force on the hands |
+| `swtrilgy` (experimental) | feedback lever's board, `+0x10` | 1 per frame [observed] | Polls `0x13` and `0x03` in turn; set-up `0xFF`, `0x80`, `0xC0`; sparse pushes: `0x61`/`0x71`, `0x40` `0x88` `0x47`, `0x4F` `0x87` `0x48`, `0xC8`, and in play pairs `0x75` `0x65` then ~60 frames later `0x70` `0x60` (three times in 8,000 frames) |
+| `magtruck` (experimental) | `+0x10`, a board unknown | 1 per frame [observed] | `0x00`; `0x03` at start-up and once at 2,208 (its motor test is `INITIALIZING`, docs/games/magtruck.md); `0x01` for 5-8 frames, six times in the race |
+| `bass` (experimental) | the I/O board, `+0x10` | 4 per frame, always `0x80`, `0x40`, `0x3F`, `0x00` in the run (after the start-up check, docs/games/bass.md) [observed] | Nothing that changed with casting or reeling in the blind script |
+| `lostwsga`, `oceanhun` (experimental) | none | one `0x00` (`lostwsga`) and nothing (`oceanhun`) in 8,000 frames of shooting [observed] | `lostwsga`'s lamps port does not follow the shots: no recoil or feedback source found. `oceanhun`'s does (below: its mounts' CONTROLLER REACTION bits, read again 2026-12-29) |
+
+#### `srally2`'s protocol (`eca` speaks it too)
+
+*Confirmed (from the game's code):* the force is a number from -1 to 1
+scaled to -126..126 and sent as a sign and a six-bit level: a negative
+force as `0x40` plus half its size, a positive one as half its size,
+with the halved-off bit added when a flag of the game's is set (every
+other frame, going by the flicker of the test's ramps, e.g. `0x52`,
+`0x53`, `0x52`: seven bits over two frames, **[unconfirmed]** that
+this is the flag's purpose). The connection test is the board
+echoing: the game sends `0xF0`, `0xF1` ... `0xFF`, four frames each,
+and wants back on `+0x0C` the byte it sent; the stored answer is read
+nowhere else but the test menu.
+
+*Confirmed (by the test menu, `test`, `service` twice, `test`; with
+an echoing answer, as `eca`'s stand-in gives):* STEERING REACTION TEST
+has CENTERING, RIGHT, LEFT (each sends while the test button is held)
+and FORCE 10/15. Without an echo it says `CONNECTION FAILED !!`.
+
+- RIGHT: `0xC7`, then `0x41` rising by one every two frames (`0x65`
+  after 90 frames held); LEFT the same from `0x01`; `0xC1` on release.
+- CENTERING: `0xC7`, then a force from the wheel's dial: `0x00` with
+  the wheel in the middle, `0x54` with it at `0x40` (left), `0x14` at
+  `0xC0` (right). So it pushes towards the middle.
+- Opening the test: `0xD1`, then `0xD2` with the answer stored (a query
+  of the board, **[unconfirmed]** what).
+
+*Observed (play-through and a run with the pedal held and no steering):*
+- wheel held left (`0x60`): `0x41`-`0x5C` (mean level 17), i.e. RIGHT;
+  held right (`0xA0`): `0x01`-`0x1F` (mean 12.5), i.e. LEFT. The steady
+  part is a centring force that grows with the angle (and with speed,
+  **[unconfirmed]**).
+- driving straight on the gravel road (170-202 km/h, frames 2,680-3,220):
+  small random levels 1-8 to either side, a road texture;
+- off the road onto the verge and grass (from frame 3,222): a regular
+  four-frame cycle `0x4N`, `0x00`, `0x0N`, `0x00` (a 15 Hz shake) whose
+  level climbs from 1 to `0x11`-`0x12` and drops back, again and again;
+- the wheel swung in one frame: one frame of level 32-40 (`0x68`,
+  `0x62`, `0x25`), else at most `0x29` in a race;
+- no separate crash or off-road opcode: everything is the signed level.
+
+Proposed decoding (`FfProtocol::Rally2`, built since: "Stage 2 on Model 3") [code for the
+encoding, observed for the sides; the scale a GUESS]:
+
+| Byte | Feedback |
+|---|---|
+| `0x00`, `0x40` | none (`Feedback::NONE`) |
+| `0x01`-`0x3F` | push left, strength `n / 63` |
+| `0x41`-`0x7F` | push right, strength `(n & 0x3F) / 63` |
+| `0xC1` (off), `0xC4`, `0xC7` (on) | none |
+| `0xD1`, `0xD2`, `0xF0`-`0xFF` (test menu, the echo check) | not decoded (since built: no change) |
+
+`side` is the way the wheel is pushed (the test's RIGHT is `0x4N`),
+-1 left, +1 right. Levels in a race are mostly 0-29 of 63, so a gain
+of about 2x (`n / 31`, clamped) would use a pad's range: a judgement
+call for the player. For a pad, the steady centring part would rumble
+all through a corner; the parts that change (the off-road shake, the
+road's texture, the jolt of a swing) are what a rumble motor can say.
+A pad-only filter such as "strength from the change of the signed level
+over two frames" would keep those and drop the steady part
+**[unconfirmed]**: it needs a person with a pad to judge.
+
+Comparison with Model 2: not `srallyc`'s `Rally` (`0xC0`-`0xCF` and
+`0x80`-`0x91`, `0xC0` idle) nor the `Wheel` or `Daytona` protocols.
+Model 2's protocols carry a level of 3 or 4 bits per side; this one a
+signed level of 6 bits (7 with the dither), plus a few `0xC_`/`0xD_`
+mode bytes. The other drive-board games (`scud`, `daytona2`,
+`lemans24`) are in the other subsection.
+
+#### The others
+
+- `harley`: nothing to decode. Its rumble is from its RAM (2027-01-02,
+  "Rumble from the games' RAM").
+- `vf3a`, `vs2`: the board is an output board with a light (or
+  display) for each player's side, by the OUTPUT TEST's names
+  (1P SIDE CHECK, 2P SIDE CHECK, CLEAR CHECK), the bytes a register in
+  the top three bits and data in the low five (`0x1F`/`0x3F`/`0x5F`/
+  `0x7F`/`0x9F`/`0x97`/`0x8F` all off, at a guess) **[unconfirmed]**.
+  `vs2` sends nothing during a match, and `vf3a`'s bytes in a fight come
+  every few seconds, not with the hits. Not rumble-worthy: the player
+  gives them no rumble.
+- `eca`: `srally2`'s decoding as it stands. Its stand-in already echoes
+  `0xF0`-`0xFF`, so its board check passes.
+- `swtrilgy`: by its test (docs/games/swtrilgy.md) `0x0N`/`0x1N` are
+  the X and Y force (N of 7), `0x2_`/`0x3_` the directions. In play only
+  `0x75`+`0x65` and, a second later, `0x70`+`0x60` were seen: since
+  2026-12-19 tied to the player's ship being hit (below, "`swtrilgy` and
+  `magtruck` surveyed"). Not wired.
+- `magtruck`: `0x01` held 5-8 frames, a handful of times in a race, at
+  crashes (below). A tap at each since 2027-01-02. What the board moves
+  is unknown **[unconfirmed]**.
+- `skichamp`: the skis' platform, a motion like Model 2's `skisuprg`,
+  not a force on the hands: no rumble proposed.
+- `bass`, `lostwsga`: nothing that changes with play. No rumble.
+- `oceanhun`'s mounts: its drive board's port stays quiet, but the
+  lamps port does follow the shots (2026-12-29, which the first survey
+  missed by reading it in the scenes between): each mount's CONTROLLER
+  REACTION is a held bit (`0x10`, `0x20`) and a bit pulsing with the
+  shots (`0x40`, `0x80`, a few frames on and off), and the game's
+  CONTROLLER REACTION OFF lights neither. Wired 2026-12-30 as
+  `LampPulse` (above): player 1's pulse is a kick of 4/7 on the pad.
+  **[unconfirmed]** the strength (a guess), and player 2's on a
+  second pad (the player rumbles player 1's alone).
+
+What only a cabinet or a person can check: which way `0x4N` turns a
+real wheel (the test's RIGHT label is the evidence here), the
+real board's answers to `0xD1`/`0xD2`, what FORCE N/15 does to the
+race's levels, and how a pad feels with the steady part kept or dropped.
+
+#### `swtrilgy` and `magtruck` surveyed (2026-12-19)
+
+Both write the byte port (`0xFE04_0010`, the later board's `+0x10`,
+which `FF_PORTS` already covers: `m3-boot --ff-log` logs them), one byte
+every frame. Runs: each play-through script (`tools/m3-playthrough.sh`,
+12,000 and 10,000 frames, `--ff-log`), the frames where the bytes change
+captured with `m3-boot --frames` and looked at, and `magtruck`'s test
+menu walked. [observed throughout]
+
+`swtrilgy` (11,997 bytes):
+
+- every frame `0x13` and `0x03` in turn (by the test's pattern the Y and
+  X force at 3 of 7, restated, **[unconfirmed]**); `0x00` from frame 1
+  to 44, `0xFF` `0x80`, then `0xC0` for 200 frames, `0x17`;
+- in the attract mode (frames 1,057-1,508 and again from 10,694 after
+  the game): `0x61` `0x71`, then `0x40` `0x88` `0x00` `0x47`, `0x4F`
+  `0x87` `0x00` `0x48`, `0x50` `0x98` `0x10` `0x57`, `0xC8`: by the
+  test's pattern classes in X/Y pairs (even X, odd Y: `0x4_`/`0x5_`,
+  `0x8_`/`0x9_`), 7 and 8 the two ways; what they do is not known;
+- in play, five times: `0x75` `0x65`, and 58-62 frames later `0x70`
+  `0x60`. Each came as the player's ship was hit: the screen flashes
+  white and SHIELD drops (frames 3,637: 100 to 76; 4,887: 76 to 54;
+  7,895: 54 to 32; 8,038: 32 to 12, by the gauge; 9,571: 12 to 0).
+  Nothing else in a stage sent a byte.
+
+So the hit is a clear rumble event, a second long. Not wired: `0x6_`
+and `0x7_` are not in the test menu, and the attract mode sends `0x61`
+`0x71` and leaves them until the first hit's `0x70` `0x60` (2,600
+frames), so a reading of N as a vibration's level would rumble at 1/7
+through the attract mode and the menus. A decoder that fits the runs
+(**GUESS**): `0x6N`/`0x7N` with N of 2 or more a level N/7 on both
+motors, anything else of those classes off, every other byte no
+change; `swtrilgya` and `swtrilgyp` to be logged first. (Settled 2026-12-30 from the lever board's own program and wired:
+below, "The lever's board's program".)
+
+`magtruck` (9,732 bytes): `0x00` from frame 11; `0x03` from 270 (its
+start-up), again at 2,208 for a frame and from 8,641 (the end: YOUR
+ACHIEVEMENTS) to 9,636; `0x01` from 3,262 to 3,501 (the stage's
+opening scene, the truck setting off, up to GO!), and for 5-8 frames at
+4,003, 4,154, 7,254, 7,756 and 8,126, at crashes on the track (debris
+flying, the truck in a fireball at 7,254). Its OUTPUT TEST has LEFT
+PLAYER and RIGHT PLAYER only, which send nothing on this port when
+chosen; its motor test (bit 3 of a player's byte, `INITIALIZING`) is
+the only test of the board. `0x01` looks like a shake at a crash, but
+with a long `0x01` in a scene and `0x03` at the start and the end, and
+nothing to say what the board moves (a seat, the truck?), it is not
+wired **[unconfirmed]**.
+
+#### The lever's board's program (`swtrilgy`, 2026-12-30)
+
+The deluxe cabinet's lever board runs a Z80 program; the set's zip in
+other dumps of the sets holds two (`docs/hw/model3.md`, "Other dumps
+of the sets"). Read statically from its own code (Ghidra, the project
+deleted after; no listing kept) [read from the code unless marked]:
+
+- `epr-21119.ic8` is the one that fits the game: its state table takes
+  `0xC8`. In `dvctbd.bin` `0xC8` indexes past the end of the table, so
+  it is an older program the game's start-up would not work with; the
+  two decode every other class alike (they differ in the setting
+  `0x61`/`0x71` makes). Addresses are `epr-21119.ic8`'s.
+- A byte comes in on its timer interrupt (`0x37AA`, `0x3864`): port
+  `0x28` read until three reads agree, and taken only when it differs
+  from the last one taken (so the game's `0x13` `0x03` in turn are each
+  taken). The main loop (`0x08DD`) sorts it by class (`0x094F`).
+- Its answer on port `0x29` (`0x38C2`): a status byte, `0xF_` while
+  well; `0xDN` picks another (the X and Y centres, targets and lever
+  positions); `0xCF` to `0xCB` while it sets itself up; `0xF0`-`0xFF`
+  echoed; `0xE_` a fault, after which it stops.
+- States (`0x0B20`, table at `0x0B81`): `0xC0` idle (both motors at
+  rest; an effect byte is kept but not run); `0xC1` and `0xC8` the servo
+  on (`0x0C30`: set up again, the shake's strength zeroed on both axes,
+  then the lever held at its target with the last effect run once);
+  `0xC9` calibrate again (answers `0xCE`..`0xCB`) and back to idle.
+  The other `0xC_`, `0xA_`, `0xB_` and `0xE_` bytes do nothing.
+- Classes, X then Y (motors on ports `0x2A` and `0x2D`, a control byte
+  on `0x2E`): `0x0N`/`0x1N` the axis's stiffness, a holding force's
+  curve N of 0-7 (`0x08`-`0x0F`/`0x18`-`0x1F` its dead band and slew),
+  the servo on for that axis; `0x2N`/`0x3N` the target creeping a step
+  at a time one way (N 1-7) or the other (8-14), 0 stopping it;
+  `0x4N`/`0x5N` the target set to a place (7 and 8 the middle);
+  `0x6N`/`0x7N` four values written to another device on the axis, two
+  parameters: one in five steps within each group of five N, the other
+  by the group; N 0 writes zeros. Latched, with no timer: it lasts until
+  `0x60`/`0x70` or a new state. `0x8N`/`0x9N` the motor driven raw
+  (until the next frame's `0x0N`/`0x1N` puts the servo back).
+- So the game's bytes: `0x13` `0x03` every frame are the stiffness at 3
+  restated (as the test's FORCEX and FORCEY); the test's RIGHT, LEFT, UP
+  and DOWN are creeps and their stops; the attract mode's `0x61` `0x71`
+  come while the board is idle after `0xC0` and do nothing, and the
+  `0xC8` after them zeroes them; in play `0x75` `0x65` at a hit latch the
+  highest step of the first group on both axes and `0x70` `0x60` end it
+  a second later. That `0x6N`/`0x7N` is a shake of the lever (the
+  steps its strength, the group how fast) is **[inferred]**: the code
+  only writes the device's registers.
+
+Wired (2026-12-30, `FfProtocol::Lever`, `swtrilgy` and `swtrilgya`):
+`0x6N`/`0x7N` with N above 0 a held vibration at the step's fifth
+(N 5, the hit, full), `0x60`/`0x70` and every state byte the end of it,
+and nothing while the board is idle (`FfProtocol::gates_on`: `0xC0` and
+`0xC9` off, `0xC1` and `0xC8` on; on at the start, so a state loaded in
+play still shakes). The two axes are one pad vibration: the hit always
+sends both. The scale is a **GUESS**; *unconfirmed* on a pad by hand.
+
+### 11.2 `scud`, `daytona2` and `lemans24` (2026-12-19)
+
+Research (2026-12-19; built since: "Stage 2 on Model 3"). The racers on
+the Model 3 board talk to their drive board through the I/O ports after
+the control latch
+(`docs/hw/model3.md`, "Inputs"): a command byte written to `+0x10` and an
+answer byte read from `+0x0C`, at `0xF004_0010`/`0xF004_000C` on the first
+board and `0xFE04_0010`/`0xFE04_000C` on the later one (`daytona2`)
+[observed: `m3-boot --trace`]. The model keeps the byte written and answers
+`0xFF` (the second byte of switches, nothing held); none of these three
+games waits for the board at start-up or complains of that answer, in play
+or in the attract mode [observed].
+
+Method, as section 1: a temporary `eprintln!` of (frame, port, byte, wheel)
+at the port write in `model3::inputs` (removed again; no code changes), the
+play-through scripts (`tools/m3-playthrough.sh`) and the same with the wheel
+held at `0x20`, `0x80`, `0xE0`, `0x40`/`0x30` and `0xC0` over ranges of
+frames in the race (`0x80` centre, below it left), each test menu's DRIVE
+BOARD TEST stepped through with the switches, and the games' send routines
+and their callers read with `m3-boot --dis` (no listing kept). What a byte
+does on a real board is **[unconfirmed]** throughout: nothing was measured
+on a cabinet.
+
+| Set | Ports | Rate | Seen |
+|---|---|---|---|
+| `scud` (`scudj` run; the other four sets not) | `0xF004_0010` written, `+0x0C` read 3 times a frame | sparse: 36 bytes in a 9,000-frame play-through, 121 in a 7,500-frame run with the wheel turned; at most one a frame [observed] | `0xCB` at boot, `0xC1` attract, `0xC2`/`0xC4` on a coin, `0x73` at the car's choice, `0xC7` the rolling start, `0xC9` the result, `0xC8` game over, `0xCA` the test menu. Racing: `0x10`-`0x17`, `0x00`, `0x20`/`0x27`/`0x2F`, `0x31`-`0x39` and `0x30`, `0x47`/`0x4F`, `0x50`/`0x53`/`0x57`, `0x60`/`0x63`/`0x67`, `0x90`, `0x9C` |
+| `daytona2` (`dayto2pe` not run) | `0xFE04_0010`, `+0x0C` | sparse: 642 bytes in 14,000 frames, at most one a frame; long runs of a byte every 8 frames while the car scrapes a wall [observed] | The same `0xCx` states (`0xC6` before `0xC7`). Racing: `0x00`/`0x03`-`0x05`, `0x08`-`0x0F` (staircases, from the rolling start on), `0x10`-`0x17`, `0x20`/`0x2F`, `0x30`-`0x3F`, `0x47`/`0x4F`, `0x50`-`0x5E` and `0x60`-`0x6E` (even levels), `0x90`/`0x9F`, `0xAF` |
+| `lemans24` | `0xF004_0010`, `+0x0C` | one byte every frame of a race (5,764 frames from the start to time up), almost none outside it [observed] | `0xC7`/`0xC8` around the race, then a 10-frame cycle such as `00 30 00 30 12 30 12 2B 12 2B` on the road; `0x01`/`0x04`/`0x05` and `0x37`/`0x3A` off it, `0x51`-`0x55` and `0x61`-`0x65`, `0x41`, `0x0A`, `0x09` |
+
+#### One protocol for the three
+
+All three speak the same language: a high nibble that says what and a low
+nibble that says how much [code: the callers build bytes as a constant
+class plus a computed level, e.g. `0x10 | value >> 5`, `0x31 | value >> 4`,
+`0x20 | (15 - value >> 7)`; `lemans24`'s queue routine takes the class and
+the level as two arguments and adds them].
+
+- *Sending* [code]: `scud` and `daytona2` share a driver (the same routine,
+  rebuilt). A byte is queued only if it differs from the last one queued,
+  and one byte a frame is taken off the queue and written. So a command
+  stays in force on the board until another replaces it, and a held state
+  sends nothing (`scud` scraping a wall for 600 frames wrote no byte).
+  `lemans24` has its own C driver: a 10-entry ring, a byte dropped only if
+  it equals the entry before it, one written a frame, so its classes are
+  restated round the ring all race long.
+- *Answers* [code]: `scud` and `daytona2` store the `+0x0C` byte every
+  frame; `scud` calls an error routine when it reads `0xE1`, `0xE2` or
+  `0xE3` (`daytona2` has the same test with the branch doing nothing). The
+  test menus read it as the answer to a query (below). `lemans24` has a
+  second routine that writes a byte, spins, and reads the answer, for its
+  test menu.
+
+The test menus (each has a DRIVE BOARD TEST; [observed], each row chosen
+with the test button and the byte logged):
+
+| Row | `scud` | `daytona2` | `lemans24` |
+|---|---|---|---|
+| (entering the test menu) | `0xCA` | `0xCA` | `0xCA` |
+| STOP MOTOR | `0x80` | `0x80` | `0x80` |
+| ROLL RIGHT | `0x81` | `0x81` | `0x81` (the row reads ON) |
+| ROLL LEFT | `0x82` | `0x82` | `0x82` (ON, and ROLL RIGHT back to OFF) |
+| CLUTCH ON, CLUTCH OFF | `0x83`, `0x84` | (no row) | (no row) |
+| SET CENTER OF STEER | no byte; the row shows `FFH (80H)` | no byte; `FFH (80H)` | `0x85` then `0xD3`, and `SET CENTER OF STEER(80) ERROR` |
+| SET CENTER OF CABINET | no byte; `FFH (80H)` | (no row) | (no row) |
+| LAMP | `0x87` (`0x86` is the other state in the code) | (no row) | (no row) |
+| while the page is up | `0xD5`, `0xD6` alternately, a frame each | `0xD5` every frame | |
+
+`0xDx` are queries: the `FFH` on `scud`'s page is the `+0x0C` byte as read
+(holding two of the second byte's switches made both rows show `FAH`)
+[observed]; so `0xD5` asks for the wheel's position and `0xD6` the
+cabinet's, at a guess from the rows' names [unconfirmed]. `80H` is the
+centre the game keeps [unconfirmed].
+
+Reading by class (what in the game sets each is [code], from the callers;
+the field names are guesses at what the car's values are):
+
+| Class | Seen | Set from | Reading |
+|---|---|---|---|
+| `0x0N`, N < 8 | `0x00`, `0x01`, `0x03`-`0x05` | `scud`, `daytona2`: bits of a car field, when it changes; `lemans24`: `0x00` on tarmac, `0x01` in a gravel trap, `0x05` on grass [observed] | the surface under the car [unconfirmed] |
+| `0x08`-`0x0F` | `daytona2` | 8 + a float of the car's clamped to 0-7 (4 while a start flag is set) | a level of something (the engine?) [unconfirmed] |
+| `0x1N` | `0x10`-`0x17` | `scud`: `0x10` plus a car value 0-255 over 32 (`0x17` when it is 0), sent when no event is running and after each event's timer (14 to 57 frames) | the resting state: a centring level [unconfirmed]. Ends a `0x5N`/`0x6N` |
+| `0x2N` | `0x20`-`0x27`, `0x2B`, `0x2F` | `scud`: `0x20` on a crash flag, `0x2(15 - slip / 128)` for a slide, `0x2F` to end it | a level where `F` is normal and 0 the least (the wheel going light in a slide or a crash?) [unconfirmed] |
+| `0x3N` | `0x30`-`0x3F` | `scud`: `0x31` or'd with the speed over 16 while a wheel-surface flag is set, `0x30` when it clears; `daytona2`: `0x3B` or'd with a speed level as a wall scrape begins, `0x31` or'd with one for a surface flag | a vibration, level N, `0x30` off. `scud` sent `0x31`-`0x39` on the grass, `lemans24` `0x37` in the gravel [observed] |
+| `0x4N` | `0x47`, `0x4F`; `0x41` (`lemans24`) | `scud`, `daytona2`: a slide past a limit, `0x47` or `0x4F` by its sign | `scud`'s and `daytona2`'s boards: a swing of the wheel one way and back the other, bit 3 which way first, the low bits the size [code: the board's program, below]; `lemans24`'s board: a push towards its centre [code] |
+| `0x5N`, `0x6N` | 0-7 (`scud`), even 0-14 (`daytona2`), 1-5 (`lemans24`) | a hit, a wall scraped or a wheel off the road on one side; the side from the sign or a bit of a car value. `daytona2` swaps 5 and 6 when a setting at `0x0010_6204` is non-zero (0 in the runs) | a force or kick to one side, level N; 5 and 6 are the two sides [code]: `0x5N` the way of the test's ROLL RIGHT on `scud`'s and `daytona2`'s boards (below). `daytona2` judders along a wall as `0x3B`-`0x3F`, `0x5A`, then `0x50`/`0x54` every 8 frames (`0x6A`, `0x60`/`0x64` the other side) for as long as it scrapes [observed] |
+| `0x7N` | `0x73` | `scud`: `0x70` + a number at the car's choice | a setting (the car? the steering's weight?) [unconfirmed] |
+| `0x8N` | `0x80`-`0x87` | the test menus | motor stop, roll right, roll left, clutch on, clutch off, set the centre, lamp [observed] |
+| `0x9N`, `0xAN` | `0x90`, `0x9C`, `0x9F`, `0xAF` | `scud`: `0x90` when a car value reaches its end (`0x1F`), `0x9C` on another car's contact (a guess at the field) | unknown |
+| `0xCN` | `0xC1`-`0xCB` | the game's state | attract, coin, select, race, result, game over, test [observed] |
+| `0xDN` | `0xD3`, `0xD5`, `0xD6` | test menus | queries, answered on `+0x0C` [observed] |
+
+What in the game decides 5 or 6 differs from game to game. With the wheel held over [observed]: `lemans24` sent 5 for 403
+of its 417 side bytes with the wheel right (`0x51`, `0x53`), and with it
+left 50 of 6 (`0x61`, `0x63`) against 57 of `0x55` (a byte it also sends
+with the wheel centred); its code picks 5 when a byte it keeps is above
+`0x80` and 6 otherwise, which reads like the wheel. `daytona2` sent 5 for
+53 of 62 with the wheel hard left, but 6 for 15 of 22 with it hard right
+and for 17 of 21 with it a little left: its code takes the side from a car
+value, not the wheel. `scud` sent `0x67` with the wheel left (into the
+left-hand barrier, and off the road on the left) and `0x63`/`0x57` with
+it centred. Which way each pushes was settled since from
+the drive boards' own programs (next subsection): on `scud`'s and
+`daytona2`'s, `0x5N` pushes right and `0x6N` left.
+
+#### Which side 5 and 6 push: the drive boards' programs (2026-12-19)
+
+Each racer's set holds its drive board's program, a 64 KB chip the
+Model 3 board does not run: `epr-19338a.bin` (`scud`, `scuda`, `scudj`),
+`epr-19338.bin` (`scudplus`, `scudplusa`), `epr-20985.bin` (`daytona2`,
+`dayto2pe`), `epr-20512.bin` (`srally2`; its text is `RALLY CHAMP. 2`,
+`SEGA V19980128 by HIDE.YAMADA`) and `epr-18261.ic9` (`lemans24`). They are Z80 programs
+(`scud`'s and `daytona2`'s start `DI`, `IM 1`, and carry the string
+`SEGA V19970223 by HIDE.YAMADA`). Read with a scratch Z80 disassembler
+(not kept; no listing kept) [code throughout; nothing measured on a
+board]:
+
+- *The port, the board's side:* the command is read at the Z80's I/O
+  port `0x28`, taken once it has read the same for a few reads and
+  differs from the last command, and the answer the game reads at `+0x0C` is
+  written at port `0x29` (`scud`, `daytona2`). The main loop dispatches
+  on the command's high nibble, as the game's side was read (section
+  7.2's classes).
+- *The motor:* a list of (register, value) pairs is handed to the
+  motor's driver; register `0xFE` is the motor's drive, `0x80` none,
+  below `0x80` one way and above it the other.
+- *The test menu's rows* (after `0xCA`): `0x80` STOP MOTOR writes `0xFE`
+  = `0x80`; `0x81` ROLL RIGHT `0xFE` = `0x69`; `0x82` ROLL LEFT `0xFE` =
+  `0x97` (`scud` and `daytona2` alike; `scudplus`'s older program the
+  same). The rows' labels were read from the rendered screen
+  (`scud`: the cursor on ROLL RIGHT as `0x81` went out, frame 1,003 of
+  a `m3-boot --keys` run of the DRIVE BOARD TEST).
+- *The kicks:* `0x5N` writes `0xFE` from a table below `0x80`
+  (`scud`: `0x6B`, `0x69` ... `0x5D` for N = 0-7, about the ROLL rows'
+  size and up), `0x6N` from its mirror above (`0x95` ... `0xA3`);
+  `daytona2` the same for N 0-7, stronger for N 8-15 (to `0x00`/`0xFF`,
+  or to `0x49`/`0xB7` with a setting of the board's), the same sides.
+  So **`0x5N` drives the motor the way of ROLL RIGHT and `0x6N` the way
+  of ROLL LEFT**: on a pad, 5 is the right (+1), 6 the left (-1).
+  `0x50`/`0x60` are kicks too, the smallest (still about the ROLL rows'
+  size); the player leaves them as no change (the note's "Stage 2").
+- *The slide, `0x4N`:* not a push to one side: `0xFE` follows a
+  half-sine of 180 steps (from a table per level, N = 7 the largest,
+  39 at its peak) on one side and then the same on the other, bit 3
+  choosing which first (`0x47` the ROLL RIGHT way first, `0x4F` the
+  ROLL LEFT way). One swing each way: no side for a pad.
+- *`0x3N`* writes another register (`0xFB`) from a table by N: the
+  vibration, as the game's side suggested.
+- `daytona2`'s game swaps 5 and 6 itself under its setting at
+  `0x0010_6204` (above), so what the board is sent already says the
+  side.
+
+`lemans24`'s board runs another program (compiled C, no string), and
+it does not settle the side:
+
+- the test rows do not drive the motor: `0x81` and `0x82` set the
+  answer byte only (`0xFF` for ROLL RIGHT, an input's value for ROLL
+  LEFT); nothing in the program ties a direction to them;
+- `0x5N` and `0x6N` set two opposite drive outputs, one each, at a
+  level from N, whatever the wheel's place: a fixed push each way;
+- `0x4N` picks one output or the other by whether the wheel's place
+  (as the board reads it) is below or above its centre: a centring
+  push, which only says the two outputs are the two ways, not which is
+  right;
+- *the game's side* [code]: in its loop over the four wheels it sends
+  `0x65` for wheels 1 and 3 and `0x55` for wheels 2 and 4 when one is on
+  one of four surfaces (numbers `0x13`, `0x19`, `0x1A`, `0x1B`, or one
+  below 0), and
+  from a signed car value `0x63` (above 0) or `0x53`. With the wheel
+  held right the runs saw 5s (403 of 417), so wheels 2 and 4 are, it
+  seems, the right-hand pair: **5 is an event on the car's right**.
+
+So `scud` and `daytona2` get sided kicks (`FfProtocol::Nibble { sided:
+true }`): `0x5N` right, `0x6N` left; `0x47`/`0x4F` both sides.
+`lemans24` keeps its kicks on both motors (`sided: false`): its 5 is the
+right-hand wheels' event, but which way its board pushes for it is not
+in its program, only the convention of the other two boards, where `scud`
+also sends 6 at the left-hand barrier and sand (section 11.2, runs). To
+give `lemans24` sides is one word in `m3_force_feedback`; confidence:
+the event's side good, the push's direction a **GUESS**.
+
+#### Proposed decoding to pad rumble
+
+Built since as `FfProtocol::Nibble` ("Stage 2 on Model 3", with the
+changes made there). It fits `Feedback { strength, side, pulse }` with one change,
+and a new `FfProtocol` (say `Model3`) shared by the three:
+
+| Bytes | Feedback | Confidence |
+|---|---|---|
+| `0x31`-`0x3F` | a level, strength N/15, no side, held until `0x30` | good: seen on grass and gravel in two games |
+| `0x30` | the level off | good |
+| `0x5N`, `0x6N`, N > 0 | a pulse, strength N/7 (`scud`, `lemans24`) or N/14 (`daytona2`), clamped to 1; side 5 = +1, 6 = -1 (`scud`, `daytona2`: their boards' programs, above; `lemans24` `None`) | the class and (two games) the side are sure, the scale a guess |
+| `0x47`, `0x4F` | a pulse, strength 1, no side (the board swings the wheel both ways, above) | the event is sure (a slide), the feel a guess |
+| `0xC0`-`0xCF`, `0x80`-`0x87` | everything off (a new game state; test rows) | good |
+| every other byte | **leave the level and any pulse as they are** | needed: see below |
+
+The one change: `Driver::frame` now makes the level nothing for a byte it
+cannot decode (section 6), which suits Model 2's wheel, where the game
+restates the level every frame. Here the classes are interleaved and only
+sent on change, so a `0x1N`, `0x0N` or `0x2B` after `0x37` would stop the
+vibration at once (`lemans24`'s ring would stop it every other frame).
+`decode` needs a third answer, "no change", for the classes that are not
+rumble (`0x0N`, `0x1N`, `0x2N`, `0x7N`, `0x9N`-`0xBN`, `0xDN`), or the
+protocol keeps its own registers (vibration, side kick) and the player
+takes the larger. Making `0x5N`/`0x6N` pulses rather than levels keeps a
+kick from sticking when the game goes quiet (`scud` sends nothing more
+while it scrapes a wall): a scrape is felt as one kick, and `lemans24`'s
+ring and `daytona2`'s 8-frame judder renew it.
+
+Compared with Model 2 (section 1): the shape is that of the `Wheel`
+protocol (`stcc`, `indy500`: `0x5N`/`0x6N` a side and a level, `0x3x`
+states), and its `0x5N`/`0x6N` decoding carries over with a larger level
+range; but the rate is not (Model 2's wheel restates a byte every frame,
+here a byte is sent on change), so `Wheel` cannot be reused as it is.
+`Rally` (`srallyc`) and `Daytona` (the original board's staircases) are
+other languages. Model 2's `daytona` is the one also sent sparsely.
+
+#### What a wheel or pad owner would need to check
+
+- With a pad: whether a `0x3N` level held through a grass verge, and
+  `0x5N`/`0x6N` pulses at hits, feel right, and the scales above (N/15,
+  N/7, N/14).
+- With a wheel (and ideally a cabinet's memory): the side of
+  `lemans24`'s 5 and 6 (`scud`'s and `daytona2`'s are in their boards'
+  programs, above); whether `0x1N` is a centring spring and `0x2N` its weight; what `0x0N`,
+  `0x08`-`0x0F`, `0x4N` and `0x9N` do; which answers the board gives to
+  `0xD5`/`0xD6` (and so what the test menu's SET CENTER rows want), and
+  when it sends `0xE1`-`0xE3`.
+- `scuda`, `scudplus`, `dayto2pe`: run since (2026-12-19, "Stage 2 on
+  Model 3"): the same bytes as `scudj` and `daytona2`.
+
+### 11.3 The fishing rod: `bass`, `getbass`, `bassdx` (2026-12-30)
+
+The rod of Sega Bass Fishing has a motor that pulls on the line, a clutch
+and a reel brake (the OUTPUT TEST's AC MOTOR, CLUTCH and REEL BREAK rows).
+Read from the games' code and from `m3-boot --ff-log` runs of the
+play-through's script, which hooks and lands a bass in each set
+(`make m3-playthrough SET=bass`, docs/games/bass.md). Decoded as
+`FfProtocol::RodClutch` (`bass`) and `FfProtocol::RodBoard` (the other
+two), each with a test in `crates/romset/src/feedback.rs`. Nothing felt:
+no pad here, and the readings as a pad's rumble are **GUESSES**.
+
+- *`bass` (confirmed by its code and the run):* it writes port `0x10`
+  every frame, four bytes in play: the motor's (bits 6 and 7, active low,
+  code at `0x0004_DF48`; `0x40`, `0x80`) and then the clutch's (bits 6
+  and 7 clear, the low six bits 63 less the clutch's level, `0x0004_DFC8`).
+  The reel brake is in the lamps' byte (bits 2-7), not on this port.
+  In attract and between fights the clutch byte is `0x3F` (free). From
+  the bite to the bass in the boat it is `0x37` to `0x00`, changing every
+  few frames as the fish pulls (one fight: `0x00`, `0x20` and `0x17`, the
+  first second; `0x17` for most of the rest). The pad's held level is
+  the clutch's (63 less the low bits, over 63); the motor's bytes change
+  nothing. The board model reads 0 back from the port, so each
+  read-modify-write byte has the other field clear (unconfirmed what a
+  board reads back; the clutch byte comes last in every frame logged).
+- *`getbass`, `bassdx` (confirmed by their code and the runs):* a byte
+  goes only when it changes (`0x0004_A824` in `getbass`), commands from a
+  table whose names the program keeps: `0x10`-`0x1D` PULL_LINE00-13,
+  `0x1E` PULL_STRAIGHT, `0x1F` PULL_LINE_STOP, `0x20`-`0x2E`
+  SWING_LINE00-14, `0x30`-`0x3D` VIBE_LINE00-13, `0x3E` VIBE_RANDOM,
+  `0x3F` the vibration's stop, `0x40`-`0x4F` and `0x80`-`0x8F` REEL_BRAKE
+  levels, `0x50`-`0x5F` PULL_POWER00-15, `0x60`-`0x6E` SWING_MOVEPOS,
+  `0x6F` SWING_POS_CLEAR, `0x70` PULL_MECHA_HOME, `0x71` SLACK_MOVE,
+  `0xA0`-`0xAF` the test's, `0xC0` MACHINE INITIALIZE and the other
+  `0xCN` the game's state, `0xD0` and `0xF0`-`0xFF` the board's checks
+  (docs/games/bass.md). A fight in `getbass` (frames 3,786-4,960 of the
+  play-through): `0x4F 0x58 0x1E 0x34` at the bite, then PULL_POWER `0x5B`
+  (with `0x56` and `0x59` at times), `0x30` and `0x3F` a frame apart every
+  five frames or so, REEL_BRAKE `0x8A`, SWING_MOVEPOS `0x69`-`0x6D`;
+  at the end `0xF0 0xD0 0xC2 0xD0 0x70 0x67`. `bassdx` the same (frames
+  6,942-7,200). Read so: PULL_POWER a level held at N/15, VIBE_LINE a
+  pulse of (N + 1)/14 (VIBE_RANDOM one of half), PULL_MECHA_HOME and
+  `0xCN` stop everything, the rest no change.
+- *Unconfirmed:* what the board does with each (how the motor and the
+  clutch share the pull, what VIBE_LINE feels like on a rod), and so the
+  scales; the rod's swing (SWING_*) has no rumble.
 
 ## Sources
 

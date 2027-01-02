@@ -1,0 +1,16 @@
+# Sega Bass Fishing (Model 3, `bass`) bezel signals (docs/games/bass.md, "Bezel signals"), in the
+# format of crates/romset/src/games/signals.rs: when the game is being played, so far.
+# Wired: `games::m3_signals_text`, read through the Model 3 board's signal port (`model3::signals`).
+# BYTE ORDER: big-endian, as the PowerPC reads its RAM (`SignalPort::big_endian`).
+# Found 2026-12-30 with `make m3-ram-show`: the fishing clock is two 32-bit words, its minutes at
+# 0x13173C and its seconds at 0x131740 (the cheat's hold-clock word), set from GAME TIME when a game
+# starts and counted down to 0 (0 and 0 at the HUD's 0'00", CONTINUE?). Both read 0 all through 18,000
+# frames of attract with no keys, the area select and after the game; the play-through
+# (tools/m3-playthrough.sh bass) has them non-zero by its first cast (frame 3500) until the time is up (0 by frame 8900).
+gate|0x13173c:l|gt 0|The clock's minutes: the game is being played while it or the seconds is above 0
+gate|0x131740:l|gt 0|The clock's seconds
+# No level: the clock's two words make no one number of seconds or frames (game.time_left), and no
+# single word for anything else was found yet.
+# No lamps: the OUTPUT TEST has AC MOTOR, CLUCH and REEL BREAK (the reel's motor, clutch and brake),
+# no lamp, and OUTPUTS names none of them. On the lamps port (0xF004_0014) bits 2-7 are the reel brake's
+# level times 4 (REEL BREAK on reads 0xFC; 0x54 at times in play); the motor and clutch are not on it.

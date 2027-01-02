@@ -1,0 +1,25 @@
+# Emergency Call Ambulance (Model 3, `eca`, `ecau`, `ecaj`; `ecap` has its own) bezel signals (docs/games/eca.md, "Bezel
+# signals"), in the format of crates/romset/src/games/signals.rs.
+# Wired: `games::m3_signals_text`, read through the Model 3 board's signal port (`model3::signals`).
+# BYTE ORDER: big-endian. Every ADDR is as the PowerPC sees it and every word is read most significant
+# byte first (as `make m3-ram-show` prints it); the port says so (`SignalPort::big_endian`).
+# LAMPS: REG is the offset of Model 3's one lamps port from the control latch (0xF004_0014, a byte),
+# not a Model 2 output register; MASK its bit. It fits the Model 2 limits (REG below 64, MASK a byte).
+# RAM words found 2026-12-30 with `make m3-ram-search`/`m3-ram-show` on the play-through keys
+# (tools/m3-playthrough.sh eca), frames from power-on, each read against the HUD in the run's pictures.
+# The HUD's words are one block from 0x2AC000 the game copies each frame from the newest of three
+# copies of its state (0x1020 apart, the newest 0x2AD000 on: the poke table holds the health there).
+# `ecau` and `ecaj` read the same words at the same frames (with `eca` as parent): the same values,
+# `ecau`'s HUD in feet and mph from the same words.
+gate|0x2ac0c8:l|eq 6|A case is being driven: 6 from the drive's start (frame 4300 of the play-through, the GO!) to the frame the patient is lost (8700, the health word 0), 0 before (the attract mode, the ambulance select, the case's film) and after. Evidence (2026-12-30): every 100 frames of the play-through (0 to 12000) and of a 20000-frame run from power-on with no input, read 6 only from 4300 to 8600 of the play-through and 0 at every other sample, the attract's drives included; `ecap` keeps the same word at its own place (ecap.txt)
+game.speed|0x2ac21c:l:float|0 6.5|The ambulance's speed, a float the HUD's speedometer follows at about 21.6 km/h a unit (2.811, 2.493, 1.516 at frames 6601, 7401, 7801 with the HUD at 60, 53, 32 km/h; 5.56 at 120 km/h). MAX 6.5 is about 140 km/h, above the 6.19 (132 km/h) the attract's drive reached and the 120 km/h a case was driven to; not a limit the game states
+game.rpm|0x2ac768:l:float|0 6000|The engine's revs, a float the rev counter's needle follows (beside it 0x2ac76c holds the same as a whole number): 4490 at frame 5300 of a run with the gas held, the needle at the dial's 4 mark below its red marks. 4905 the most seen (the attract's drive). MAX 6000 is read from the dial's marks (0 at the bottom, 4 at the top, red beyond), unconfirmed
+game.gear|0x2ac770:l|raw|valid 1 4|The automatic's gear as the HUD shows it beside AT: 1, 2, 2, 3, 3 at frames 4400, 5000, 6000, 7000, 8000 of the play-through with the HUD at 1, 2, 2, 3, 3, and 1 to 4 with the gas held from 4500 (4 at 5100). The manual gearbox not checked (the scripts never chose it)
+game.health.p1|0x2ac120:l|0 5870|The patient's health the HUD shows, about 58.7 a point (5751 = 98 at the GO!, 5133 = 88, 3799 = 65, 2602 = 44, 1005 = 17 at frames 4400, 5000, 6000, 7000, 8000; 3105 = 53 at 6601), 0 when the patient is lost. Falls a little every frame and in steps at a crash (DAMAGE). FULL 5870 from those readings (100 on the HUD), not seen
+lamp.start|0x14|0x04|Lamps port bit 2, START LAMP ON in the OUTPUT TEST (0x04, the screen reading ON at 1450 of that run). Lit with a credit to start, from the coin at 3000, and through the case (0x84, 0xFC from 4270 of the play-through)
+lamp.view1|0x14|0x78|Bits 3 to 6 together, VIEW CHANGE LAMP ON in the OUTPUT TEST (0x78, all four at once, at 1710 to 1800). Blinks through the case (0xFC and 0x84 by turns, every 20 to 30 frames, from 4310 of the play-through)
+# PATROL LAMP is bit 7 (0x80) in the OUTPUT TEST: no name for it in OUTPUTS, left out; it is lit all
+# through the case (from 4270). Bit 0 is the coin meter. The versions' OUTPUT TESTs light the same bits.
+# Not used: the distance to the hospital (0x3b44c8:l, metres, feet in `ecau`; the HUD's To Hospital, 2498
+# to 2138 over frames 4400 to 8000), which has no level and holds other numbers in the attract mode; no
+# clock (the HUD shows none). No events: the health falls every frame, so a hit is not told from it.

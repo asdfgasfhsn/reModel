@@ -97,6 +97,27 @@ person files the report and attaches the file. In the zip:
 | `controllers.txt` | the controller check's summary, if it was run |
 | `system.txt` | reModel version, game, the game's ROMs (the set and its parent, then each chip: its SHA-1 and CRC-32 (what ROM catalogues list a dump by), the file or `zip:member` it was read from, and whether it is the known-good dump, found under another name by its content, or a different dump used anyway; filled in once the game has been started in this run, also written to `play.log` as a `roms` line), OS and version (Windows 10 or 11 and build, macOS version, the Linux distribution and kernel; session type and desktop on Linux), CPU model, threads and cores, RAM, graphics card (name, backend, device type, driver name and version string, PCI ids), present mode, displays (name, size, refresh, scale, position), window (size, fullscreen), audio device (rate, channels, buffer), controllers (name, GUID, USB ids, how the system names it, mapping), the cheats on now and any that were on earlier in the session (by name), and the save states loaded this session (a slot, the quick save, or Continue; none means the game ran from power-on), how it was started (RecompLauncher, Steam, AppImage, portable, Flatpak, `--game`; a terminal or another front end cannot be told from the inside), data folder kind and path, the `WGPU_*` variables |
 
+Over a Model 3 set (its menu has Help > Report a problem too, since
+2026-12-17) the pages, kinds, steps and zip are the same, with the set's
+own: `settings.txt` is the set's settings; its own settings file is
+`vf3a.kept` (`model3/SET/SET.kept`: the EEPROM, the backup memory and
+the clock), never ticked to begin with; `frame.png` is the picture as the
+window shows it without the menu or the screen filter; `pacing.txt` is the run
+so far as the end of a run prints it (the frames run and the board
+model's time, the pictures asked for and listed, the sound and its
+underruns, the pacing, the presents, the acquires, the pictures' lateness;
+`m3/report.rs`), then its late redraws; `perf.log` is the set's last
+`--perf-log` run, as a Model 2 game's. `system.txt`'s ROMs are the set's chips as read, each with
+its SHA-1, CRC-32 and `zip:member`, and whether it is the listed dump (the
+Model 3 lists have each chip's CRC-32 and size, of the dumps the sets were
+made from, and no SHA-1), found by content under another name, or not the
+listed dump; worked out on a thread of their own when the set starts
+(each chip is read again for its SHA-1). Its States line has the save
+states loaded (a slot, the quick save, or Continue's `resume.save`), its
+Cheats line which of the set's cheats are on and were on this session
+(as a Model 2 game's), and its Settings line
+the levels and the speed.
+
 Every text file has the home folder and the user name replaced with `~`
 before it is written (Read it all shows the result and how many places changed;
 a user name under three letters is left to the path rule). The computer's
@@ -371,10 +392,12 @@ either way, only slower.
 
 ### First look
 
-A new install is told what reModel adds to the games, and asked three things, on
+A new install is told what reModel adds to the games, and asked three or four things, on
 its way into the launcher, once, after the games are found: **which picture** (Clean, or Arcade monitor, which is the
 Arcade CRT screen filter), **whether it wants a bezel** (On or Off) and
-**which screen shape** (4:3, 16:9 or Fill the screen). One of your games runs
+**which screen shape** (4:3, 16:9 or Fill the screen). On a display faster than
+60 Hz it is also asked **whether that is a G-Sync or FreeSync one** (Not sure,
+No or Yes): Yes turns Variable refresh on. One of your games runs
 behind the questions at the window's size and changes as you choose: Top
 Skater, Virtua Fighter 2, Daytona USA or Sega Rally if you have one, else the
 first game found; **Other game** (Y, or T) shows it on another of yours. The shape question is left out where all three shapes would
@@ -385,7 +408,8 @@ back a step; on the welcome and the first step it skips the lot. LB and RB (Tab
 and Shift+Tab, or a click on a step's name) go straight to a step. With a mouse, click a choice
 to see it, then **Next** or **Done**. Nothing is saved until the end, and
 skipping changes no setting. The choices are the ordinary settings for every
-game (`shader`, `bezel`, `wide`), changed later in Settings, Picture.
+game (`shader`, `bezel`, `wide`), changed later in Settings, Picture, and
+`vrr`, in Settings, Display.
 
 It starts on Clean, On and Fill the screen. A run that starts a game directly
 (`--game`, a ROM file, a RecompLauncher tile) never stops to ask: on a new
@@ -476,7 +500,11 @@ browser build has none.
 
 **Trigger flash** (setting `trigger_flash`; `--trigger-flash on|off` for one
 run; On by default) is in the Game settings of Virtua Cop, Virtua Cop 2 and
-The House of the Dead, in the Light group of Picture and sound. Those games show one white
+The House of the Dead, in the Light group of Picture and sound. The Model 3
+gun games have no such row, as in reModel they never flash: The Lost World
+draws its flash only when its gun board answers, which the board model does
+not do, and The Ocean Hunter and L.A. Machineguns aim by dials and have none
+(`docs/games/lostwsga.md`, "The trigger flash"). The three Model 2 games show one white
 frame on each shot, which the cabinet's light gun needs to see where it
 points. Off shows the scene and HUD the game drew under it instead. Only the
 picture changes: the game runs the same, so aiming, reloading, replays, save
@@ -488,7 +516,7 @@ browser build has no such setting and always shows the flash.
 **Gun border** (setting `gun_border`; off by default) is for a light gun that
 finds the screen with a camera looking for a white rectangle with black
 outside it, such as a Sinden. It is in the Game settings of the light-gun
-games, in the Light group of Picture and sound, and is set per game. On, the
+games of both boards, in the Light group of Picture and sound, and is set per game. On, the
 picture is made smaller and stands, with square corners, inside an unbroken
 white border. Outside the border is black: at least 3% of the window's height
 on every side. There is no bezel, glow, lamps or art while it is on, and a
@@ -497,7 +525,7 @@ tube filter draws the picture flat with square corners. **Border width**
 **Border brightness** (`gun_border_light`, 20 to 100%, 100 by default) appear
 under it. The mouse, and a gun that shows up as one, aims by the smaller
 picture: its corners are the screen's corners, and the border and all outside
-it are off the screen. A gun program that takes the border for the edge of the
+it are off the screen (in The Lost World too a shot there reloads). A gun program that takes the border for the edge of the
 screen may need calibrating in the game. The Esc menu and notices may cover
 the border while they show. `--shot` pictures the window, border included;
 photo mode, its photos and the save slots' thumbnails show the picture
@@ -889,6 +917,167 @@ second machine notes the transforms of the last frame of each run only
 game's own machine records none (`docs/hw/geometrizer.md`, "Smooth
 motion"). `make run-ahead-check` compares them with a plain run's.
 
+#### Smooth motion on Model 3
+
+A Model 3 set has the same row, setting (`smooth`, per game), help line
+and `--smooth [on|off]` as a Model 2 game, and draws in-betweens when a
+Model 2 game would: a display over 72 Hz without variable refresh, the
+board model keeping up, the menu and photo mode closed. What differs is
+what is blended: the scene's placings (each model's 3x3 part and
+translation, composed with its view's), matched first by the scene
+graph's node that placed them and then by Model 2's rules, where Model 2
+replays its geometrizer's display list; the scene is listed again with
+them, on the window's thread, each refresh (`docs/hw/model3.md`,
+"Smooth motion", has how and what it costs: 0.3-1.8 ms for the list and
+2-4 ms for the draw at 2 points a pixel, medians, beside 0.4-0.9 ms of
+recording a picture on the lister's thread). With run-ahead the pictures
+blended are the ones shown, the frames ahead; a load, a reset, a
+run-ahead change or a gap of over 4 frames between pictures blends
+nothing. The end's report counts the in-betweens and their lists' time.
+*Unconfirmed:* not yet seen on a display over 60 Hz (`make m3-smooth`
+checks the in-betweens themselves).
+
+#### Run-ahead on Model 3
+
+A Model 3 set has the same row, setting (`run_ahead`, per game), help
+line, `--run-ahead N`, 3 s rule and note as a Model 2 game
+(`crates/play/src/m3.rs`, `model3::runahead`): on its board model's
+thread, after each frame of the game's own machine (whose sound commands
+go to the sound boards as without), a second board model takes a copy and
+runs N frames with the controls as they are, and its picture is the one
+listed and drawn. The game's state, saves, EEPROM and sound are exactly
+as without: `vf3a` to frame 1200 with a quick save at 900 ends on
+`7429cf8f52a00752` and `6ebf2216e533bcb9` with run-ahead off, 1 and 2
+(hidden runs, `--fast`). What differs from Model 2:
+
+- **The copy** (`Machine::copy_from`, `Bus::copy_from`,
+  `pci13::Device::copy_from`): the processor and the timing through
+  their state, RAM by 4 KB page written since the last copy (by either
+  machine: the bus marks its own writes, and the JIT's stores straight
+  to RAM mark a byte a page beside it, `jit::ppc::Plain::dirty`), the
+  3D device's memories by page and its texture sheets by row written
+  since, the 128 KB backup RAM and the 2D device's 1.2 MB whole, and
+  the small devices (SCSI, DMA, EEPROM, the controls, the serial port)
+  by their state. The ROMs (program, data, the model words) are shared
+  (`Arc`), never copied. With `REMODEL_VERIFY_COPY=1` (and in tests)
+  each copy is checked against the save state: the second machine's is
+  then the game's own.
+- **The JIT**: the second machine has its own, beside the game's
+  machine's (`jit::ppc::PpcJit::beside`), and the two share their
+  translations: a block's machine code depends only on where it starts
+  and its instructions, so it is kept once, by those, and each JIT takes
+  the other's translation of the very instructions its own machine has
+  there (and translates only what neither has: the second machine, ahead,
+  mostly meets new code first, and the game's machine then finds it
+  made). Code the second machine wrote that the game's did not (with
+  controls it guessed wrong) is never run on the game's machine, nor the
+  other way round (`run_ahead_never_runs_one_machines_translation_of_the_others_code`).
+  Each keeps its own blocks, pages watched for writes over code, and
+  memory maps (whose entries are places in its own RAM; they are mostly
+  untouched virtual memory, a few hundred KB resident); the copy tells it
+  the segments and TLB may all have changed (`Cpu::retranslated`), and
+  the pages of code it copied over are checked as after a write but not
+  counted towards giving a page up (`PpcJit::copied`: each copy puts back
+  what the second machine wrote over while ahead). The code is freed
+  with the last of the two: a reset drops the second machine's JIT with
+  the old machine, and gets it a new one beside the new machine's.
+- **No sound boards**: the sound and music boards run on their own
+  thread from the game's machine's serial bytes; the board model answers
+  the serial port itself, so the frames ahead need no boards, and their
+  bytes are dropped (`serial.log` off on the second machine).
+- **No per-game lag table yet**: the row offers 0 to 3 for every set,
+  with the Model 2 player's general help and the computer's room
+  ("This computer has time for about N"). Measured with `remodel
+  m3-run-ahead SET --lag SWITCH` (two machines from a frame in play, one
+  with the switch held, the first picture that differs): `vf3a` in a
+  fight shows punch and kick 2 frames after the first frame that reads
+  them, guard and the stick 1, so run-ahead 2 shows a punch 2 frames
+  (33 ms) sooner and 1 the stick's, as on Model 2 (*confirmed* by
+  `--check` below, not by hand on a display).
+- **Photo mode and the lister** take the pictures shown, the second
+  machine's (the pictures it latches go to the lister, and photo
+  history keeps the lister's scenes); the game's own machine latches no
+  pictures while run-ahead is on. Turning it on, off or to another
+  number restarts photo history, as a load does. Save states, quick
+  save and load, Reset game, the operator menu and the report's files
+  are the game's own machine's.
+
+`make m3-run-ahead` (`remodel m3-run-ahead`) runs each set's play-through
+script (`tools/m3-playthrough.sh`) to a frame in play, then 1500 frames
+with run-ahead, checks that every frame shown is the state of a plain run
+that many frames on (where the script holds the controls alike over
+them) and times it, the JIT on, on a 16-core desktop:
+
+| Set | Board | A game frame | The copy (copied a frame) | Run-ahead 1 | Run-ahead 2 | Memory |
+|---|---|---|---|---|---|---|
+| `vf3a` (a fight, from frame 1700) | first | 1.5 ms | 0.13 ms (1.8 MB) | 1.4 ms | 2.7 ms | 53 / 59 MB |
+| `srally2` (a race, from frame 3200) | later | 1.0 ms | 0.11 ms (1.7 MB) | 1.0 ms | 1.8 ms | 62 / 64 MB |
+
+The run-ahead columns are the frames ahead alone, beside the game's own
+frame and the copy; every frame checked was the plain run's (1370 and
+1240 for `vf3a`, 1483 and 1466 for `srally2`). Memory is what the
+process grew by over the 1500 frames with the second machine, 1 and 2
+frames ahead, measured without `--check` (whose plain run is a third
+machine with a JIT of its own, not shared: `make m3-run-ahead`'s line
+says 126 to 135 MB with it). Interpreted (`--no-jit`) it is 27 MB. Of
+the rest, most is code new to both machines in those frames, which the
+game's own JIT would have made anyway (the game's machine alone makes
+about 10 MB of code in them), kept once; the second JIT's own blocks,
+tables and maps are a few MB. Before the two shared their code (each
+translating everything itself) it was 95 to 105 MB without `--check`
+(175 MB with), the worst frame ahead 13 to 20 ms against 4 to 11 now,
+and the first ten frames ahead up to 10 ms (now up to 5.5: what is left
+there is not translating, which the second machine now mostly finds
+done). A whole save state and load instead of the copy would move the
+whole 6.5 MB state each frame. In the player, `vf3a` at `--fast`: 0.08
+ms of copying a frame and 1.0 ms (1) or 1.6 ms (2) of frames ahead,
+beside 2 ms of the game's frame. `daytona2` was not measured (its
+linked cabinet wants setting to stand alone first, which the script's
+`--kept` file does in a play-through, not here).
+
+### The command line
+
+`remodel-play` has one command line for both boards (since 2026-12-20;
+`crates/play/src/args.rs`): every option is read once, by one parser,
+whatever board the game is on, and means the same on both: `--game SET`
+starts a Model 2 game or a Model 3 set alike, and the player's options
+reach either (`--no-jit`, `--no-sound`, `--frames`, `--seconds`,
+`--fast`, `--shot`, `--nav`, `--photo`, the picture styles, `--smooth`,
+`--run-ahead`, `--exact`, `--vrr`, `--overlay`, `--mix`, rumble...).
+`remodel-play --model3 SET [PARENT...]` (`remodel-play-m3`, `make
+m3-play`) is the same command line with a Model 3 set named first and no
+launcher behind it. Before, a Model 3 set had a parser of its own:
+`--game SET` for a Model 3 set dropped the player's options (`make play
+GAME=vf3a JIT=0` ran the JIT) and its `--frames` exited 1 ("no game
+started"); now `--frames N` ends the run at the set's frame N, as on
+Model 2, and the player quits with it.
+
+Options the Model 3 player brought work on both boards where the
+plumbing is there: `--load-state FILE` and `--cheats NAME,..` (with
+`--game`; cheat names are checked against the set's poke table, and not
+with `--record`, `--replay` or link play), `--sound-db N` and `--music-db
+N` (one level of `--mix`), `--scale N` (`--render boardN`) and `--refresh
+HZ`. An option for one board's games only is refused, saying which board
+it is for and why, when `--game` or `--model3` names a set of the other
+(exit 2: `error: --geo is for Model 2 games only, and vf3a is a Model 3
+set: the geometrizer is a Model 2 board's`); with the launcher choosing,
+the player notes them at startup (`note  --geo reach Model 2 games only`).
+`remodel-play --help` lists them, from the tables in `args.rs`
+(`MODEL2_ONLY`, `MODEL3_ONLY`), each with its reason. Model 2 only: link
+and network play, `--scene`, the i960's `--interp`, `--jit-warm` and
+`--no-idle-skip`, `--geo`, the Model 2 renderer's passes (`--temporal`,
+`--shading`, `--depth`, `--materials`, ...), texture packs, `--catalogue`,
+recordings and tours, `--input`, the frame loop's logs
+(`--frame-log`, `--sound-log`), `--no-overlap`,
+`--stress-settings`, `--shot-size`, free play, and `--render` at a share of
+the screen. Model 3 only: `--kept`, `--eeprom`, `--home`, `--keys`,
+`--stats` and `--aspect W:H` beyond 4:3. `--quick-save-at`,
+`--quick-load-at` and `--reset-at` work on both boards (since 2026-12-22:
+the Model 2 frame loop takes them between frames as Model 3's board model
+does; in link play the log gives the combined state hash at the save and
+the load). `REMODEL_M3_ARGS` gives every Model 3 set the player starts more
+options, read by the same parser ("Model 3 sets" in "The launcher").
+
 ### The frame loop
 
 Each redraw the main thread reads the controls, runs the frames that are
@@ -909,6 +1098,71 @@ the missed refreshes' frames too (up to `MAX_CATCH_UP`), so the game
 keeps its speed and the audio its pitch. A gap over 0.1 s is a stall,
 counted as one refresh and left to the audio queue.
 
+A Model 3 set (`m3::Session`, in the same window: `docs/hw/model3.md`, "A
+window to play in") paces the same way with the same code: `pacing::divisor` (the
+follow rule above, for its 60 Hz games as for the Model 2 ones' 57.524),
+`pacing::follow` (variable refresh and exact speed take the clock: its
+menu's Speed and latency tab has Exact arcade speed, the same `exact`
+setting, its help naming the board's 60 frames a second),
+`pacing::refreshes_gone`, `sync::Sync` (the board model's frame time
+against a refresh: too slow, and the clock paces) and the sound itself
+(`sound::Sound`: the sound boards' thread, the audio queue and rate
+control, pausing, levels and save states, since 2026-12-20; only the
+boards' own emulation is each board family's, behind `sound::Board`), so
+on a 59.95 Hz display the game runs 0.08% slow, a frame each refresh, and
+its sound with it. Its board model is a
+thread of its own: the window counts the refreshes at each redraw (a
+redraw every refresh while it follows) and the board model runs a frame
+for each; when the window has counted none for 0.1 s (a hitch, or a
+window the desktop does not draw) the board model goes on by its clock
+until the window counts again. Its `--stats` lines and the end's report
+count the presents repeated and dropped (`pacing::Presents`, from when the
+presents are made) and say which frames the display paced and which the
+clock; `--refresh HZ` gives the display's rate where the window system
+does not (a headless compositor, `tools/headless-sway`).
+
+Two things keep its pictures steady where the Model 2 player draws each
+frame in the redraw that ran it (2026-12-14, after a hand-played Daytona 2
+run still repeated 277 pictures a minute and dropped 218). The surface's
+wait for a texture paces its redraws, as the Model 2 player's does: it no
+longer asks winit to hold each redraw for the compositor's frame callback
+(`pre_present_notify`), which on Wayland left nothing queued ahead, so a
+redraw a few milliseconds late missed its refresh (that run presented 570
+times fewer than the refreshes that went by, and each miss made the next
+redraw owe two frames, whose first picture was replaced unseen). And the
+pictures listed wait in a queue of two (`m3/pictures.rs`), shown oldest
+first, one a refresh (one every other refresh at 120 Hz), where a single
+slot used to keep only the newest: a picture listed a little after the
+redraw it was made for is shown a refresh late rather than its refresh
+repeating the picture before and the next dropping it. On the board's
+clock the newest is shown, as before. The cost is latency: a present
+now waits in the swapchain up to a refresh before it is shown (as the
+Model 2 player's), and a picture that came late keeps the ones after it a
+refresh later until a frame without a picture (or a third in the queue,
+the oldest then dropped) takes the queue back to one. A simulation of
+the pipeline (`m3::pictures::tests`, ten minutes at 59.95 Hz, the
+board model's and the lister's times with Daytona 2's tails, redraws
+that come late and bunch; the screen as Fifo shows the presents) gives,
+before, 1,345 refreshes without a new picture and 1,343 pictures lost
+with the late pictures alone, 2,863 and 2,861 with the late redraws alone
+and 3,925 and 3,923 with both; now 3 to 6 and 0 to 2. A picture reaches
+the screen about 3 refreshes after its frame was due where it took 2 (4
+once one has come late). Waiting in each redraw for its own picture
+instead keeps the 2, but it spends the present queued ahead on the
+picture, and late redraws then lose 850 pictures again, so it is not
+done.
+
+To tell the causes apart, `--stats` lines end with `acquires <8/8-25/>25 ms
+a/b/c` (the intervals between the surface's textures: a refresh's 16.7 ms
+when they come steadily) and `ready p50 x p99 y ms, z over a refresh` (from
+a frame's being due to its picture's being listed); the end's report has
+an `acquires` line (median and p1/p99 interval, how many under 8 and over
+25 ms) and a `ready` line (the same latency, and how many pictures were
+shown a refresh late from the queue), and its `presents` line ends with
+the refreshes that had no new picture (by the presents' times summed, so
+presents that bunch, as queued ones may, do not count as a repeat and a
+drop). Its `ran` line leaves out the time the menu was open.
+
 *Measured (2026-12-10, a private headless sway, `vcop` for 30 s, the game's
 frame counter; no VRR and `adaptive_sync on` alike):* with the display at 60,
 75, 120, 144, 165, 180 and 240 Hz the player ran 1,690 to 1,706 game frames
@@ -916,7 +1170,7 @@ in 30 s and 57.6 a second between a 20 s and a 50 s run (144 Hz): the
 arcade's 57.5. A headless sway gives the player no monitor (`refresh rate
 unknown`), so these runs are all on the clock; the display-following path
 (a monitor reported near 60 or 120 Hz) is covered by `counts_refreshes_gone`
-only. The follow rule is `per_refresh`: 0.95 to 1.1 of 57.524 Hz per frame
+only (`crates/play/src/pacing.rs`). The follow rule is `per_refresh`: 0.95 to 1.1 of 57.524 Hz per frame
 per refresh (54.6 to 63.3 Hz), the same at half rate for 109 to 126.6 Hz; 75,
 90, 100, 144, 165, 180 and 240 Hz are on the clock, so no refresh rate
 gives a pacing double speed (a reported "double speed" at 120 or 144 Hz
@@ -1032,7 +1286,7 @@ targets, for measuring. Photo mode is not changed: it draws a cached
 picture and does no GPU work to keep up. *Unconfirmed:* that this is what the
 reporter on a real display saw.
 
-What it did (60 Hz display, 1280x720 window, RTX 2080 Super, interpreted
+What it did (60 Hz display, 1280x720 window, the development desktop, interpreted
 i960, native geometrizer, coin-start runs, mean of the status lines from
 45 to 66 s, with a build that never drops run-ahead, for measuring; Original is the defaults,
 heavy is `--temporal taa --shading pixel --shading-fine on --bloom 50`):
@@ -1162,7 +1416,9 @@ elsewhere here, "the title bar" means this). The menu and F7 save the
 choice (`overlay`, `overlay_corner` in the settings file; an older file
 without them is Off); `--overlay` is not saved. It is player-wide, not a
 game's setting. It is drawn with the menu's look, translucent, in a top
-corner of the window. There is no gamepad combo: every Select chord is taken
+corner of the window, under the notices; it is hidden only while the menu
+is open (since 2026-12-20 on Model 2 too, where a notice hid it). Both
+boards' players keep it in the same state (`overlay::State`). There is no gamepad combo: every Select chord is taken
 or would collide with a game's buttons.
 
 **Compact** is one line: a dot, `fps / target fps`, speed, mode, present mode
@@ -1182,7 +1438,9 @@ and refresh rate. **Full** adds the rest:
 - **Speed.** That rate over 57.52, the number `--perf-log`'s status line
   calls `% speed` (it averages five seconds, this a moving two).
 - **Mode.** Exact, Smooth (the game follows the display's refresh), or
-  Run-ahead N frames.
+  Run-ahead N frames; "Exact (board slow)" when the game is on its clock
+  only because a frame takes longer than a refresh. One row for both
+  boards (`overlay::mode_text`).
 - **Display.** The present mode (Vsync is the automatic one; Fifo,
   FifoRelaxed, Mailbox, Immediate when set with `--present`) and the
   refresh rate where the system reports one; with variable refresh on,
@@ -1198,6 +1456,8 @@ and refresh rate. **Full** adds the rest:
   redraw that ran nothing on a 60 or 75 Hz display is nothing. Frames a
   network game runs between redraws count as run. Counted from the start of
   the game; time in the menu, the launcher or photo mode is not in either.
+  On a Model 3 set, a frame the game itself drew nothing in is not late:
+  those are counted in a row of their own, "Not drawn by game".
 - **Frame time.** The last 240 redraws with new frames. Stacked bars: host
   time emulating (cyan) and drawing (blue, the draw thread's time before
   its present, of the frame drawn before). Lines: the GPU's time for the
@@ -1243,12 +1503,83 @@ none of them, so it is left out: F7 says so). The code is
 `crates/play/src/overlay.rs`; the percentile, histogram, rate and status
 colour are pure functions with tests.
 
+**For a Model 3 set** (`crates/play/src/m3/perf.rs`)
+the overlay is the same, with the same keys, option and setting (one
+setting for both players), and these differences:
+
+- The target is the board's 60 fps. Mode is the Model 2 game's row:
+  **Smooth** when the board model follows the display a frame a refresh,
+  else **Exact** (the board's clock: variable refresh, exact speed, a
+  display at another rate; "Exact (board slow)" when it is only because
+  the board model takes longer than a refresh), **Run-ahead N** while
+  run-ahead runs, or **Fast** with `--fast`.
+- A sample is a redraw after which the board model had run frames. The
+  board model runs on a thread of its own, so **emulate** is its time on
+  the frames run since the redraw before (from its counters, which the
+  overlay only reads), and **draw** the window's time drawing the redraw
+  before (from its surface texture to its present). The two are not one
+  after the other as Model 2's are; the stacked bar is their sum.
+- Full has a **Lister** row: the lister thread's time making a picture's
+  list of polygons, the mean over about the last second.
+- The GPU's time is the window's frame: the Model 3 renderer's picture,
+  showing it and the menu layer. A picture is drawn once at a scale: a
+  redraw that shows it again (a display faster than 60 Hz, the menu open,
+  a refresh with no new picture) puts the picture already drawn in the
+  window, so its **draw** and GPU time are only that. The timestamps are there when the
+  player's device has them (it opened with the overlay not Off) and the set
+  starts with the overlay on or with `--perf-log`, and are taken only
+  while it is up or the log is on.
+- It is drawn beneath the menu's notices (the F7 notice shows over it) and
+  not while the menu is open. `--shot` writes the window with the overlay
+  when `--overlay` asks for it on the command line (a saved overlay leaves
+  `--shot` the picture alone), so it can be looked at without a window:
+  `PLAY=.../remodel-play-m3 tools/hidden-play 15 vf3a --overlay full
+  --shot out/scratch/overlay.png`.
+
+### Keeping the GPU awake
+
+Every game. A graphics card with little to do lowers its clocks, and
+takes up to a second to raise them again. `vf3d` draws nothing in many frames
+just before a round, so the round's first pictures, its heaviest, met a slow
+card. In play the player therefore gives the card a small picture of its own
+to draw each game frame, which is thrown away (`gpu::warm`,
+`m3::Session::keep_gpu_awake`, `draw::Job::warm`): not in the menu (which redraws every refresh), in
+photo mode, in a preview or with the window out of sight, and only on a
+graphics card of its own, not one in the processor.
+
+*Measured* (RTX 2080 Super, 3440x1440 at 120 Hz on a headless sway, `vf3d`
+with a CRT filter at the board's resolution x2, no anti-aliasing, 42 s runs of
+the same script, the GPU's time a picture over round 1, some 610 pictures):
+
+| A frame | Runs | Over 16.7 ms | Over 8.3 ms | Longest | Mean power |
+|---|---|---|---|---|---|
+| nothing | 3 | 12, 13, 13 | 90 to 96% | 25 to 38 ms | 48 W |
+| 15 times over | 1 | 7 | 66% | 23 ms | 58 W |
+| 25 (`TIMES`) | 3 | 4, 8, 2 | 54 to 62% | 18 to 21 ms | 66 W |
+
+40 and 60 times over did no better in the fight for 80 and 93 W. Work only
+round the frames the game left undrawn did less for the fight, and 150 or 300
+times over there gave one picture of about 100 ms each as it stopped. On a
+desktop with an RTX 2080 Super, holding the card's clocks at 1,500 MHz or more by hand took
+the stutter out of `vf3d`'s fights. `REMODEL_GPU_WARM=N` sets the times over;
+0 turns it off.
+
+Model 2 games, the same display, 30 s of attract mode, the card's clock at
+mean and its power: `vf2` 772 MHz and 38 W without, 967 MHz and 48 W with;
+`daytona` 686 MHz and 37 W without, 990 MHz and 49 W with. Neither way left a
+late picture in `daytona` (four runs each, no other work on the machine), so
+there it is a margin, not a cure. *Not measured:* other cards, Windows.
+
 ### Variable refresh
 
 For a G-Sync, FreeSync or HDMI VRR display. **Off** by default: Settings >
-Display > Variable refresh (saved as `vrr = true` in the settings file, which
+Display > Variable refresh, or Game settings > Speed, where it still goes for
+every game (saved as `vrr = true` in the settings file, which
 an older file without it loads as Off), or `--vrr [on|off]` for one run
-(`--vrr` alone is on; the flag is not saved). It is player-wide.
+(`--vrr` alone is on; the flag is not saved). It is player-wide, and a
+Model 3 set follows it too (the same `--vrr` for one run, "The command line"; its
+menu's Display tab has the same row, the same setting, kept for both boards): the board's 60 Hz clock, each picture presented once, the
+Fifo present mode.
 
 Normally the player presents on every display refresh, repeating a game frame
 when there is no new one (`--perf-log`'s status line counts them: "120 fps (63
@@ -1411,6 +1742,15 @@ picture setting; `emulation` with many blocks translated is code the game
 had not run before. It holds times, frame numbers and what the player was
 doing ("the menu is up"), nothing about the person or the machine.
 
+**A Model 3 set's log** has the same lines from the same code (`perf::PerfLog`), with what its
+threads make different. The board model runs on a thread of its own, so a `slow` line is frames
+that took it longer than 16.7 ms each and delays no redraw by itself: a picture that came late
+shows as `repeated` in the `status` line (every five seconds of play: the speed, the presents, those
+repeated and dropped, the lister's time a picture, the sound). The window draws on the game's
+thread: `surface`, `present` and `drawing` are its own. When the board's clock paces and not the
+display, a redraw is due once a frame of the board, and the wait for it is `waiting for the
+frame`. The JITs' counts are not in it.
+
 ### Rumble
 
 On by default, in the games that have it. The games with a force feedback wheel send
@@ -1494,10 +1834,41 @@ needs the rumble effect (`FF_RUMBLE`) and no other; the `ff` line, and the
 rumble, gain`: of rumble, periodic, constant and gain). Tried with one
 pad, a DualShock 4 on Linux (see docs/force-feedback.md).
 
+**On a Model 3 board.** The same rows, settings (per set under `model3/SET`
+and for all games), `--force-feedback`, `--ff-gain` and `--ff-log FILE` (on
+`remodel-play --model3 SET`, and the player's own in a set started from the
+launcher), log lines, pad (seat 1's, else the one last used) and Test rumble.
+The bytes are those the game writes its drive board at `0xF004_0010`, taken
+from the real board model, never run-ahead's frames ahead: with run-ahead on
+the rumble comes that many frames after the picture, and nothing is felt
+twice. Rumble stops with the menu open, in photo mode and operator mode, on a
+reset or a load, when the pad goes, and as the set is left. Sets decoded
+(docs/force-feedback.md, "Stage 2 on Model 3"):
+
+- `srally2` and `eca` (`ecau`, `ecaj`, `ecap` too): walls and other cars,
+  harder with the blow, and in `srally2` the grass, on the small motor.
+  They come from what the game itself knows of them: the force it sends
+  the wheel has the road's shake in it on every frame and is not played.
+- `dirtdvls`, `harley` (`harleya`, `harleyb`) and `magtruck`: what the
+  buggy, bike or truck hits.
+- `scud` (all five sets), `daytona2` (and `dayto2pe`) and `lemans24`: a
+  vibration held while the game asks (a wall scrape, gravel, grass), and
+  short kicks at hits and slides. A vibration that goes on for over a
+  second drops to 0.6 of its level.
+
+How these feel is a guess: nobody has tried them with a pad yet. Every
+other set has no Rumble tab (the page is Steering and pedals), and with the
+setting on an `ff` line says its commands are not decoded; with `--ff-log`
+the log then has its bytes as they are (`123 raw=1f,93 not decoded`), to
+read them by. A set gets the Rumble tab once it has a protocol
+(`romset::games::m3_force_feedback`; docs/force-feedback.md, "Model 3").
+`remodel m3-boot SET --ff-log FILE` writes the bytes a run sends (docs/usage.md).
+
 ### Wheel force
 
 Experimental: force feedback to a steering wheel, in `indy500` and as previews in `stcc`, `daytona`, `srallyc`,
-`sgt24h` and `overrev` (each turned on by itself, tried by one player on a real wheel), on Linux (with the
+`sgt24h`, `overrev` and, on Model 3, `scud`, `daytona2`, `lemans24`, `srally2`, `dirtdvls` and `eca` (each turned on by
+itself; no real wheel has tried the Model 3 ones), on Linux (with the
 Steam Deck) and Windows, not on macOS. **Barely tried on real wheels: one player's G29 on
 Windows, with earlier versions, and nobody on Linux.** A powered wheel moves hard enough to
 hurt: keep your thumbs outside the spokes, and keep children and pets away from it.
@@ -1606,8 +1977,8 @@ when the setting changes or the game starts (`Renderer::warm`,
 once, side by side, and the rest at the draw after; a draw that needs one
 sooner waits for that build and does not start a second. With a cold
 driver cache `srallyc`'s first lit frame (1363 of the coin-start run)
-took 158 to 525 ms to draw on an Iris Xe and 363 to 449 ms on an RTX
-A2000, and 8 to 41 and 14 to 32 ms with it (four rounds each). There is no pipeline cache file: wgpu
+took 158 to 525 ms to draw on a laptop's integrated GPU and 363 to 449 ms on its
+NVIDIA one, and 8 to 41 and 14 to 32 ms with it (four rounds each). There is no pipeline cache file: wgpu
 offers one only on Vulkan, whose drivers keep their own (a second start
 builds everything in 1 to 7 ms here).
 
@@ -1626,8 +1997,8 @@ frame; see "Drawing a repeat"). The draw times
 are then those of a draw with warm caches on an idle GPU: not what a
 vsynced 4K window pays when the GPU is the slower side.
 
-What it costs (Top Skater in a race, an 1800x1350 window, Ryzen 7 3700X and
-RTX 2080 Super under `REMODEL_PRESENT=immediate`; ms of the draw thread per
+What it costs (Top Skater in a race, an 1800x1350 window, the development
+desktop under `REMODEL_PRESENT=immediate`; ms of the draw thread per
 draw, medians of a minute's `draw phases` lines, the machine shared with
 other work, so a few tenths either way). About 87% of those draws repeat a
 game frame, which is what a window drawing far faster than the game does,
@@ -1752,7 +2123,7 @@ builds, `warm=off` leaves the pipelines to the first draw that needs them
 and `csv=FILE` keeps every frame.
 
 GPU milliseconds a frame, frames 2400 to 3000 of the scripted runs, 1080p,
-Default settings, on a laptop's Intel Iris Xe (a shared machine, whose GPU
+Default settings, on a laptop's integrated GPU (a shared machine, whose GPU
 clock moves with its load: compare the two columns, not the games), before and after the texture filter stopped
 reading each texel's word twice (the same pictures, bit for bit):
 
@@ -1767,11 +2138,11 @@ from 2400): Default 6.1 (720p 3.0, 1440p 10.4, 4K 14.6), 75% internal
 resolution 2.4, 50% 1.6, Sharp 5.3, the former CRT style 8.5, Smooth modern 12 to 14, Comic
 15.5. So on an integrated GPU of this kind Default holds 60 at 1080p, Smooth
 modern and Comic are at the limit, and a lower internal resolution is
-what buys room. An RTX A2000 laptop GPU takes 0.6 ms for Default and 2.0
+what buys room. An NVIDIA laptop GPU takes 0.6 ms for Default and 2.0
 for Smooth modern or Comic. `make perf-check` measures the same on another
 machine (`docs/usage.md`, "Performance check").
 
-The screen filters on an RTX 2080 SUPER, `daytona` frames 2400 to 2700 with
+The screen filters on an NVIDIA desktop GPU, `daytona` frames 2400 to 2700 with
 4x anti-aliasing and mipmaps, each picture drawn 10 times running
 (`draws=10`, so the GPU does not drop its clock between), GPU milliseconds a
 draw, the median of three runs:
@@ -1814,8 +2185,8 @@ frame:
 Drawing is extra, once per shown frame whatever the run-ahead: 2 to 4.6
 ms (Original, the three games) and 8 to 10.5 ms (4 to 8 sample
 anti-aliasing 8, temporal anti-aliasing and fine pixel shading), on the
-same thread as the emulation (a `--run-ahead 0` player run on an RTX
-2080 Super, default window; the figure includes waiting for
+same thread as the emulation (a `--run-ahead 0` player run on an NVIDIA
+desktop GPU, default window; the figure includes waiting for
 the GPU). With the heavy settings `srallyc` needs 7.7 + 8 ms before
 run-ahead adds anything, which is why the player drops run-ahead there.
 (That was before the draw thread: now the drawing runs alongside the
@@ -1968,11 +2339,27 @@ game runs from its first frame, and its sound is as it is (the boards are
 silent until the picture comes, but for a click in a few). A, Start, a click, a
 touch or Enter lifts the cover at once, and that press does not reach the game;
 every other press does. Opening the menu or the operator
-test mode takes the cover away, and it never stays longer than 20 seconds.
+test mode takes the cover away, and it never stays longer than 20 seconds,
+but for a game whose first picture comes later (`getbass` and `bassdx`, at
+some 23 seconds): that one is covered to its picture's time and 5 seconds
+more at most (`starting::limit`, both boards' one rule).
 Settings > System > Launcher > **Start-up screens**: Covered (the default) or
 Shown (`startup = shown` in `play-settings.txt`). Continue and a loaded save
 have no start-up to cover. The frame each game's first picture comes at is in
 `crates/romset/src/games/first_picture.rs`; a network game is not covered.
+
+A Model 3 set starts the same way, by the same code: the cover is the player's
+(`starting`), drawn by `start_cover` over the set's picture with the horizon
+behind it, laid out in the player's egui (whose textures the launcher's picture,
+the set's still where the Showcase shows one, is in) and painted by the set's
+session between its picture and its menu (`m3::Session::redraw`). One rule
+(`starting::wait`) says what each board's start waits for, and one
+(`starting::Lift`, `starting::lifts`) which presses lift it. The one part that
+is the set's own: its session reads its own pads, so it is told whether a start
+is held and tells the player when A or Start lifted it. Every ready set has its
+first picture in the table (2026-12-28); the linked racers' are from a new
+cabinet set to stand alone, as the player sets one. `scud` waits for its
+licence notice at 390, its Japanese versions for their warning at 225.
 
 Leaving a game shrinks its last picture back to where the launcher shows it,
 and "Your place is kept" stands at the header's right to
@@ -2051,8 +2438,10 @@ poster with its title. A tile is never narrower than 110 of the screen's own
 pixels, so that the title can be read: where not every game fits, the Library
 scrolls by rows, the next row's edge in view. Above are the filters
 (All; Recent, once something was played; Racing, Fighting, Shooting and Sports
-for each kind there is a game of; and the board families, where the games span
-two). Under it, the chosen game's name, board, year, kind and versions. The
+for each kind there is a game of). Where the games span two boards, **Filter**
+at the right (View on a pad, F on a keyboard) opens a panel to tick boards in,
+with how many of the games above each has; what is ticked stands beside the
+button, and a click on it, or B with the panel closed, clears it. Under it, the chosen game's name, board, year, kind and versions. The
 first time, before anything has been played, the launcher opens here.
 The filter is the Library's alone: Showcase always has every game. Going to a
 Library that leaves out the game you were on, the next one by title is chosen and
@@ -2210,6 +2599,191 @@ second, it starts in the background and its attract mode plays in the screen,
 in place of the poster, its sound fading in 9 dB under the game's mix (the
 texture is as large as the window holds at 4:3; on the game page it is the
 window's shape at 0.6 of its size). On the game page the same preview, of the chosen version (choosing
+
+**Model 3 sets.** The Model 3 sets in the ROM folder are listed beside the
+Model 2 games as a Model 2 set is: a set whose zip is there (in the folder or
+its `model3/` folder) is listed, and if a chip or the zip of a set it borrows
+from is missing, Play says so (the player checks the set's chips,
+`docs/hw/model3.md`, "The sets and their chips": "add vf3a.zip"); a version
+with no zip of its own is listed when the zips it borrows from hold every chip
+of its list (a merged set), as a Model 2 variant whose ROMs are missing is
+not. Only a set without a zip has zips read for this, and then only their
+lists of files. They are listed a card a title with the other sets as its versions
+(`von2a`, `von2o` and `von254g` under Virtual-On Oratorio Tangram). Their
+names, genres, kinds and versions are a table of their own,
+`crates/romset/src/games/model3.rs` (`romset::catalogue`, the entry the
+launcher lists of either board), from what `docs/games/` says of each; a year
+shows only where the docs have seen it on the title screen (the facts line
+then leaves it out: "Model 3 · Racing"). Their facts name the board, as a
+Model 2 game's do ("Model 3", from `Entry::board_name`); their posters are
+the title's (the fourteen ready titles have their own in `assets/posters/`,
+Default and Three inks, a version wearing its title's; the experimental
+titles the placeholder), and with games of both boards
+the Library has its Filter panel (`library::boards`, by `Entry::family`). A
+linked racer's page has Play together as a Model 2 racer's has (its
+machines on one screen as far as its cabinets can be set up,
+`link::on_screen`). They have the **live preview** a Model 2 game has
+("Live previews", below), by the same rules and the same code
+(`preview.rs`), but for what runs it (`m3/preview.rs`). Settings over the
+launcher shows the chosen set beside its Picture and Screen pages as it
+shows a Model 2 game (since 2026-12-30): its preview held still and silent
+a few frames past its attract frame (the board model told the frame to wait
+at, `m3::Session::preview_hold_at`, where a Model 2 preview's frames are run
+on the main thread), one that has run on started again from its cached
+state, and drawn with the settings every game starts from into the same
+texture (`Play::draw_m3_sample`), whole or, beside Picture style, as the
+style's close-up beside the arcade original (`m3::paint_closeup`: the
+picture as large as fits at `CLOSEUP`'s size, no screen filter, the
+original left of the middle by Compare's wipe). Their **Game
+settings** are the Model 3 player's own pages ("The Model 3 player's
+menu"), opened over the launcher as a Model 2 game's are, in the same sheet
+(its poster, title and facts: `menu::View::set`, the entry of either
+board): Controls (the
+remapping of the manifest that player plays by, `m3::binds::controls_of`,
+and the steering and pedals tuning), Display (the aspect, resolution, CRT
+look and screen rows, the overlay), Picture (its Fine tuning without the
+Materials tab, all of which is the texture pack's, which the Model 3
+renderer has not) and Sound (two levels, or one for a set
+with no music board, which the launcher tells from the set's zips' lists,
+`model3::rom::has_music`) and Speed and latency (Exact arcade speed and
+Run-ahead). They read and write the set's place in the
+settings, `model3/SET/settings.txt` and `controls.txt` (`library::home`,
+`library::bindings`), resolved as that player resolves them
+(`m3::menu::resolve`: the boards' own levels where nothing has set them),
+so what the launcher shows and changes is what the set plays with; a
+version that has no remaps of its own reads those of the set it borrows
+from, as the player does. Play (or a double click) starts the
+chosen set in this window through the same start as a Model 2 game's (the
+press's cover, "Starting ...", grown from the screen, then
+`start_pending` hands the set to `m3::Session`, owned by
+the player while the set runs: "A window to play in" in `docs/hw/model3.md`),
+on the same GPU device, with the same fullscreen, size and monitor, and the
+same gamepads, audio device and memory cap. It plays with the player's own
+command line, as `remodel-play --model3` does ("The command line";
+`args::model3`): the set's borrows (`m3::launch::names`) and the ROM folder
+as `make m3-play` gives them, started from the launcher (its Esc
+menu's way out is then Back to games: "The Model 3 player's menu"), its
+cabinet kept in the data folder's `model3/SET/SET.kept` (`out/model3/` in
+a source tree, as `make m3-play` keeps it; an older player's
+`model3/SET.kept` is moved there the first time the set is played), and
+its home there, `--home model3/SET` (`library::home`: the set's folder
+beside its settings, `model3/SET/`), whose `saves/` holds its quick save
+(`quick.save`), its slots and where it was left (`resume.save`, written
+when the set is left as Model 2's is, `saves::replace_resume`: a run from
+power-on keeps the place it replaced as `before.save`, listed as "Before
+that"). The page's **Saves** list them
+as a Model 2 game's do (`library::saves_of`, either board's), with their
+thumbnails, and a card this build loads starts the set from that state. The quick resume (Y, the pill)
+and the card's "You left off" line take a Model 3 game as they take a
+Model 2 one: the game last played at its latest state, the resume state,
+the quick save or a slot, whichever was written last; the launcher then
+starts the set with `--load-state` and that file, and an
+unreadable or refused state says why in the corner and starts
+from power-on. `--game SET` starts a Model 3 set straight away as it does a
+Model 2 one (a front end's shortcut), Back to games then going to the
+launcher.
+The set is made ready on the event loop's thread when Play is chosen (its
+chips read and checked, its machine powered on), and if that fails (a chip
+missing, a bad set) the launcher says why in a message and stays. Back to
+games (or the end of a scripted run) closes the session: the board model
+keeps where it was and the cabinet, the last picture is kept as the set's
+still, its threads are joined, and its sound, GPU resources and machine are
+dropped before the launcher draws again (the line `model 3       SET: ended
+after N s (M MB resident: H MB heap, S MB shared)` says the process's memory
+then: the heap glibc counts in use, and the part shared with others, where
+the GPU driver keeps a swapchain's images). `make m3-leak-check` starts a
+set from the launcher and ends it again, 16 times in one hidden window, and
+says how much each session added. A Model 3 set's window, as a Model 2
+game's, is not configured again at each image its swapchain fails to give
+(a hidden window gets about one a second): on the NVIDIA driver each
+configure left the old swapchain's images behind (about 25 MB at 1080p), so
+a set used to keep one each time the launcher started it in a hidden
+window, and more the longer it ran there. What the process keeps beyond
+that is glibc's, not the sessions': the heap in use stays level (about 230
+MB with the launcher, from the second session to the 90th), while the
+resident memory climbs for about 30 sessions, by some 150 MB, and then
+stays (2026-12-17, `vf3a`). Each session's threads take glibc's per-thread
+arenas over again, and glibc keeps the free top of such an arena, up to
+64 MB, rather than give it back (`malloc_trim` gives back only the main
+arena's top). A fixed threshold for that (`mallopt`'s `M_MMAP_THRESHOLD`
+at 8 MB, which also fixes the top's at 128 kB) holds it to about 30 MB
+over 60 sessions, but made the photo history's packing a fifth slower;
+the player leaves glibc as it is. A Model 2 game left (Back to games) and
+started again from the launcher shows the same, larger: `topskatr`, 40
+times in one hidden window, took the player from 665 MB to about 1,440 MB
+by the 29th time, then level; with that threshold (`GLIBC_TUNABLES=
+glibc.malloc.mmap_threshold=8388608`) from 550 MB to 810 MB by the 37th,
+still climbing about 6 MB a time (*unconfirmed* what that is; 2026-12-17).
+A board model
+that stops on an error, or panics, ends the game with a message over the
+launcher rather than taking the player down (its thread's panic is caught; a
+panic on the window's thread is not, as for a Model 2 game). Quitting the
+player, a stop signal or closing the window leaves the set as Back to games
+does (its resume state kept). `REMODEL_M3_ARGS` adds options to every
+set the player starts, read by the player's one parser (`REMODEL_M3_ARGS="--frames 600 --stats"`, for a
+scripted run of the launcher, each session ending at its frame 600 and the
+launcher coming back; `tools/hidden-play` passes it on, and the set plays in
+the hidden window). The command line's own `--frames` goes to the set
+`--game` names and ends the player with it.
+The player's own `--nav` script reaches a Model 3 set as it reaches a
+Model 2 game (the menu, the hotkeys and the operator mode, not the game's
+buttons), so one script can go from the launcher into a set, out, and into
+another game. A Model 3 set played is noted in the recently played, so its card
+sorts first; `recomplauncher.json` lists the fourteen ready titles beside
+the Model 2 games.
+
+*Ready and experimental.* By default the launcher lists only the fourteen
+ready Model 3 titles: Virtua Fighter 3 (`vf3a`), Scud
+Race (`scud`), Sega Rally 2 (`srally2`), Daytona USA 2 (`daytona2`), Le Mans
+24 (`lemans24`), Harley-Davidson & L.A. Riders (`harley`) and Virtua Striker 2
+(`vs2`), and since 2026-12-30 Fighting Vipers 2 (`fvipers2`), Sega Bass Fishing (`bass`), The Lost
+World (`lostwsga`), Star Wars Trilogy (`swtrilgy`), Emergency Call Ambulance
+(`eca`), The Ocean Hunter (`oceanhun`) and Ski Champ (`skichamp`); each with
+its versions but those known broken: `srally2p` and
+`srally2pa` (they stop on a message of their own, `docs/games/srally2.md`)
+and `vs298` (its program ROM file is thought a bad dump). Every other Model 3
+set is experimental, listed only with System settings' **Show experimental
+games** on (off by default; `experimental = true` in `play-settings.txt`),
+and then marked "Experimental" in its facts (the Library's line, the
+Showcase and its page) and on its page's About tab. With
+the switch off an experimental set is as if its zip were not there: no card,
+no version, and a recent play of one neither shows under Recent nor brings
+its title's card forward. Which sets are ready is the catalogue's data
+(`crates/romset/src/games/model3.rs`: a title is `READY` or `EXPERIMENTAL`,
+a broken version of a ready title is wrapped in `experimental(...)`), so
+promoting a title is changing that one word.
+
+| | Keyboard | Gamepad | Mouse |
+|---|---|---|---|
+| choose a game, move over the controls | arrows | d-pad, left stick (repeat while held) | click a poster, wheel |
+| open the game's page | Enter, Space | A | click the selected poster |
+| play at once | | | double-click a poster |
+| in the page: choose, back | Enter, Esc, Backspace | A, B | click, the hint bar's Back |
+| saves, Play together, Version (the page at that level) | S, L, V | X, View | |
+| player's settings | Tab | Start (the menu button) | |
+| quick resume | C | Y | the pill |
+| carousel or grid | Q, E, Page Up, Page Down | LB, RB | the switch |
+| previous, next filter (grid) | [ and ] | LT, RT | the chips |
+
+Every control, the top bar's, the page's rows, the chips, the sort and the hint
+bar's entries, is reachable from the d-pad, which moves between them as
+they're laid out; the focus ring (a cyan outline) shows while the pad or the
+keyboard is in use, and the chips show the pad's buttons until the keyboard
+or the mouse is used. Left and right on the carousel's selected poster step
+through the games. F11 toggles fullscreen, as in a
+game. *Unconfirmed:* the gamepad navigation is tested with synthetic events
+only, not yet with a pad.
+
+Everything is drawn in the theme's look (`theme.rs`: Inter and Exo 2) on a
+1280x720 design scaled to the window (and to the display's own scaling), so
+it reads the same at 1080p, a 3440x1440 ultrawide and 4K; no text is under
+14 points at 720p.
+
+**Live previews.** Once a game has been selected in the carousel for half a
+second, it starts in the background and its attract mode plays dimmed behind
+the carousel, in place of the blurred poster, fading in, its sound fading in
+9 dB under the game's mix (the texture is the window's shape at 0.6 of its
+size). On the game page the same preview, of the chosen version (choosing
 another restarts it), plays at full brightness in the page's frame, from
 either view. The Library itself doesn't run it. The preview's picture is
 drawn when its game runs a frame, not on every refresh between them. When
@@ -2221,15 +2795,18 @@ in. The network panel's lobby never rests. With nothing moving but the
 backdrop (the Library, settings over the launcher, a game with no
 preview playing), the launcher redraws 30 times a second rather than at
 every refresh; input brings it back to full rate at once. The preview starts
-from a save state at the manifest's `attract_frame` (the frame `remodel
-shot` takes for the browser's game list), so it's live almost at once:
+from a save state at the set's `attract_frame` (`catalogue::Entry`: a
+Model 2 game's from its manifest, the frame `remodel shot` takes for the
+browser's game list; a Model 3 title's in `games/model3.rs`, chosen from
+pictures of its attract mode, its versions taking it), so it's live almost at once:
 the chips and the state load on a thread of their own, then the machine is
 built and the state loaded on the main thread (about 100 ms, the one
 pause). The state is made the first time a game is previewed, by running
 it headless from power-on to that frame with its sound boards and a fresh
 EEPROM (never the player's), while the poster stays and says how far it has
 got; it's kept as `<data dir>/<set>/preview-native.save` (or
-`preview-chip.save` with the chip geometrizer), in the save state format,
+`preview-chip.save` with the chip geometrizer; a Model 3 set's
+`<data dir>/model3/<set>/preview.save`), in the save state format,
 and made again if it no longer loads. Previews are kept light so the menus
 stay quick, whatever the game's settings: no run-ahead, no smooth motion,
 and the picture at the board's own lines, flat shaded, with no
@@ -2244,6 +2821,30 @@ one preview runs: moving on fades it out over 0.2 s and drops it. A game
 that can't start (chips missing from the ROM folder) keeps its poster and
 says why. The preview never takes input, never saves its EEPROM, and is
 emulated like the game would be (it costs what the game costs).
+
+A Model 3 set's preview follows the same rules through the same jobs,
+slot and fades; what differs is only what runs it, as its game differs
+from a Model 2 one. Its state is made by a board model of its own on the
+job's thread (the PowerPC on the JIT, its sound boards on a thread of
+their own, a new cabinet's EEPROM and backup memory, the linked racers'
+set to stand alone in their test menus as a new cabinet is, all in
+memory: the set's `.kept` file and saves are never read or written). The
+built session is the Model 3 player's own (`m3::Session`, `Args::preview`:
+no resume, history, run-ahead, report, still or cabinet written), its
+board model on its own thread as in a game, so the launcher's thread only
+draws its pictures (flat, at the board's lines, as a Model 2 preview's).
+It ends on a thread of its own too, so moving on never waits for it.
+Measured on a laptop (2026-12-29, the sound off,
+1080p): from the cache, `vf3a` shows 0.98 s after it is selected (the
+half second, the load, 14 ms starting), `scud` 1.0 s, `daytona2` 1.8 s,
+`lemans24` 0.7 s; made the first time, 3.3-5.8 s. Each runs at the
+board's full speed, 1.5-3 ms of the board model a frame; the launcher's
+own work a frame (the preview's managing, drawing and the launcher's
+drawing) is 2-6 ms at the median and under 13 ms at worst after the
+first second, against 4.5-5.7 ms with `daytona`'s Model 2 preview. The
+player holds 0.6-1.6 GB while one runs (`vf3a` the most), as when the
+set is played. Play on a previewed set takes its chips from the preview
+as a Model 2 game's start does (`roms SET: held since the preview`).
 
 **Settings** (the menu button, Tab, on the home screen, or the hint bar's
 **System settings**) open Settings ("Settings and Game settings", below) for
@@ -2264,7 +2865,7 @@ the game's saved memory are kept then too. The browser build has no quit: close 
 Settings come in layers, lowest first, as in the
 browser build: the built-in defaults, the defaults for all games, the
 game's own, then the command line (`--mix`, `--hud`, `--aspect`, `--bezel`,
-`--bezel-wide`, `--bezel-fill`, `--edge-glow`, `--lighting`, `--exact`, `--smooth`, `--run-ahead`, `--aa`, `--render`, `--temporal`, `--stipple`, `--depth`, `--shading`, `--crease`, `--shading-fine`, `--shading-balance`, `--pack`, `--texture-pack`, `--tex-filter`, `--materials`, `--materials-relief`, `--bloom`, `--brightness`, `--gamma`, `--black-level`, `--geo`), which applies to that run only and is
+`--bezel-wide`, `--bezel-fill`, `--edge-glow`, `--lighting`, `--exact`, `--smooth`, `--run-ahead`, `--aa`, `--render`, `--temporal`, `--stipple`, `--depth`, `--shading`, `--crease`, `--shading-fine`, `--shading-balance`, `--pack`, `--texture-pack`, `--tex-filter`, `--materials`, `--materials-relief`, `--bloom`, `--look` (on or off: the Comic look, since 2026-12-17), `--brightness`, `--gamma`, `--black-level`, `--geo`), which applies to that run only and is
 never saved, unless a setting it gave is changed in the launcher or menu
 (that change is then kept as any other). A layer keeps only what it sets. **The settings screen opened from the home screen writes the all-games layer;
 Game settings (the game's page, or the Esc menu in play) writes that game's
@@ -2274,6 +2875,11 @@ that game alone, and to change a default, open Settings from the home
 screen. Files from before (a `scope = game` line, a game file holding a
 value equal to the system's) still load; the first is ignored, the second
 shows as the system's value (a value equal to the system's is not "its own").
+
+The HUD's elements (the cells grouped, words and lines joined, tables,
+the split column, the thirds) are found by the `hud` crate, which both
+boards share; a Model 3 racer's HUD goes by it too (docs/hw/model3.md,
+"Wider pictures").
 
 With the HUD at the edges, 3D parts of the HUD move with it: a game's manifest lists the
 3D windows that hold HUD (`hud_windows`: each polygon moves by its third of the
@@ -2414,7 +3020,9 @@ no part of the HUD moves.
 **Continue.** Leaving a game (quitting, "Back to games", or starting
 another) keeps a resume state, `<data dir>/<set>/saves/resume.save` (the
 F5/F9 save format, sound boards included), unless it was a scripted
-`--input` run. Showcase and the game's page say when you left off
+`--input` run; leaving a Model 3 set keeps its own,
+`model3/<set>/saves/resume.save`, unless it was a `--keys` run or the board
+model stopped. Showcase and the game's page say when you left off
 (and Saves lists it first, "Where you left off"); Y picks the last game played up at its latest state: this one, the quick
 save or a slot, whichever was written last. Play always starts from
 power-on. The state is replaced the next time the game is left. When the
@@ -2540,13 +3148,18 @@ out for the run. A place nobody holds has neutral controls. Scripted runs: `--in
 `--input2`, `--input3` or `--input4` say another for that player.
 
 **Sound.** Each machine's sound board runs on its own thread and its own audio
-stream, mixed by the system. The `link_audio` setting (Game settings, Players;
+stream, mixed by the system (a linked Model 3 set's too: its sound and music
+boards, docs/model3-link.md step 6). The `link_audio` setting (Game settings, Players;
 `--link-audio`): **Player 1 loudest** (the default: P1 full, the others
 at 30%, so a pass is heard and engines are not a wall of sound), **All equal**,
 **Spread** (left to right in player order) and **Player 1 only** (the
 others' sound boards don't run, the cheapest). Changing mode changes
 levels at once and stops boards the new mode leaves out; one it adds is
-there from the next start.
+there from the next start, Reset game included, on both boards (Model 2's
+Reset game in link play is a new session; a Model 3 set's window makes the
+boards again and opens their streams, and its board model puts them in at
+the reset, `m3::Session::reopen_link_sounds`, since 2026-12-22; a
+`--reset-at` reset, which the window doesn't see, leaves them off).
 
 **Menu and states.** The Esc menu pauses every machine. A save, quick or in a
 slot, holds the whole set: every machine's state and sound board, the
@@ -2555,11 +3168,15 @@ carry), as a normal save file whose tail is the other machines' (so
 `remodel link-run --save-at` and the player agree about what the set is);
 loading it resumes the race exactly: the same inputs from there give the same
 combined hash as an unbroken run. Start the game over and Back to games keep the
-player count. A load keeps the session's own hub set-up (the game's link RAM
-geometry, the leaver's ghost: `LinkHub::set_up_as`), which the saved hub
+player count. A linked Model 3 set does the same through the same `LinkSet`
+(docs/model3-link.md, step 6); its saves are in `SET/link/saves-N/`. A load
+keeps the session's own hub set-up (the game's link RAM geometry, the leaver's
+ghost, a Model 3 board's slot order: `LinkHub::set_up_as`), which the saved hub
 state leaves out; before 2026-12-22 a load fell back to the defaults
 (`srallyc`'s geometry), so a linked `sgt24h`, `overrev`, `von`, `stcc` or
-`skisuprg` went on wrongly after a quick load.
+`skisuprg`, and every Model 3 set, went on wrongly after a quick load. The
+menu's Effects and Music levels reach every machine's sound boards
+(`LinkSet::set_mix`, since 2026-12-22; before, player 1's alone).
 
 **Reproducible.** `--frames N` prints each machine's state hash and the
 combined one (an FNV of the machines' hashes and the hub's state), which is
@@ -2593,9 +3210,24 @@ and `make link-net GAME=daytona NET="--host 47890 --nodes 2 --free-play"`
 link-free-play-test` runs a two-node race of each game from start presses
 only, in one process and over loopback.
 
+**A Model 3 set that links** (`scud`, `daytona2`, `srally2`, `harley`,
+`lemans24`, `skichamp`, `spikeout`, `dirtdvls` and their versions) has the row
+**Free play in linked games**: **On** (the default) or **As its Coins
+setting**. On, every linked cabinet is put on #27 of the game's own
+COIN/CREDIT SETTING list as the session starts
+(`romset::games::model3_link::set_free_play`, in the cabinet's file in
+`SET/link/`); off, one left on free play by an earlier session gets the
+player's own cabinet's coin setting back. One game alone is its Coins row's.
+In a network game each player's own choice counts, as each cabinet's settings
+are its own. `--free-play` and `--no-free-play` are the two. *Confirmed (by
+running them, 2027-01-02):* two linked cabinets of each, `scuda` and `harleyb`
+for their titles, start from a start press with no coin, and without free
+play stay in their attract mode (`remodel m3-link-run --free-play`; `make
+m3-link-net-test`, its `free` case).
+
 ### What link play costs
 
-Measured on the development machine (16 threads, RTX 2080 Super; the machine
+Measured on the development desktop (the machine
 was shared with other work, load average 3 to 10, so read the milliseconds as
 within about 1 ms), Sega Rally, JIT, coin-start script into a race, status
 lines of the last 15 seconds of a 4,300 frame run (frames 3,100 on are the
@@ -2618,6 +3250,14 @@ each, so it is the slowest one plus the hub) and the draw thread 4 ms, about
 2.7 times as many draws as the display asks for; the machines' own cost does
 not grow with the player count the way a single thread running them in turn
 would (one machine is about 1.5 ms of a frame; four in turn would be 6).
+Each machine but the session's own has a thread kept for the session
+(`link::Runner`), lent the machine for each frame; until 2026-12-25 a
+thread was made for each frame, and on a CPU with efficiency cores the
+scheduler put most of those there, so the second machine's frames took
+a third longer and the board waited for it (two linked `daytona2`
+machines: docs/hw/model3.md, "Link play"). The end's `link step` line
+says the machines' time and the step's (Model 2); `--stats` says them
+each second (Model 3).
 `--fast` (no drawing; 2,700 frames in the race, two runs each) gave the
 emulation alone, every thread together, at 0.2 to 0.6 CPU cores at 60 Hz
 for 2 to 4 players (a single game 0.3 to 0.4; these differ run to run more
@@ -2726,7 +3366,8 @@ Who plays, whatever the game. The rules are in `crates/play/src/players.rs`
   player, and they stay one until taken out: take them out and have each press
   again, a moment apart, to separate two people.
 - **A lost controller.** When a set or kept player's device goes in play, the
-  game pauses under a box saying whose. If it comes back, the box says so and
+  game pauses under a box saying whose (a Model 2 game or a Model 3 set
+  alike, by one code: `lost.rs`). If it comes back, the box says so and
   the game stays paused until **Resume**. Another controller takes the place by
   its joining press (the two shoulder buttons held, Space for the keyboard, a
   gun's fire button, a wheel's button); a button held as the box closes is not
@@ -2764,6 +3405,10 @@ Who plays, whatever the game. The rules are in `crates/play/src/players.rs`
   a place nobody holds has neutral controls, its machine staying on the grid.
   `--link-keyboard off` keeps the keyboard out for that run. A press during play
   joins nobody: open Players from the menu.
+- **A Model 3 set** asks the same model, through the same code
+  (`players::Players`, `cabinet::player_bindings` for its keys): player N plays
+  the set's player-N controls (its bindings say whose each input is), and with
+  just you every device plays player 1 ("The Model 3 player's menu", Players).
 - **Network play**, recordings and scripts: everything is player 1, or what the
   script says, as before.
 
@@ -3411,7 +4056,11 @@ moves a stick or trigger half way, the sticks and pedals pass to it at once: a p
 on the first pad lets go. Any pad's buttons navigate the menu.
 
 With players set, each player's sticks and pedals are their own device's
-("Players", above), and a short tap is kept for every pad. The
+("Players", above), and a short tap is kept for every pad. A Model 3 set's pads go
+through the same hub, gates and players, by the same code (`m3::Session::pad`,
+`read_pads`). Its board model runs on a thread of its own and reads its inputs
+there, so the player keeps a tap with what it gives the board model
+(`m3::feel::Held::tapped`) and the board model's next read spends it. The
 mouse buttons (a gun's trigger) and the browser's touch controls are read as they are,
 without the short-press latch.
 
@@ -3500,7 +4149,9 @@ A pad has no Service or Test switch, so the player has a mode for it. Start
 it from **Test menu** (Esc menu > Game settings > Cabinet; press it twice), or hold Select and press X twice (the second
 within about 3 seconds of the first). Either **ends the game in progress**:
 the test menu is the cabinet's and the game stops being played. Greyed out
-in a network game and in link play, where Select+X says so.
+in a network game and in link play, where Select+X says so; with two
+players seated (Players) the row and Select+X say it is not started.
+The same rule on both boards (`operator::allowed`).
 
 Operator mode then closes the menu, lets the game run on, taps Test for
 about five frames (which opens the test menu from the attract screens) and
@@ -3525,6 +4176,9 @@ keyboard was used last.) While it is on:
   test menu: B is the way out of the mode, and the test menu's own EXIT the
   way out of the menu.
 - F1 and F2 work all the time, as before.
+
+A Model 3 set has the same mode, from the same row and Select+X, moved
+as the first row of the table below ("The Model 3 player's menu").
 
 How each game's menu is moved, and what changes in operator mode (the data
 is `crates/romset/src/operator.rs`):
@@ -3551,6 +4205,32 @@ still open and the change is lost; the bar says this too. *Confirmed (by
 running it) for `indy500`:* GAME DIFFICULTY HARD was lost from its page and
 from the main test menu, and kept after EXIT.
 
+#### Reset game
+
+**Reset game** (the Esc menu, selected twice within four seconds) powers
+the board off and on, on both boards, as a cabinet's power switch does:
+what outlives it is what the board keeps unpowered. Over a Model 2 game
+(`crates/play/src/power.rs`, since 2026-12-20) the player writes the
+EEPROM and the settings kept outside it (`io-settings.bin`, `sram.bin`) as
+leaving the game does, puts the machine back to the state a machine just
+made from the same ROMs is in, puts what the cabinet kept back into it,
+and sends the sound boards to their state at power-on (the shared sound
+thread's Reset, `sound::Sound::reset`); a Model 3 set's board model does
+the same with its kept file ("The Model 3 player's menu"). The cheats go
+off, the rumble stops, and the toast says "Game reset"; the window, the
+sound device, run-ahead and photo mode's history go on, as over a load.
+Before 2026-12-20 a Model 2 game's Reset game started a new session of
+the game instead. Link play still does (its machines, their own files and
+the hub start again), and a network game refuses it, as before.
+
+A run reset at frame N goes on as one started from what the reset wrote
+(2026-12-20): `doa` with `--input` (so it keeps no backup SRAM), reset at
+frame 2001 of a `--fast` run and then run 6000 frames, ends on state hash
+9e5ffa97266f0dbc, as a fresh `--fast --frames 6000` run from the same
+files does; with run-ahead (1 frame) reset at 1500 and run 4000 frames,
+both end on 73e16add0196dfe6. (The reset came from a hook kept out of the
+tree then; `--reset-at` is the same call now, on both boards.)
+
 #### Factory settings
 
 What the test menu changed is kept, so putting it back by hand means finding
@@ -3567,12 +4247,20 @@ too" shows; select it again within four seconds. The player then:
    backup SRAM with the high scores, for every game), and the
    game's resume states (`saves/resume.save` and `before.save`, with their
    `.played` notes). For link play it also deletes the
-   linked sets' own files (`<set>-linkN/eeprom-I.bin` and their resume state),
-   and it drops the set's line from `play-times.txt`;
+   linked sets' own files (`<set>-linkN/eeprom-I.bin` and their resume state).
+   A Model 3 set's (since 2026-12-20) are its kept file
+   (`model3/<set>/<set>.kept`: the EEPROM, the backup memory and the clock;
+   an older player's `model3/<set>.kept` too) and its resume state
+   (`model3/<set>/saves/resume.save`): `factory::model3_files`. It
+   drops the set's line from `play-times.txt`;
 2. with the game running, **drops the session without saving it** and starts
    the game from power-on, as Start the game over does, so the new session reads no file
    and the game starts from its own defaults (and nothing writes the old
-   settings back). The toast says "Factory settings restored";
+   settings back). Over a Model 3 set the board model deletes the files and
+   powers the board on as a new cabinet between two frames, as its Reset
+   game does but keeping nothing (a linked racer is set to stand alone
+   again, as the first time). The toast says "Factory settings restored"
+   on both boards;
 3. from the launcher, with no game running, only deletes, and says the same.
 
 Kept: the save slots (`saves/quick.save`, `slotN.save`), the game's controls
@@ -3685,10 +4373,12 @@ then turn it out to full deflection over `attack` frames and let it back
 to the centre over `release` (also on the way through to the other side),
 as a hand on a wheel would. A stick or trigger is never ramped: its
 position is the player's. `crates/model2/src/input.rs` (`KeyRamps`) does
-it, for the native player and the browser alike; scripted `--input`
-values are raw and not ramped. `daytona` has one (12 frames out, 6 back:
-`docs/games/daytona.md`, "the handling"); the other games' keys are
-switches.
+it, for the native player and the browser alike, by `KeyRamp::step`;
+scripted `--input` values are raw and not ramped. `daytona` has one (12
+frames out, 6 back: `docs/games/daytona.md`, "the handling"); the other
+Model 2 games' keys are switches. Every Model 3 wheel, dial and pedal
+has one (8 frames each way, stepped by the same `KeyRamp::step`; "The
+Model 3 player's menu").
 
 ### Sticks as levers
 
@@ -4134,6 +4824,18 @@ resumes, and Start resumes from any of its pages. The menu opens on Resume.
   row is hidden: its machines share one window; left out for now).
   A variant of a title (another ROM version) has no cheats: the addresses
   are the title's own program ROM's.
+  A Model 3 set has the same row and page (since 2026-12-18), from its
+  own table (`crates/romset/src/games/pokes/model3/SET.txt`, values
+  big-endian as its PowerPC reads them; `srally2`'s "Time never runs
+  out" so far), held before every frame by the board model
+  (`model3::bus::Bus::apply_holds`, at the start of each frame, run-ahead's
+  too; none in the first ten frames from power-on, the board's start-up,
+  which `lemans24`'s RAM test would fail), off at each start and after Reset game, and marked in its save
+  states as a `cheats` line (format 3; a state made with none is format 2
+  as before: docs/hw/model3.md, "Save states"). Its photo mode's time
+  scrub replays pictures, not frames, so they hold what was played.
+  `--cheats NAME,..` turns them on from the start for a scripted run
+  (`remodel-play-m3`). How Model 3 cheats are found: docs/cheats-model3.md.
 
 <a id="the-settings-screen"></a>
 ### Settings and Game settings
@@ -4145,7 +4847,7 @@ game: it opens from the game's page and from the Esc menu's **Game settings**,
 and what you change there is that game's alone.
 
 Opened from the game's page, Game settings is a page of its own, "Games >
-NAME > Game settings", with Cabinet, Picture and sound, Controls and Players
+NAME > Game settings", with Cabinet, Picture and sound, Speed, Controls and Players
 along the top. Under **Picture and sound** the game runs beside the rows in a
 box of your window's shape, drawn as your screen would show it (picture style,
 light, shape, bezel and filter), so a change shows and sounds at once. A filter
@@ -4197,6 +4899,22 @@ link game the sections that lose some say so. B or Esc goes back one level.
   effects level). The menu reads this from the game's manifest
   (`Game::has_music_board`), and the web settings panel does the same.
   `music_db` is ignored by the other games (issue #6).
+- A Model 3 set's sections (since 2026-12-24, the menu shared with Model 2's)
+  leave out what its board has not got (`menu::Offers`, `m3::menu::offers`,
+  `pages::offered`): Picture's Fine tuning is its renderer's (Render
+  resolution at the window's or the board's ×1 to ×4, edge smoothing,
+  glow, the comic look; no Materials tab, all of it the texture pack's; the screen filter is Style's
+  row, as a Model 2 game's; Tune over the game, the Esc menu's Picture
+  row and the dock's Compare are the shared ones, the dock's cells the
+  rows offered), Screen has HUD position for the sets that have one
+  (`romset`'s `WIDE_HUDS`) and the Bezel rows, Speed has run-ahead, exact speed (its 60 frames a second) and
+  in-between frames whatever the geometrizer, Sound has one Volume row
+  without a music board, Cabinet has the set's own operator settings
+  (`romset::games::opsettings`), the operator menu, Start the game over
+  and Factory settings,
+  and Controls has the named devices', pad, keyboard and shortcuts tabs
+  (a wheel set up for a kind of cabinet is the same on both boards: see
+  [Wheels, pedals and other devices](#wheels)).
 - **System**: the ROM folder (`--rom`, remembered), the texture packs folder
   and the photos folder (from the launcher, not over a game). A opens the
   folder chooser ([below](#choosing-the-rom-folder)); **Use the default**
@@ -4211,7 +4929,11 @@ link game the sections that lose some say so. B or Esc goes back one level.
   GNOME's switch on Linux, Reduce motion on macOS, the client-area animation
   setting on Windows), *Full* or *Reduced* (nothing slides or grows, changes
   fade quickly), saved as `motion = system|full|reduced`, and **Start-up
-  screens**. Then **Report a problem**, the version, and for testing the
+  screens**, and **Show experimental games** (A turns it on or off): the
+  launcher lists the Model 3 games not ready for release too ("Model 3 sets"
+  above). A ROM folder holding only those, with this off, brings up the
+  start page, not an empty launcher: it says how many there are, and its
+  first row, **Show experimental games**, turns this on. Then **Report a problem**, the version, and for testing the
   geometrizer and the catalogue.
 
 **Game settings** stands over the game's picture or page: its poster at the
@@ -4229,6 +4951,8 @@ the game has a use for it:
   the trigger flash (three light-gun games) and the gun border (light-gun
   games); screen shape and bezel; the
   sound levels.
+- **Speed**: Exact arcade speed and In-between frames, for this game, and
+  Variable refresh, which goes for every game.
 - **Controls**: the pages above, for this game, on a sheet as wide as
   Settings' page, for its device picture and meters.
 - **Cheats** (from the Esc menu; not in a network or link game).
@@ -4263,6 +4987,67 @@ the game has a use for it:
   itself (`eeprom.bin.before-cabinet` and the like), and every write is a new
   file renamed into place. `make operator-settings-test` checks them
   against what each game saves.
+
+  **Model 3.** A Model 3 set's Cabinet page is the same page, with the same
+  rules, from either the launcher or the Esc menu over the game. Its record
+  is the settings EEPROM in the cabinet's kept file
+  (`model3/SET/SET.kept`, or the run's `--kept` file): one section of that
+  file is replaced and every other byte, the backup memory and the clock
+  included, stays as it was (`romset::m3kept`). Offsets in its tables are
+  into the 128 bytes as the file holds them, 16-bit words low byte first.
+  The `scud` library's records (Scud Race and the sets built on it) also
+  write the game's own copy of the record in the backup memory. Virtua
+  Fighter 3 keeps its settings in the backup memory alone, and its record
+  is that section of the file (`SettingsStore::Model3Backup`). While the
+  game runs, opening the menu first writes the kept file, so the page shows
+  what the board holds, and a change waits: **Restart the game now** writes
+  it into the file and into the EEPROM the board starts again with, and
+  leaving the game writes it after the board's own last write. Model 2's
+  Restart the game now does the same (until 2026-12-28 it started again
+  from the records it held, so a change waited for the next start). Link
+  play's roles (`m3::linked`) are written by the same reader and writer.
+  Measured: `scud`, `scuda`, `scudj`, `scudplus`, `scudplusa`
+  (difficulty, race length, motor power, attract sound, country, the
+  `scudplus` sets' laps a course) and `srally2`, `srally2x` (difficulty, game mode, default
+  view, speed unit, attract sound, `srally2`'s URL),
+  `daytona2`, `dayto2pe` (difficulty, race length, Power Edition's laps,
+  motor power, vocal, ranking mode, attract sound),
+  `lemans24` (difficulty,
+  default, continue and goal time, special car, motor power, attract
+  sound), `harley`, `harleya` (difficulty, stages, music and
+  engine volume, tournament mode, attract sound), `vf3a`, `vf3`, `vf3c` (rounds, difficulty,
+  energy, ranking, replay cancel, command display, stage select, drink,
+  naked, country, VS finish, attract sound), `vf3tb` (the
+  same but replay cancel and command display, and sound balance, default
+  mode and energy recovery), the nine `vs2`
+  versions (difficulty, match length, V goal and PK for one player and
+  versus, one match mode, virtual time, billboard, attract sound, country
+  where it can change), `spikeout`, `spikeofe` and `oceanhun`
+  (difficulty, `oceanhun`'s controller reaction, attract sound)
+  and `lostwsga`, `lostwsgo` (difficulty, lives, `lostwsga`'s boss
+  action, `lostwsgo`'s country, attract sound), `bass`, `getbass` and
+  `bassdx` (difficulty, `bass`'s and `bassdx`'s game time, continue
+  time and tournament mode, attract sound, country), `eca`, `ecau`,
+  `ecaj` (difficulty, attract sound, mile or meter, game over colour,
+  line and sound, siren volume, steering reaction, gear lever,
+  tournament mode), `ecap` (the same but difficulty and steering reaction) and
+  `fvipers2`, `fvipers2o` (rounds, round time, difficulty and energy for
+  one player and versus, attract sound, survival mode, VS finish, super
+  K.O., bike logo; kept in the backup memory as `vf3a`'s); see each
+  game's page. Every one of them also has its coin page's rows: **Coins**,
+  the test menu's COIN/CREDIT SETTING list (#1 to #26, coins and credits
+  for each chute as the menu shows them, and #27 Free play; `oceanhun`'s
+  and the Bass Fishing sets' 15 for their one chute), and where the page has them **Credits** (to
+  start and to continue; the `vf3` sets one player and versus) and
+  **Coin chutes** (common or individual: the `vs2`, `vf3` and `fvipers2` sets). A
+  Model 2 game keeps its Free play row (Off is its first coin setting)
+  until its own list has been walked; the Model 3 list is in
+  docs/games/scud.md, "The coin pages of the Model 3 tables". A coin
+  setting the test menu's MANUAL SETTING made hides the Coins row. A ranking or tournament mode's own lines (a campaign's
+  schedule, a tournament's dates) stay the test menu's. Not yet:
+  `srally2p` and `srally2pa` (they do not reach the test menu).
+  `make m3-operator-settings-test` checks them against what each set
+  saves.
 
   **Picture styles.** Picture style is *Arcade original*, *Sharp*,
   *Smooth modern* or *Comic*; choosing one
@@ -4395,6 +5180,101 @@ the game has a use for it:
   and its rows are worked out per game, so Enhanced kept for all games is
   each game's own; a file with rows and no preset (from before presets)
   shows as Custom.
+
+  **On a Model 3 board** (since 2026-12-17) the Picture page is the same
+  page, cards, Compare, Screen rows and settings, kept per set under
+  `model3/SET` and over the system's as a Model 2 game's are, so a
+  system-wide style applies to Model 3 sets too (but for its edge
+  smoothing, below). Its renderer
+  (`gpu::m3`, which draws the board's polygon list by the software
+  picture's rules) has edge smoothing, glow and the Comic
+  look (the screen filter is the window's pass, as below) (`gpu::m3::Styles`, given to it from the settings by
+  `m3::picture::Styling`), and Advanced lists those rows alone
+  (`menu::Offers::model3`; the render resolution stays a Display row):
+  - **Edge smoothing** (4× or 8×) is supersampling, not multisampling.
+    The board's see-through polygons are mixed by the shader with a copy
+    of what is behind them, so each mix is the software picture's to the
+    level; a multisampled picture would have to be copied and mixed a
+    sample at a time. The picture is drawn 2 (4×) or 3 (8×: 9 samples)
+    times as large each way, each pixel the mean of its points
+    (`m3_post.wgsl`), and the 2D layer in front is drawn over that at
+    the picture's size, sharp.
+    A deliberate difference (2026-12-17): since that is 4 or 9 times the
+    pixels, where Model 2's multisampling is cheap, a Model 3 set has
+    edge smoothing only where it is set for that set: its own settings
+    (`model3/SET/settings.txt`), its title's while it has none, the
+    Model 3 sets' scope (`scopes/board-model3.txt`), or `--aa`. The
+    system's settings, a system-wide style (every style but Original sets
+    4×) and a cabinet kind's scope (which Model 2 games share) leave it
+    off here; the row shows Off and says
+    why, and choosing it there keeps it as the set's own
+    (`m3::menu::resolve`, `m3::menu::edit`, by where the setting came
+    from). Model 2 games are not changed.
+  - **Glow** is the Model 2 renderer's bloom chain (`gpu::bloom`) over
+    the picture before the 2D layer in front, so the HUD stays sharp.
+    The 2D layer behind is in the picture the polygons are mixed with,
+    so its bright parts glow too, where Model 2's tile layers never do.
+  - **The Comic look**: the bands of light and the halftone dots are
+    worked out in the shader from each point's share of light, and the
+    ink is Model 2's pass (`look.wgsl`) over an ID pass of the polygons
+    (a texture's place in the sheets or a flat colour, and the 1/z). The
+    file is `look.txt` in the set's folder (`model3/SET/`, read again
+    within half a second of an edit), else the built-in Comic look, with
+    the tuning rows over it; there are no per-texture tags (no texture
+    packs here).
+  - **Smooth modern** is Sharp on this board, and its card says so: the
+    board lights each corner itself, so there is no flat lighting to
+    smooth, and the rest it adds on Model 2 is Model 2's.
+  - **Not on this board**: temporal smoothing (it needs each vertex's
+    motion since the frame before, which Model 2's smooth motion poses
+    and the Model 3 lister does not pair up), Lighting and its crease and
+    brightness rows (the board's own lighting is per corner, smooth
+    already; per pixel would need each corner's normal, which the list
+    does not keep), the depth buffer (the Model 3 renderer always draws
+    with depths, as the board does), see-through polygons (Model 2's
+    checkerboard), the texture pack, material maps and texture
+    filtering (no packs for Model 3), in-between frames and the wide
+    screen HUD rows.
+  - **Compare** draws the paused picture again with no styles and no
+    screen filter into a kept picture and copies the part left of the
+    divider over the window's (`m3::paint_window`, with Model 2's
+    `gpu::screen::Screen::wipe`): twice the drawing, while the menu is open.
+  - **Photo mode** draws with the window's styles, without edge
+    smoothing where the photo is drawn at twice its size or more (its
+    supersampling is the better smoothing, as a Model 2 photo leaves out
+    multisampling there). Unlike a Model 2 photo, the Comic look is in
+    it.
+  - None of it reaches the board model: `vf3a` at frame 1200 with a
+    quick save ends on state 7429cf8f52a00752 and sound
+    6ebf2216e533bcb9 with 8× edge smoothing, glow at 100, the Comic look
+    and the CRT look on, as with none (2026-12-17).
+
+  What they cost (2026-12-17; `make m3-boot ... M3_ARGS="--load-state
+  FILE --list-each 3 --styles ..."`: every picture of about 550 frames
+  drawn at 3 times the board's size, 1488x1152, as a window of about
+  that size draws it; an NVIDIA laptop GPU, Vulkan, the machine
+  shared with other work, so a few ms either way; ms to the GPU's end
+  a picture, its median, and what the allocator holds, MB allocated):
+
+  | styles | `vf3a`, a fight on the beach | `daytona2`, the attract race |
+  |---|---|---|
+  | none | 13.8 ms, 42 MB | 11.6 ms, 43 MB |
+  | `aa=4` | 17.0 ms, 127 MB | 15.4 ms, 128 MB |
+  | `aa=8` | 27.7 ms, 258 MB | 29.4 ms, 259 MB |
+  | `bloom=100` | 17.2 ms, 54 MB | 20.0 ms, 55 MB |
+  | `look` | 15.5 ms, 75 MB | 18.7 ms, 76 MB |
+  | `aa=4,bloom=50,look` | 23.3 ms, 250 MB | 24.4 ms, 251 MB |
+
+  The time to the GPU's end includes sending the sheets and waiting for
+  the GPU, so it is the GPU's work, not the drawing thread's (the call
+  itself took 3 to 6 ms for each). Edge smoothing pays for what it
+  draws: 4x is 4 times the pixels, 8x 9 times, each with its depth and
+  the copy of what is behind (about 26 bytes a drawn pixel), so 8x at a
+  4K window would want about 2 GB, and the drawing is capped by the
+  GPU's largest texture. Glow and the look add about 3 and 2 ms and 12
+  and 33 MB at this size. The look's tinted glass in `daytona2` shows
+  the cockpit inked behind it: the ID pass leaves out any point that is
+  not wholly opaque (`fs_id`), so what is behind glass is outlined.
 - **Below full speed** (a game frame taking longer than a refresh, as
   `overrevb`'s interpreted SHARC geometrizer does in races) the player
   doesn't let the game drop to half speed with the refresh rate: it paces
@@ -4525,6 +5405,226 @@ emulation, its state hash and what is drawn are unchanged. A save state
 loaded in the middle is handled (the watch starts from the loaded textures
 and says so; the next sample is taken at once).
 
+### The Model 3 player's menu
+
+A Model 3 set (docs/hw/model3.md, "A window to
+play in"; from the launcher, `--game`, or `remodel-play-m3`) has this menu too: the
+Esc panel and the settings screen of a Model 2 game, drawn by the same code
+(`menu::Menu::ui_with`, `pages/`; since 2026-12-24, with main's settings
+screen) with what it offers (`menu::Offers`, `m3::menu::offers`,
+"The settings screen" above): the Esc panel's Resume, Quick save, Quick load,
+Save slots, Photo mode, Cheats, Picture style, Volume, Settings, Reset game
+(below), Report a problem ("Reporting a problem"), Back to games (from the
+launcher only) and Quit reModel; the settings screen's Picture (its
+renderer's rows: Render resolution at the window's pixels or the board's one
+to four times, edge smoothing, CRT, glow and the comic look; no Texture pack
+tab), Screen (the shape, fullscreen, link play layout, HUD position where the
+set has it, and the Bezel rows),
+Controls (remapping the pad and the keyboard, below, with Steering, Response,
+Rumble, the controller check, `crates/play/src/m3/check.rs`; and named devices, the player's own lent to the session,
+`Session::lend_joy`), Sound (two levels, or one for a set with no music board), Speed and
+input lag (Exact arcade speed, In-between frames and Run-ahead, "Run-ahead on
+Model 3"; the overlay and Variable refresh) and Game (the operator menu,
+Factory settings). The Screen shape is the shared setting (`settings::Aspect`:
+fill the screen from 4:3 to 32:9, 4:3, or 16:9 at most), and `--aspect W:H`
+draws a set that wide on any window while the setting is fill. Esc or
+the pad's Guide, or Start and Select together, opens it; the game waits
+while it is open. F5 and F9
+work with it open, as over a Model 2 game. Its settings
+and remaps are kept as a game's here are, under `model3/SET/` in the data
+folder ("Files"), and the launcher's Game settings for the set are the same
+pages over the same files ("Model 3 sets"); what is player-wide here (fullscreen, the overlay) is
+player-wide for both players. A set whose Model 3 poke table has cheats
+(`vf3a`, `scud`, `srally2`, `daytona2`, `lemans24`, `harley`, `vs2` and
+the versions docs/cheats-model3.md lists) has the **Cheats** row and page too ("Cheats", above).
+
+- **Steering and pedals** (the Controls page's button, or its summary
+  card's Change): the Model 2 player's Steering and rumble page without its
+  Rumble tab (with it, and named so, for a set whose force feedback is
+  decoded: the racers, `srally2`, `srally2x`, the `eca` and `scud` sets,
+  `daytona2`, `dayto2pe` and `lemans24`, "Rumble" above and the parity
+  table below), the same settings with the same meaning (`tuning`, kept per
+  set; System settings' tuning is the default). `crates/play/src/m3/feel.rs`
+  applies them on the board model's thread once an emulated frame, as the
+  Model 2 player steps its steering filter once a frame: a driving game's
+  `wheel` (`daytona2`, `scud`, `srally2`, `lemans24`, `harley`, `dirtdvls`,
+  `eca`) on a stick goes through the steering feel (Direct, Smooth, the
+  default, Arcade or Custom: the response, the smoothing and the turn-in and
+  return rates, `steer::SteerAxis`, the code Model 2's `SteerFilter` uses);
+  any other dial on a stick takes the Sticks tab's response, a pedal (or a
+  dial) on a trigger the Pedals tab's, and neither is ramped: a stick's or a
+  trigger's position is the player's. Keys and buttons turn a wheel, a
+  dial or a pedal out and back by the manifest's `KeyRamp` (8 frames each
+  way, `romset::games::model3_controls::KEY_RAMP`), stepped by the same
+  `KeyRamp::step` the Model 2 player steps `daytona`'s wheel by (since
+  2026-12-20; before, the player's own 0.12 of the travel a frame, about
+  8.3 frames); a gun's aim is unchanged. No Model 3 game's
+  own dead band is known, so the feels' skip over it does nothing yet. F6
+  flips the feel to Direct and back for the run, as on Model 2. Before
+  this, every dial, stick and trigger alike, followed at 0.12 a frame. A
+  `--keys` script leaves the dials to the script, so scripted runs and
+  their hashes are unchanged.
+- **Picture** (since 2026-12-17; before, the Display tab had the CRT and
+  Screen rows alone): the Model 2 player's Picture page, its style
+  cards, Compare, Screen rows and Advanced page, over the same settings
+  kept per set, with the rows this board's renderer has ("Picture
+  styles", "On a Model 3 board"). The screen filter (the Model 2
+  player's Screen filter row and its controls, through the same pass,
+  `gpu::screen`, since the 0.26.0 merge; before, the CRT look) and the
+  Screen rows (**Brightness**, **Gamma**, **Black level**: the formula of
+  `gpu::Quality::screen_adjust`) are a pass of the window's
+  (`crates/play/src/m3/picture.rs`); edge smoothing, glow and the Comic
+  look are drawn with the picture (`gpu::m3::Styles`). Each is used only
+  when set: at the defaults the picture is shown as before. `--aa`,
+  `--bloom`, `--look`, `--shader` (or `--crt`), `--brightness`, `--gamma` and
+  `--black-level` set them for a run.
+- **Save slots**: the Model 2 player's page, the quick save and slots 1 to
+  4, each a state in the set's `saves/` (`quick.save`, `slotN.save`: the
+  quick save's format, sound boards included) with its thumbnail beside it
+  (`slotN.png`, the picture shown when it was saved, without the CRT
+  look, at `saves::THUMB_SIZE`). A slot's Save asks the board model's thread for a
+  state between frames, as F5 does; its Load loads it there and closes the
+  menu. A slot's card says when it was saved, by which reModel and whether
+  this one loads it, from the file's header (`model3::save::info`). F5 and
+  F9 stay the quick save's, and the launcher's Saves list the same files
+  ("Model 3 sets").
+- **Photo mode** (F8, the menu's row, Select+Y; `--photo`,
+  `--photo-history`, `--photo-dir`): the Model 2 player's photo mode, its
+  dock, controls, scripts and files, over the board's picture: a free
+  camera that lists the held scene again from another eye, a time scrub
+  over the last seconds of pictures (a history of the scenes the lister
+  took, not machine states), depth of field, the look, vignette, grain,
+  aberration, letterbox, the HUD (the front tile layer) on or off, photos
+  up to 8K. The board waits while it is open, and the game goes on as it
+  was (`docs/photo-mode.md`, "Model 3": what it lacks beside Model 2).
+  The window's F8 picture before this (a PNG of the window as shown) is
+  gone; the shutter at live with the camera left alone takes the game's
+  picture at the photo's size instead.
+- **Players** (every set, second on the pause panel as over a Model 2
+  game; since the 0.31.0 merge, 2026-12-31): the Model 2 player's Players
+  page and model of who plays (`players::Players`, "Players"), over this
+  menu; the launcher's game page has the same **Players** row for a Model 3
+  set, and Play together on this screen asks who plays as for a Model 2
+  game. Who plays is the same, kept in the same `players.txt` (the player
+  lends its model to the session, `crates/play/src/m3/seated.rs`). A Model 3
+  set's bindings say whose each input is (a pad's buttons are its own
+  player's), so a player is a player number here (and machine N's in link
+  play on one screen). The pads play as on a Model 2 game, by the same code
+  (`Players::plays`, `pads_of`, `in_charge`; "How the game reads the keys
+  and buttons"): just you, every pad plays player 1 together, each through
+  its own gate, and the one used last on purpose gives the sticks and
+  triggers; with players set each player's devices play that player, and a
+  device of nobody's plays nothing. Every pad's Start and Select open the
+  menu and its Select hotkeys work. The mouse and keyboard play their
+  player, its player 2 keys (`start.p2`) staying player 2's and the
+  cabinet's switches (coin, service, test) player 1's; set as nobody's they
+  play nothing (the mouse then aims player 1's gun). The rumble goes to the
+  controller `rumble_for` picks (player 1's with players set, else the one
+  chosen on the page, else the pad in use), a new controller is told of in
+  the corner, and a set starting says who plays it, as over a Model 2 game.
+  A controller lost mid-game pauses the set under the Model 2 player's box
+  ("A lost controller" above), by the same code (`lost::Watch`, since
+  2026-12-31: `m3/seated.rs`): the same words, its first second deaf, the
+  same joining presses, Players opening the page over the pause menu, Play
+  on without the missing player, Resume, a held button kept from the game
+  until let go; no box under the menu, photo mode or the Players page, in a
+  scripted run, a run that ends by itself or the launcher's preview; in a
+  network game every device plays on. Until then it paused under the set's
+  menu, which said who was missing. Until 2026-12-31 the seats
+  (`seats.txt`, no longer read) did this; until 2026-12-20 a second pad
+  played player 2 with the seats as they start, and had no gate.
+- **Reset game** (asked twice, as over a Model 2 game) powers the board
+  off and on between two frames (`crates/play/src/m3/switches.rs`), as
+  the Model 2 player's does (`crates/play/src/power.rs`, "Reset game"): a cabinet's reset is its power switch, and what outlives
+  it is what the board keeps unpowered. The board model's thread writes
+  that (the settings EEPROM, the backup memory, the clock: the set's
+  `.kept` file) as the end of a run does, makes the machine at reset
+  from the same chips, puts it back, and sends the sound boards to their
+  state at power-on; RAM, CPU and the 2D and 3D devices start afresh, and
+  the window's picture goes until the game draws one. So a run reset at
+  frame N goes on as one started from the file the reset wrote: `vf3a`
+  reset at frame 300 (`--reset-at 300 --frames 1200`) and a run from the
+  `.kept` of a 300-frame run (`--frames 1200`) end on the same state and
+  sound hashes, 1fda3c790be2ca8a and 6ebf2216e533bcb9 (2026-12-16). A
+  soft reset of the CPU alone was not chosen: it would keep RAM and the
+  devices as they were, which no cabinet switch does.
+- **Operator menu** (the menu's row or Select+X, each asked twice, as
+  over a Model 2 game: "Operator (test) menu") is the Model 2 player's
+  operator mode, its code and its hint bar (`crate::operator`,
+  `crates/play/src/m3/switches.rs`): the menu closes, the board model
+  holds Test for the first five frames (a frame each, on its own thread),
+  which opens the game's test menu, and the pad's d-pad down and A are
+  Service and Test, kept from the game, until B, Esc, the Esc menu or a
+  reset; F1 and F2 are Service and Test all the time. As over a Model 2
+  game, seated players make no difference: every pad, seated or not, is
+  remapped while it runs (`operator::allowed`, `operator::set_gates`;
+  refused only in link play and network games, since 2026-12-20). A game in its test
+  menu draws it on the 2D layers alone and asks for no 3D picture
+  (`vf3a`: none in it), so once a game has asked for none for four
+  frames (`m3::STILL`) the board model sends the 2D layers alone a frame
+  each and the window shows them over the last 3D picture it had, as
+  the board keeps showing its last picture (*unconfirmed* on a board:
+  the window shows the layers over it; `vf3a`'s test menu covers it).
+  Fewer than four is a game drawing at 30 or 20 frames a second, whose
+  pictures bring the layers. *Confirmed* (2026-12-17, a hidden window,
+  `vf3a`): Select+X twice by `--nav` opens the test menu with the bar
+  over it, and d-pad down moves its arrow (EXIT to CPU MEMORY TEST to
+  VIDEO MEMORY TEST); a plain run still ends on its hashes (frame 1200
+  with a quick save: 7429cf8f52a00752, sound 6ebf2216e533bcb9). and options have, and the Model 3
+player's (2026-12-15):
+
+| Model 2 player | Model 3 player | Why not, where not |
+|---|---|---|
+| Resume, Quick save, Quick load, Quit / Back to games | Has | The same notices (`crate::saves`) at the same levels (`theme::Level`, since 2026-12-20: an empty slot and run-ahead too slow to keep up are warnings, not errors) and refusal of another set's state (`romset::catalogue::another_version`) |
+| Save slots | Has | The same page and files, `model3/SET/saves/` |
+| Photo mode (F8: free camera, time scrub, focus, effects) | Has (most) | Drawn with the window's picture styles; no shading, bloom or depth buffer rows of its own (the Model 2 renderer's), and Save this moment only at live: `docs/photo-mode.md`, "Model 3". `--photo` scripts run by the same runner (`photo::run_script`, since 2026-12-20): in frame order, with `stay=`. A failure returns to the game as on Model 2 (#52, since 2026-12-21): a draw that panics leaves photo mode with "Photo mode failed", a photo too large for the GPU's readback is refused with the reason, the readback is caught (`gpu::try_read_back`), and the picture styles come back whatever happens (`gpu::restoring`) |
+| Cheats | Has (2026-12-18) | The same row, page, save marks, report line and rules, for a set with a Model 3 poke table (every first release candidate's, the versions in docs/cheats-model3.md, "Found so far"). Not in link play on either board (no Cheats row, as one window shows several machines), greyed in a network game |
+| Players (who plays, the pause panel's row, the game page's row) | Has (2026-12-17; the Players model since 2026-12-31) | The same page, model (`players::Players`, `players.txt`) and pad hub (`padhub`), for every set (above): just you, every pad plays player 1, as on Model 2; the start line, new-controller notices, named pads and the rumble controller's choice are the same code, and so is the box over a lost controller (`lost::Watch`: the same pause, answers and joining presses, since 2026-12-31) |
+| Reset game | Has | A power cycle in place keeping what the cabinet keeps, on both boards (above, and "Reset game"; Model 2's since 2026-12-20, before which it started a new session), the sound boards reset by the same sound thread's Reset (`sound::Sound::reset`). In link play on one screen both boards start the session again from power-on, every cabinet from what it keeps (written first) and a new hub, the resume state left alone (Model 3's on its board thread, `m3::switches::restart_link`, since 2026-12-22); refused in a network game with Model 2's words |
+| Save, resume and kept files | Has | One set of slot names (`saves::slot_in`, `resume_in`) and one whole-file write (`saves::write_whole`: beside, then renamed) for every file the player keeps on either board, since 2026-12-20. A Model 3 set keeps its cabinet in its folder (`model3/SET/SET.kept`), its own one file where a Model 2 game has `eeprom.bin` and the rest: the board keeps EEPROM, backup memory and clock as one |
+| Link play | Has (2026-12-21) | The same `LinkSet`, `NetPlay`, launcher Play together and network page for a linked Model 3 racer (`scud`, `daytona2`, `srally2`, `harley`, `lemans24`, `skichamp`, `spikeout`, `dirtdvls` and their versions but `scudj`, which has no link settings, and `srally2x`, which has no race of two; docs/model3-link.md, step 6), each cabinet's role and car number set in its own kept file in `SET/link/`. Every machine's sound, mixed by the same `link_audio` setting and the menu's levels. Since 2026-12-22 as Model 2's in every row: quick save and load, the slots and the resume state hold the whole set (`LinkSet::save`'s tail in the state file's sound part), in the link session's own folder (`SET/link/saves-N/`, as `SET-linkN/saves/`), `--start-from` with `--players`; Reset game and Factory settings restart the session; cheats, photo mode, run-ahead, smooth motion and the operator menu are off as on Model 2; a network game refuses saves, Reset game and Factory settings in Model 2's words |
+| Link play's rows (Players page: layout for two, sound, input delay when hosting) | Has (2027-01-01) | The same rows, for a set that links; no texture pack row |
+| Play time (last played, and for how long) | Has (2027-01-01) | The same file and rule (`playtime`): not while paused, in a preview or in a scripted run |
+| Menu sounds | Has (2027-01-01) | The same sounds, setting and player (`menusound`) |
+| Operator menu | Has | The same operator mode, hint bar and rule (`crate::operator`, below: allowed with players set, refused in link play and network games on either board); F1 and F2 as before |
+| Report a problem | Has (Help) | The same pages and zip, with the set's own files ("Reporting a problem") |
+| Picture page: the styles, Compare, Screen rows, Advanced | Has (2026-12-17) | The same page, cards and settings; Smooth modern is Sharp here (its card says why) |
+| System settings over the game (the pause menu's Settings) | Has (2026-12-30) | The same pages, values and saving as over a Model 2 game: the system's values shown and kept for all games (`keep_system`, `system_view`, `system_choice`, shared with the Model 2 player), then the set's own read again (`m3::menu::keep_system`, `resolve`) and played with at once, a set with a style of its own keeping it. The look, horizon, start-up, menu sounds and motion are kept too; the player takes the session's changes on as it ends (`Ended::settings`, `Settings::take_system`). Its Controls page too (2026-12-31): the player's named devices and profiles are lent to the session with its pads (`Session::lend_joy`, given back in `Ended::joy`), so what it sets up for a kind of cabinet is the player's, and the set plays by it at once (`take_profile`). *Confirmed* (2026-12-30, `vf3a`, headless, `--nav`): Settings opens Picture, Display, Sound and System; Picture style Sharp and Brightness 4 are written to `play-settings.txt` and the game's picture follows at once |
+| Settings' picture of the game beside Picture and Screen, and the style's close-up | Has (2026-12-30) | The same rules and texture slot (`live_slot`, `pages.has_game`, `live`, `wants_picture`, `closeup`, `own_style`): the game drawn for the page alone while it shows the picture, the window cleared under it and no surround (`m3::paint_game`, as Model 2's `draw::Live`), and beside Picture style the close-up at `CLOSEUP`'s size beside the arcade original (`m3::paint_closeup`, through Compare's wipe); not in link play on one screen. *Confirmed* (2026-12-30, `vf3a`, headless, `--nav`): System settings > Picture shows the close-up (Arcade original, then Sharp beside it) on Picture style and "The game as it is now" on the other rows. The launcher's Settings shows a Model 3 set's picture ("Model 3 sets" in "The launcher") |
+| Edge smoothing (MSAA 4x, 8x) | Has (Advanced) | Supersampling, 4 or 9 samples a pixel: the board's see-through polygons are mixed by the shader, which multisampling can't feed. Deliberately only where set for the set (its own settings, its title's, `--aa`), never from the system's settings or style: it is 4 or 9 times the pixels ("On a Model 3 board") |
+| Glow (bloom), Comic look and its tuning rows | Has (Advanced) | Glow takes in the 2D layer behind; the look is `look.txt` in the set's folder or the built-in one, with no per-texture tags |
+| Temporal smoothing, Lighting (smooth, per pixel), depth buffer, see-through polygons, crease and brightness rows | Can't | The Model 2 renderer's: the board lights each corner itself and always draws with depth, and temporal smoothing needs motion vectors per vertex, and the Model 3 lister pairs only placings between frames (smooth motion's), not vertices ("On a Model 3 board") |
+| Texture pack, material maps, texture filtering | Can't | No texture packs for Model 3 sets |
+| Render resolution | Has (Display > Resolution) | The board's multiples or the window's, a Display row as before, not Advanced's |
+| Screen filter (Arcade CRT, Studio CRT, Lines, Game pixels, and their controls) | Has (Picture, Style) | The Model 2 player's filters and pass (`gpu::screen`), over the board's picture (since the 0.26.0 merge; before, the old CRT look) |
+| Tune over the game (the live dock) | Has (since the 0.26.0 merge) | The same dock, Esc Picture row and Compare (the shared `PictureState` wipe, which `m3::paint_window` draws); its cells are the rows this board offers (`pages::offered`): Rendering has Render resolution, Edge smoothing and Bloom |
+| Screen: brightness, gamma, black level | Has (Picture) | |
+| Aspect, fullscreen (F11) | Has | |
+| Bezel: Frame, Edge glow, Frame lighting, Frame fit, Side fill | Has (2026-12-24) | The same rows, settings, `--bezel*`, `--edge-glow` and `--lighting`, frame lookup and surround pass (`surround::session`, `m3::surround`): a set's frames by its own name, its title's, its cabinet kind's and `board-model3` (docs/bezels-reference.md, "Which frame is used"), its lamps and streaks on the set's signal table through the board's signal port (`model3::signals`: the RAM big-endian, the lamps port as register 0x14). Kept apart: the board model reads the signals after each frame for the window (it runs on its own thread), and the built-in strips are Model 2 games' art, so a Model 3 set has none |
+| HUD position on wide screens | Has (Screen, the racers and `fvipers2`) | The same setting, `--hud` and row, and the same code for the elements (the `hud` crate: Model 2's rules, moved there): the 2D HUD is the tile layers in front of the 3D picture, the 3D parts are the views over the scene from the layer `romset`'s `WIDE_HUDS` names (`daytona2`, `scud`, `srally2`, `lemans24`, `fvipers2` with no 3D parts, and their clones; the other titles stay in the middle, each for a reason in its docs: docs/hw/model3.md, "Wider pictures"); only over the race (a fight), line-scrolled banners kept in the middle, and a gauge's marks kept with it (docs/hw/model3.md, "Wider pictures"). Other sets have no row |
+| Performance overlay (F7) and its corner | Has | The same state, F7, setting, sampling and Mode row (`overlay::State`, `overlay::mode_text`, since 2026-12-20); Full adds the lister's time a picture (this board's renderer lists on a thread of its own) |
+| Variable refresh row | Has (Display) | The same row and player-wide setting (`vrr`); the board's clock paces with it on |
+| Exact arcade speed | Has (Speed and latency) | The same row and setting (`exact`): on, the board's own 60 Hz clock paces; off, a frame a display refresh near 60 Hz |
+| Run-ahead | Has (Speed and latency) | The same row, setting (`run_ahead`), help, `--run-ahead N` and 3 s rule; a second board model runs the frames ahead ("Run-ahead on Model 3"). No per-game lag table yet: 0 to 3 for every set |
+| Smooth motion | Has (2026-12-18) | The same row, setting (`smooth`) and `--smooth`; placings matched by the scene's nodes first ("Smooth motion on Model 3") |
+| Sound levels (effects and music, or one) | Has | The same sound code (`sound::Sound`, since 2026-12-20): one sound thread, queue, rate control, pausing and save-state hand-off; the boards' emulation alone is the board's (`sound::Board`) |
+| Controls: remapping, shortcuts tab | Has | The same Shortcuts tab and lists (`menu::controls`, since 2026-12-20); each game's controls and default keys are a romset manifest of the Model 2 form (`romset::games::model3_controls`, since 2026-12-20; before, the player made one from its own tables), every set's defaults pinned (`crates/play/golden/model3-default-controls.txt`), and the remaps' files unchanged. The mouse's bindings stay the player's (`m3::binds::MOUSE`): a Model 3 gun's aim is two dials, not a Model 2 gun's place in the view |
+| Key ramp (keys on a wheel, dial or pedal) | Has | The same `romset::KeyRamp` from the manifest and the same stepping (`KeyRamp::step`, since 2026-12-20). Kept apart: a Model 3 pedal's keys press it in over `model3_controls::KEY_RAMP` (a driving game's pedals are analogs as Model 2's since 2026-12-31, the others still buttons of its manifests), where Model 2's `daytona` puts its pedals down at once |
+| Named devices (wheels, pedals, shifters, sticks by name) | Has (2026-12-31) | One `Joy`, one `devices.txt` and one profile of each kind of cabinet for both boards: the player lends its devices to a Model 3 session with its pads (`Session::lend_joy`, `Ended::joy`), whose pump gives every device's elements to `joy` and keeps named devices out of the pad hub and the menu, as `poll_pads` (`joy::source::pump`, `leave_pads`, `who_pad`, `claims`). A set's bindings have its kind's profile under its own lines (`romset::bindings::kind_of` finds a Model 3 title's kind; `Bindings::with_profile`), and its named devices' elements are inputs of its own (`m3::binds::Input::Joy`), read once a frame as a Model 2 game reads them (`Joy::axis`, `Joy::button`: `PadsRead::joy`), the H gate's buttons and the steps moving the lever (`lever_moved`, "Gear lever" a real gate too). Controls' tuning of a wheel is kept for the kind (`keep_for_kind`). Devices waiting are told of over its menu by the same function (`tell_devices`). Kept apart, for a reason: a Model 3 set's analogs go to its board model's thread (`feel::From::Device`: as they are, never the stick's feel), where Model 2's are written to its machine's ports at once. Checked with a virtual wheel (`make named-device-test`); no real wheel tried |
+| Controller check | Has (Controls) | The same page and counters (`inputcheck`), fed the same way: the session's pad loop gives them every raw event, the keys are the check's while it is up (Esc is Done), and the game's buttons are read through its bindings by `inputcheck::sample`, against a 60 Hz frame |
+| Steering feel, smoothing, rates; steering, stick and pedal response (dead zone, sensitivity, curve) | Has (Steering and pedals) | |
+| F6 steering feel A/B | Has | F6 or Select+B, and the same Feel help |
+| Rumble and force feedback | Has, for the racers (2026-12-19; hits from the games' RAM and wheel force as previews, 2027-01-02) | `srally2`, the four `eca` sets, `dirtdvls`, the `harley` sets, `magtruck`, the five `scud` sets, `daytona2`, `dayto2pe` and `lemans24` decoded, and the fishing rod of `bass`, `getbass` and `bassdx` (2026-12-30, docs/force-feedback.md 9.3), `swtrilgy` and `swtrilgya`'s lever and `oceanhun` and `oceanhuna`'s guns, with the same rumble, settings, Rumble tab and Test rumble as Model 2 ("Rumble", "On a Model 3 board"). Gaps: `lemans24`'s kicks have no side (`scud`'s and `daytona2`'s have, since 2026-12-19); the feel untried with a pad |
+| Command line | Has (2026-12-20) | One parser and help for both boards (`args.rs`, "The command line"): `--game SET` and `--model3 SET` take every shared option; `--load-state`, `--cheats`, `--refresh`, `--sound-db`, `--music-db` and `--scale` came to Model 2 from Model 3. Each board-only option is refused for the other's games with its reason; left on Model 3 alone: `--kept`, `--eeprom`, `--home`, `--keys` (Model 2's script is `--input`), `--stats` and `--aspect W:H`; `--quick-save-at`, `--quick-load-at` and `--reset-at` reach both boards since 2026-12-22 |
+| More: factory settings | Has (2026-12-20) | The same row, help and two presses (`menu`), from the game and the launcher's game settings; the files are the set's kept file and resume state (`factory::model3_files`), and in a game the board is powered on as a new cabinet between frames |
+| More: geometrizer, catalogue, texture filtering | Can't | Model 2 only (the chip geometrizer, texture packs): the More page leaves them out for a Model 3 set (`menu::model2_more_rows`) |
+| Free play row ("Only in linked games") | Has (2027-01-02) | The same setting (`free_play`), as On or As its Coins setting for linked games ("Free play"): one game alone has free play as a choice of its own Coins row (Game settings, Cabinet) |
+| Record and replay (`--record`, `--replay`, `remodel replay`) | Has (2027-01-02) | The same format, recorder and live replay (docs/replay.md, "Model 3 sets"); the gun games too. Not link play, as on Model 2; no menu or settings events in it |
+| Network panel: the badge, the overlay's Network section, a report's `net.txt`, the log's `net` lines | Has (2027-01-02) | The same panel, text and lines (`netplay::NetPlay`, `netverdict`): the session is on the board model's thread, which hands them to the window (`m3::net_tick`). Not seen in a game between two machines yet |
+| Player tags in link play on one screen | Has (2027-01-02) | The same tags (`linktags`); the performance overlay is not shown there on either board |
+| A screen filter too slow for the machine turned off | Has (2027-01-02) | The same rule and words (`tooslow`) |
+| Gamepad shortcuts (Start and Select for the menu; Select with Y, RB, LB, B) | Has | The same code (`padhub`, `pad::Gate`, since 2026-12-20): every pad's own gate; short presses held for the game's next read; the pad in charge of each player gives their sticks (`Players::in_charge`), and the pad in use the menu's stick, the controller check and the Controls page. Select tapped alone is still the coin, at its release. Select+Y opens photo mode; Select+X twice the operator menu (above) |
+
 ## Remapping
 
 **Settings > Controls** has four tabs:
@@ -4649,6 +5749,13 @@ game has a use for it (B comes back):
 The first two have live meters: what the pad sends, and what the game gets
 of it. A wheel's own tuning is on the first tab ([below](#wheels)).
 
+**Aiming Star Wars Trilogy.** A stick, the d-pad or the arrows move its
+sight and it stays where you leave it, and the mouse puts it where the mouse
+is. **Controls**, **Pad**, **Triggers and sticks**, **Stick aim** set to
+**Points** has the sight go back to the middle as you let go, as the
+cabinet's lever does. In the stage select and the duels the stick is always
+the lever (docs/games/swtrilgy.md, "The sight").
+
 **Aiming a gun with a stick.** For a light gun (or a Wii Remote through a
 driver) that shows up as a gamepad and reports where it points as a stick.
 **Controls**, **Pad**, **Triggers and sticks**, **Stick aim** (`stick_aim`):
@@ -4680,7 +5787,8 @@ A crosshair is drawn where a pad's stick aims a gun, once that pad is used:
 a stick pushed (with Points, moved), or its fire or reload pressed. It goes
 when the mouse takes the gun, and after a new game, a reset or a loaded state,
 until the pad is used again. With two players set
-each has one, numbered 1 and 2; Behind Enemy Lines and Gunblade NY draw
+each has one, numbered 1 and 2; Behind Enemy Lines, Gunblade NY and the Model 3
+gun games (The Lost World, The Ocean Hunter, L.A. Machineguns) draw
 their own, so set players' guns get none from the player there. `rchase2`, whose gun is itself a stick, has no such row, and the
 browser build only moves the crosshair.
 
@@ -4699,8 +5807,8 @@ outline stays whatever the colour.
 The mouse's pointer over a gun game is the same crosshair, without a number: in
 the colour of the player the mouse aims for, and hidden with Crosshair off. In
 the menus it is the usual pointer. These settings don't change the crosshairs
-a game draws itself: with players set in Behind Enemy Lines or Gunblade NY
-those are used, the settings say so, and the mouse has the system's crosshair,
+a game draws itself: with players set in Behind Enemy Lines, Gunblade NY or a
+Model 3 gun game those are used, the settings say so, and the mouse has the system's crosshair,
 as it always has in `rchase2`.
 
 What steers is marked in the manifest, not guessed: `AnalogInput::steering`
@@ -4829,8 +5937,8 @@ Custom removes it. The numbers are for a made-up signal and a playtest decides
 the defaults; a Daytona playtest on a DualShock 4 chose Smooth as the default.
 
 **Measuring a pad.** `make stick-log` (or `remodel-play --stick-log FILE`, with
-`--game` for a game) writes one CSV line per game frame while a gamepad is
-used: `frame` and, for each of the four sticks (`lx`, `ly`, `rx`, `ry`), the
+`--game` for a game) writes one CSV line per game frame: `frame` and, while
+a gamepad is used, for each of the four sticks (`lx`, `ly`, `rx`, `ry`), the
 raw reading, the tuned one (the steering tuning on an axis that steers in
 this game, else the stick one) and the smoothed one (empty on an axis that
 doesn't steer). **Hold the stick still for 5 seconds, then steer**, then
@@ -4839,7 +5947,40 @@ deviation of the raw reading while it is near rest (|raw| under 15%) and the
 largest offset from zero seen there, and for a steering stick the rms of the
 smoothed reading at those frames. A pad whose rest sd is under about 0.3%
 doesn't need smoothing; 1% or more is shaky. Nothing is written while the menu
-is open or for keys, and frames are counted from the game's start.
+is open or for keys, and frames are counted from the game's start. Then the
+two triggers' raw readings (`lt_raw`, `rt_raw`), all of the pad's fields
+empty on a line with no pad. Each line ends with what the named devices
+give the game (`steer_dev`, `gas_dev`, `brake_dev`: its steering,
+accelerator and brake from a wheel or pedals, past their calibration and
+the wheel tuning; `buttons_dev`: how many of its buttons a device holds;
+empty where no device is bound, `sticklog::Devices`). A Model 3 set
+(`--model3 SET`) writes the same log, a line a frame of its board model, with
+the smoothed columns empty: its steering is smoothed on the board model's
+thread (`m3::feel`), not where the pads are read. Its device columns are
+what the session hands the board model.
+
+**Checking a pad reaches the game.** `make pad-test` makes a virtual pad
+(`tools/vpad.py`: a DualSense as Linux's driver lists it, on `/dev/uinput`),
+plays `daytona` and `daytona2` unseen (`make hidden-play`'s way) with
+`--stick-log`, and has the pad steer full left and right and press each
+trigger: each game's log must show all four, or it fails. It caught the
+Model 3 player reading the pads' buttons and not their sticks (its events
+taken from gilrs straight, without the player's pump that keeps their
+state). `PAD_GAMES="srallyc m3:srally2"` picks other games. It needs a
+Hyprland desktop and write access to `/dev/uinput`, so it is not part of
+`make check`.
+
+**Checking a wheel reaches the game.** `make named-device-test` is the same for a
+wheel: `tools/vpad.py --wheel` makes a virtual wheel with pedals (a
+steering axis, two pedal axes and twelve buttons, `1209:0001`, the test id
+of pid.codes; no gamepad's buttons, so the player takes it for a named
+device), a fresh data folder gets its `devices.txt` and
+`controls/kind-driving.txt` as its set-up would write them, and `daytona`
+and `daytona2` are played unseen from that one folder. The wheel turns full
+left and right, each pedal is pressed and a button held: each game's
+`--stick-log` device columns must show all of it. One set-up driving both
+boards' racers is the point. `WHEEL_GAMES="srallyc m3:srally2 m3:scud"`
+picks others. Not tried with a real wheel.
 
 Changes apply at once. What is for every game of a kind is kept in that
 kind's file ([below](#wheels)); what is for one game in
@@ -4868,7 +6009,12 @@ middle, or pulling the plug, keeps what was found. A wheel, pedals or stick is
 part of your machine, so its first set-up is for every game of the same kind
 wherever you start it, and the last screen says so. After that, a set-up from
 Game settings is that game's alone. The same is kept in the files described
-below.
+below. Model 3 sets are the same: a kind of cabinet is the same kind on
+either board (Daytona USA 2, Scud Race, Sega Rally 2, Le Mans 24, Dirt
+Devils and Emergency Call Ambulance are driving cabinets, Harley-Davidson a
+handlebar one), so a wheel set up over `daytona` drives `daytona2` too, and
+the other way round. The pause menu's Settings over a Model 3 set have the
+Controls page, and its Game settings set up the set's own.
 
 A controller is either a **gamepad** or a **named device**. A gamepad is one
 with a real pad's layout: the controller library knows it (an SDL mapping),
@@ -4949,7 +6095,7 @@ names that mean the same in all of them:
 
 | File | Names |
 |---|---|
-| `kind-driving.txt` | `steer`, `gas`, `brake`, `shiftup`, `shiftdown`, `gear1` to `gear4`, `neutral`, `nextview`, `view1` to `view4` |
+| `kind-driving.txt` | `steer`, `gas`, `brake`, `shiftup`, `shiftdown`, `gear1` to `gear4`, `neutral`, `nextview`, `view1` to `view4` (a Model 3 racer's Gear up and Gear down are `shiftup` and `shiftdown`; its accelerator `gas`) |
 | `kind-handlebar.txt` | `steer`, `gas`, `brake`, `shiftup`, `shiftdown`, `view1` |
 | `kind-stick-and-buttons.txt` | `up`, `down`, `left`, `right`, `button1` to `button3`; the same with `p2.` before them for player 2 |
 | `kind-twin-stick.txt` | `left.up`, `left.down`, `left.left`, `left.right`, `left.button1`, `left.button2`; the same with `right.` |
@@ -4958,7 +6104,25 @@ names that mean the same in all of them:
 | `kind-ride-on.txt` | none of its own: each of these games is ridden its own way |
 
 All of them have `coin`, `start`, `service` and `test`, and those for two
-players `p2.coin` and `p2.start`. `steer`, `gas`, `brake`, `stickx` and
+players `p2.coin` and `p2.start`. Both boards' games read these files: a
+Model 3 title's kind is its cabinet's, and its controls name the same
+roles (`romset::games::model3_controls`).
+
+On a Model 3 racer a named device plays as on a Model 2 one: the wheel and
+pedals are where they are (past their calibration and the wheel tuning,
+not the steering feel, which is a stick's), and of a wheel and a stick the
+one turned further steers. Its accelerator and brake are analogs on the
+triggers, as `daytona`'s gas and brake (they were buttons before 0.30: a
+line for one in a set's own `controls.txt` still binds what presses it in,
+and is written back as `accelerator+`). `daytona2`, `scud` and `srally2`
+have Gear 1 to Gear 4 and Neutral as well as Gear up and Gear down, for an
+H shifter: a gear's button (or Q, W, E, R and X on the keyboard) puts
+the lever there, and with "Gear lever" set
+to a real gate letting go of it is neutral, as on Model 2. The `eca` sets
+have Gear 1 to Gear 4 and Neutral beside their own Gear up and Gear down
+(since 2026-12-31), for the test menu's GEAR LEVER 4-SPEED: its shift
+buttons stay buttons, as UP/DOWN reads them. None has a key or pad button
+by default. `steer`, `gas`, `brake`, `stickx` and
 `sticky` are written with `.axis`, or with `-` and `+` for what holds them at
 an end. What only one game has is bound in that game's own `controls.txt`.
 
@@ -5231,8 +6395,11 @@ driver, under the user's cache folder).
   from those for all games (and from the scope files below).
 - `scopes/board-<family>.txt`, `scopes/board-<revision>.txt` and
   `scopes/kind-<cabinet>.txt`: settings for every game on a family of
-  boards (`board-model2`), on one revision (`board-model2-original`,
-  `board-model2a`, `board-model2b`, `board-model2c`) or with one kind of
+  boards (`board-model2`, `board-model3`), on one revision
+  (`board-model2-original`, `board-model2a`, `board-model2b`,
+  `board-model2c`; a Model 3 set has no revision scope yet: the board
+  model tells a first board's program from a later board's, but each is
+  more than one revision) or with one kind of
   cabinet (`kind-driving`, `-handlebar`, `-ride-on`, `-gun`, `-twin-stick`,
   `-stick-and-buttons`, `-flight-stick`, `-special`). They are the same
   `key = value` lines as a game's file, with only the keys set there. Controls writes the
@@ -5244,7 +6411,11 @@ driver, under the user's cache folder).
   sets it wins. From widest to most specific: the built-in value, the
   defaults for all games (`play-settings.txt`), the board family, the board
   revision, the cabinet kind, the game's own file, the command line. (A
-  variant with no file of its own reads its parent's, as before.) A scope
+  variant with no file of its own reads its parent's, as before.) A
+  Model 3 set (its own file under `model3/SET`) goes through the same
+  chain: its cabinet kind (a title's versions take the title's, in
+  `romset::games::model3`), then `board-model3`; so `kind-driving.txt`
+  reaches `scud` as it reaches `daytona`. A scope
   file's player-wide keys (the ROM folder, fullscreen, the chosen versions
   and the like) are ignored, as is any key that is not a game setting, with
   a warning. A scope file is read once per run, when a game first needs it
@@ -5263,7 +6434,8 @@ driver, under the user's cache folder).
   ignored with a warning on the terminal (the setting falls back to the
   next layer down, or its default).
 
-  Starting a game prints a `settings` line on the terminal: every game
+  Starting a game (a Model 3 set's too, as `model3/SET`) prints a
+  `settings` line on the terminal: every game
   setting that isn't the built-in default, with where it came from (all
   games, a scope's name such as `kind-driving` or `board-model2a`, this
   game, the command line), and the files read (the scope files only if
@@ -5298,7 +6470,13 @@ driver, under the user's cache folder).
   A watchdog thread looks at the threads that matter twice a second: the
   main thread (window, input, emulation, the launcher's drawing), the draw
   thread, the audio callback, the sound boards' thread, and the two that
-  copy the player's output on to where it was going. Each says what it is
+  copy the player's output on to where it was going; a Model 3 set's
+  board model and its lister (each picture's draw list) run on threads of
+  their own and are watched too (`board`, `lister`), its sound boards'
+  thread and its audio stream as a Model 2 game's are, and its drawing on
+  the main thread is in stages of its own ("model 3: surface acquire", "model
+  3: present"). A thread of a set that has closed is idle ("thread ended"),
+  never a hang, and one that has never run is left out of the line. Each says what it is
   doing (a stage: "emulate", "waiting for the draw thread", "surface
   acquire", "gamepad poll", "present", "save state", and so on) as it goes,
   at no measurable cost. One that is meant to be working and says nothing for 3 s
@@ -5324,8 +6502,9 @@ driver, under the user's cache folder).
   list, no game data beyond what is on those stacks; replaced by the next
   session's; it is written by `MiniDumpWriteDump`, and has not been measured
   yet, expect a few MB at most), and says so in the log. To see the
-  watchdog work, `REMODEL_TEST_HANG=main:5` (or `draw:5`, `audio:5`) makes
-  that thread sleep 5 s once, a few seconds into a game.
+  watchdog work, `REMODEL_TEST_HANG=main:5` (or `draw:5`, `audio:5`, `sound:5`,
+  and a Model 3 set's `board:5` or `lister:5`) makes that thread sleep 5 s
+  once, at its first chance (`main`: a few seconds into a game).
 - `reports/report-GAME-YYYYMMDD-HHMMSS.zip`: what Help > Report a problem saved (above, ["Reporting a problem"](#reporting-a-problem)); never deleted by the player.
 - `play-times.txt`: for each set (so for each version) when it was last
   running and for how many seconds in all: `set last-played seconds`, the
@@ -5341,6 +6520,40 @@ driver, under the user's cache folder).
   ([above](#wheels))
 - `<set>/controls.txt`: the game's remapped controls, only what differs
   from its manifest (above, "Remapping").
+- `model3/<set>/settings.txt` and `model3/<set>/controls.txt`: the same
+  for a Model 3 set, from its Esc menu ("The Model 3 player's
+  menu") or the launcher's Game settings; its kept file is where `--kept`
+  puts it (`model3/<set>/<set>.kept`, as the launcher and `make m3-play`
+  keep it since 2026-12-20, and `remodel-play --model3 <set>` with no
+  `--kept` or `--eeprom` since 2026-12-26: before, it kept none, and a
+  new linked racer was never set to stand alone that way; an older player's `model3/<set>.kept` is moved
+  there the first time the set is played, never over one already there,
+  and used where it is if it can't be moved), and its save states in
+  `model3/<set>/saves/` (`--home`), with the
+  Model 2 player's names: `quick.save`, `slot1.save` ..., `resume.save`,
+  each with its thumbnail (`.png`) beside it (`resume.png`: the last
+  picture of its last session), and `model3/<set>/preview.save`, the
+  launcher's preview state. (A `still.png` an older reModel kept there is
+  no longer read: the launcher plays the set's preview instead. A
+  quick save an older Model 3 player kept as `model3/<set>.save` is moved
+  there the first time.) The kept file (the cabinet's
+  settings, rankings and clock) loads in every later reModel; one that
+  does not read is moved aside to `<set>.kept.unread`, not written over.
+  A state loads only into a reModel of the same machine format, with
+  a message otherwise (docs/hw/model3.md, "What a cabinet keeps" and
+  "Save states").
+- **Which files load in a later reModel.** A game's `settings.txt` and
+  `controls.txt` (Model 2's and Model 3's) are `key = value` lines, and
+  their first line names the set, the format (1) and the reModel that
+  wrote them. Every later reModel reads every earlier one: a key never
+  takes another meaning (an old form is read as it was), one it does not
+  know is passed over, and bytes that are not UTF-8 lose only their own
+  line. They are written beside the file first and renamed over it, so a
+  crash never leaves half a file (`saves::write_whole`, as every file the
+  player keeps on either board: states, thumbnails, EEPROMs, kept files). Golden copies in `crates/play/golden/`
+  (Model 3's settings, and `vf3a`'s and `srally2`'s remaps) must still read
+  as they did. Save states are the exception: they load only into the
+  format they were saved in.
 - `bezels/`: your own bezel frames, `<set>.png`, `kind-driving.webp`,
   `default.png` and so on, each with an optional `.txt` sidecar, and the
   wing, marquee and light mask pictures a sidecar names ([bezels reference](bezels-reference.md)).
@@ -5353,7 +6566,8 @@ driver, under the user's cache folder).
   a format number and the reModel version that wrote them (docs/usage.md,
   "Versions and releases"): a state from a newer format is refused with a
   message in the menu.
-  `resume.save` is the one Continue loads.
+  `resume.save` is the one Continue loads. (A Model 3 set's are in
+  `model3/<set>/saves/`, its own format: above.)
 - `<set>/saves/quick.png`, `slot1.png` ...: the slot's thumbnail, beside its
   state: 224x168 (4:3), drawn from the machine as the state is saved (the
   game's own frame, without bezel or menu, anti-aliased by multisampling
@@ -5363,8 +6577,9 @@ driver, under the user's cache folder).
   and a state without one (saved by an older reModel, or a frame that
   couldn't be drawn) shows "No preview". The slots page reads them when it
   opens. Delete freely.
-- `<set>/preview-native.save` (`-chip` with the chip geometrizer): the
-  launcher's attract mode preview state.
+- `<set>/preview-native.save` (`-chip` with the chip geometrizer;
+  `model3/<set>/preview.save` for a Model 3 set): the launcher's attract
+  mode preview state.
 - `<set>/texpack/`: the game's texture pack, if you make one (PNGs named
   as a dump's).
 - `<set>/jit/hot.txt` (on the JITs, the default; outside a source tree in the
@@ -5377,7 +6592,11 @@ driver, under the user's cache folder).
   sound), for the game's next boot; `make jit-warm GAME=<set>` does the
   same from the command line (docs/jit.md, "Hot-block list" and
   "Pre-flight"). The JIT never makes the game wait: blocks are
-  translated on background threads and interpreted until ready.
+  translated on background threads and interpreted until ready. A
+  Model 3 set keeps the PowerPC JIT's the same way, under the set's
+  name (written on leaving it and every 30 s; `--jit-warm` is the
+  i960's only), so a scene's new code is translated before the game
+  first reaches it from the second session on.
 - Photo mode's photos aren't here: they go to `reModel/<set>/` in your
   pictures folder (`docs/photo-mode.md`; `--photo-dir` puts them
   elsewhere).
@@ -5393,7 +6612,8 @@ it ("A copy to hand out").
   finds sets in it by name and by SHA-1. Nothing is checked on the
   launcher's side, and there are no `dumps`: arcade sets aren't in Redump or
   No-Intro.
-- One tile for each title in `romset`, starting
+- One tile for each title in `romset`, Model 2 and Model 3 (the experimental ones
+  left out; the launcher takes up to 512 in a release), starting
   `remodel-play --rom FOLDER --game ID`; a title's versions stay inside its
   tile (the player's version chooser picks the set). A title whose own set
   isn't in the folder but a version of it is starts that version (the one
@@ -5464,7 +6684,7 @@ changes. GPU memory, threads and open files go up and down without a trend. A ru
 few minutes sees only the rise. daytona was run for 15 minutes only, where its
 growth was still slowing; other games and drivers were not measured.
 
-*Result (2026-12-06, an RTX 2080 SUPER on NVIDIA's Vulkan driver, Hyprland on
+*Result (2026-12-06, an NVIDIA desktop GPU on NVIDIA's Vulkan driver, Hyprland on
 Wayland, the JIT on):* no hang, crash or panic. 40 runs and about 16,000
 changes: 250 ms apart, 60 s each, three seeds of srallyc, daytona, topskatr,
 vf2, vcop2 and lastbrnx (4,000 changes); 50 ms apart, 45 s each, two seeds of

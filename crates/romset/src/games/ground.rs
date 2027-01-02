@@ -14,6 +14,7 @@ pub fn ground(id: &str) -> Option<&'static Ground> {
         "stcc" => Some(&STCC),
         "srallyc" | "srallycb" | "srallyp" => Some(&SRALLYC),
         "waverunr" => Some(&WAVERUNR),
+        "srally2" => Some(&SRALLY2),
         _ => None,
     }
 }
@@ -114,5 +115,21 @@ static SGT24H: Ground = Ground {
     moving: 5,
     fast: 250,
     only_while: ((0x51_1232, 2), 3, 3),
+    covers_uncenter: false,
+};
+
+/// Model 3, big-endian words. A number a wheel, the ones of `SRALLYC`: 0
+/// tarmac, 1 cobbles, 2 sand and gravel, 3 dirt, 11 and 12 snow, which the
+/// stages are made of, and 6 (and 7, its pair) grass. `0x22CF80` is 1 in a
+/// stage.
+static SRALLY2: Ground = Ground {
+    kinds: Kinds::Number,
+    left: &[(0x1b_0c70, 4), (0x1b_0c78, 4)],
+    right: &[(0x1b_0c74, 4), (0x1b_0c7c, 4)],
+    surfaces: &[Surface { name: "grass", bits: 1 << 6 | 1 << 7, level: 1.0 }],
+    speed: Speed::PerSecond(0x22_f3a8),
+    moving: 5,
+    fast: 200,
+    only_while: ((0x22_cf80, 4), 1, 1),
     covers_uncenter: false,
 };

@@ -205,12 +205,43 @@ impl Menu {
         self.system && !self.over_game
     }
 
+    /// The game a report is about, set and title: the Model 2 game being
+    /// played, else the Model 3 set being played (its session fills
+    /// `report::Facts::played`, `m3/report.rs`); None from System settings
+    /// or the launcher.
+    fn report_game(&self, view: &View) -> Option<(String, String)> {
+        if self.no_game() {
+            return None;
+        }
+        if let Some(g) = view.game {
+            return Some((g.id.to_string(), g.title.to_string()));
+        }
+        view.playing?;
+        report::facts().played.as_ref().map(|p| (p.game.clone(), p.title.clone()))
+    }
+
     /// Read the files for step 2 (keeping the ticks of those already there).
     fn enter_items(&mut self, settings: &GameSettings, view: &View) {
         let data = crate::settings::data_dir();
-        let game = if self.no_game() { None } else { view.game.map(|g| (g.id, g.title)) };
+        let owned = self.report_game(view);
+        let game = owned.as_ref().map(|(id, title)| (id.as_str(), title.as_str()));
         let (picture, sound, speed) = summary(settings, view.game);
-        let how = if game.is_some() { format!("picture {picture}, {sound}, speed {speed}") } else { String::new() };
+        // (A Model 3 set has no picture styles.)
+        let how = match (game, view.game) {
+            (Some(_), Some(_)) => format!("picture {picture}, {sound}, speed {speed}"),
+            // A Model 3 set: one level without a music board, and no
+            // smooth motion (off, a frame a display refresh).
+            (Some(_), None) => {
+                let _ = sound;
+                let levels = match self.offers.music {
+                    Some(false) => format!("Volume {}", db_text(settings.sfx_db)),
+                    _ => format!("Effects {}, Music {}", db_text(settings.sfx_db), db_text(settings.music_db)),
+                };
+                let speed = if settings.exact { "Exact speed" } else { "a frame a display refresh" };
+                format!("{levels}, speed {speed}")
+            }
+            (None, _) => String::new(),
+        };
         let redact = Redactor::current();
         let system = report::system_text(game, &how);
         let check = self
@@ -423,8 +454,8 @@ impl Menu {
 
     fn save_report(&mut self, view: &View) {
         let data = crate::settings::data_dir();
-        let game = if self.no_game() { None } else { view.game.map(|g| g.id) };
-        let result = report::save(&data, game, &self.report.items, &self.report.ticked);
+        let game = self.report_game(view).map(|g| g.0);
+        let result = report::save(&data, game.as_deref(), &self.report.items, &self.report.ticked);
         match &result {
             Ok(p) => println!("report        saved {}", Redactor::current().apply(&p.display().to_string())),
             Err(e) => self.error(format!("Could not save the report: {e}")),
@@ -477,7 +508,8 @@ impl Menu {
         rows.push(Row::action("copy", "Copy summary", "", false));
         let url = if self.report.show_url { "Shown" } else { "" };
         rows.push(Row::action("url", "Web address", url, false));
-        let game = if self.no_game() { None } else { view.game.map(|g| g.id) };
+        let owned = self.report_game(view).map(|g| g.0);
+        let game = owned.as_deref();
         let hw = report::facts().hardware();
         let form = [
             format!("Version {}", remodel_version::VERSION),
@@ -509,7 +541,8 @@ impl Menu {
     }
 
     fn saved_event(&mut self, ctx: &egui::Context, event: Event, view: &View) {
-        let game = if self.no_game() { None } else { view.game.map(|g| g.id) };
+        let owned = self.report_game(view).map(|g| g.0);
+        let game = owned.as_deref();
         match event {
             Event::Activate(id) if id == "gh" => {
                 let u = report::issue_url_for(self.report.kind, game);

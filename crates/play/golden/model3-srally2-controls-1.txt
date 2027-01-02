@@ -1,0 +1,4 @@
+# remodel-play controls for model3/srally2 (only changes from its defaults); format 1
+wheel.axis = -LeftStickX
+coin = KeyP Digit1 pad:Select
+start = KeyC Digit5 pad:Start

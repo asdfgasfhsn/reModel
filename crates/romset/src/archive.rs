@@ -14,6 +14,14 @@ pub const EXTENSIONS: &[&str] = &["zip", "7z"];
 #[cfg(target_arch = "wasm32")]
 pub const EXTENSIONS: &[&str] = &["zip"];
 
+/// Where set `set`'s archive is in ROM folder `dir`: `<set>.zip`, else `<set>.7z` (the
+/// order of [`EXTENSIONS`]). Every board's set search goes through this (a Model 2 set's
+/// chips, `Places::open`; a Model 3 set's, `model3::rom::find`, which asks it of each of its
+/// folders), so both find the same files.
+pub fn find(dir: &Path, set: &str) -> Option<std::path::PathBuf> {
+    EXTENSIONS.iter().map(|ext| dir.join(format!("{set}.{ext}"))).find(|p| p.is_file())
+}
+
 pub enum Archive {
     Zip(Zip),
     #[cfg(not(target_arch = "wasm32"))]
@@ -101,5 +109,29 @@ impl Archive {
             #[cfg(not(target_arch = "wasm32"))]
             Archive::SevenZ(s) => s.read(name),
         }
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::find;
+
+    /// A set's archive is `<set>.zip`, else `<set>.7z`, in the folder asked (not below it).
+    #[test]
+    fn a_sets_archive_is_its_zip_else_its_7z() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join(format!("../../out/scratch/archive-find-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        assert_eq!(find(&dir, "a"), None);
+        std::fs::write(dir.join("sub/a.zip"), b"").unwrap();
+        assert_eq!(find(&dir, "a"), None, "not in a folder below");
+        std::fs::write(dir.join("a.7z"), b"").unwrap();
+        assert_eq!(find(&dir, "a"), Some(dir.join("a.7z")));
+        std::fs::write(dir.join("a.zip"), b"").unwrap();
+        assert_eq!(find(&dir, "a"), Some(dir.join("a.zip")));
+        std::fs::create_dir_all(dir.join("b.zip")).unwrap();
+        assert_eq!(find(&dir, "b"), None, "a folder is no archive");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

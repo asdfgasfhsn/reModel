@@ -195,35 +195,7 @@ fn parse(o: &Opts) -> Result<Args, String> {
             "--hash-every" => a.hash_every = num(next(&mut i, f)?)?,
             "--ram-trace" => a.ram_trace = true,
             "--realtime" => a.realtime = true,
-            "--faults" => {
-                let (starve, corrupt) = (a.faults.starve, a.faults.corrupt_frame);
-                a.faults = Faults::parse_checked(&next(&mut i, f)?).map_err(|e| format!("--faults: {}", e.1))?;
-                (a.faults.starve, a.faults.corrupt_frame) = (starve, corrupt);
-            }
-            "--latency" => {
-                a.faults.latency_ms = flt(next(&mut i, f)?)?;
-                a.flag_shapes = true;
-            }
-            "--jitter" => {
-                a.faults.jitter_ms = flt(next(&mut i, f)?)?;
-                a.flag_shapes = true;
-            }
-            "--loss" => {
-                a.faults.loss_pct = flt(next(&mut i, f)?)?;
-                a.flag_shapes = true;
-            }
-            "--dup" => {
-                a.faults.dup_pct = flt(next(&mut i, f)?)?;
-                a.flag_shapes = true;
-            }
-            "--seed" => a.faults.seed = num(next(&mut i, f)?)?,
-            "--starve" => {
-                let v = next(&mut i, f)?;
-                let p: Vec<u64> = v.split(':').filter_map(|x| x.parse().ok()).collect();
-                let [h, fr] = p[..] else { return Err("--starve wants HOST:FRAME".into()) };
-                a.faults.starve = Some((h as usize, fr));
-            }
-            "--corrupt-rx-at" => a.faults.corrupt_frame = num(next(&mut i, f)?)?,
+            _ if fault_option(f, &mut || next(&mut i, f), &mut a.faults, &mut a.flag_shapes)? => {}
             "--tamper-byte" => {
                 let v = next(&mut i, f)?;
                 let p: Vec<u32> = v.split(':').filter_map(parse_num).collect();
@@ -250,6 +222,47 @@ fn parse(o: &Opts) -> Result<Args, String> {
         return Err("--nodes: 2 to 8".into());
     }
     Ok(a)
+}
+
+/// A fault injection option (`--faults SPEC` through `linknet::Faults`, `--latency`,
+/// `--jitter`, `--loss`, `--dup`, `--seed`, `--starve H:F`, `--corrupt-rx-at F`) into `faults`,
+/// its value from `value`: whether `f` was one. `shapes` is set by the four flags that change the
+/// base conditions (which `--faults`' phases replace). `m3-link-net` takes the same.
+pub(super) fn fault_option(
+    f: &str,
+    value: &mut dyn FnMut() -> Result<String, String>,
+    faults: &mut Faults,
+    shapes: &mut bool,
+) -> Result<bool, String> {
+    let num = |s: String| s.parse::<u64>().map_err(|_| format!("{f} wants a number"));
+    let flt = |s: String| s.parse::<f32>().ok().filter(|n| n.is_finite()).ok_or_else(|| format!("{f} wants a number"));
+    match f {
+        "--faults" => {
+            let (starve, corrupt) = (faults.starve, faults.corrupt_frame);
+            *faults = Faults::parse_checked(&value()?).map_err(|e| format!("--faults: {}", e.1))?;
+            (faults.starve, faults.corrupt_frame) = (starve, corrupt);
+        }
+        "--latency" | "--jitter" | "--loss" | "--dup" => {
+            let v = flt(value()?)?;
+            *match f {
+                "--latency" => &mut faults.latency_ms,
+                "--jitter" => &mut faults.jitter_ms,
+                "--loss" => &mut faults.loss_pct,
+                _ => &mut faults.dup_pct,
+            } = v;
+            *shapes = true;
+        }
+        "--seed" => faults.seed = num(value()?)?,
+        "--starve" => {
+            let v = value()?;
+            let p: Vec<u64> = v.split(':').filter_map(|x| x.parse().ok()).collect();
+            let [h, fr] = p[..] else { return Err("--starve wants HOST:FRAME".into()) };
+            faults.starve = Some((h as usize, fr));
+        }
+        "--corrupt-rx-at" => faults.corrupt_frame = num(value()?)?,
+        _ => return Ok(false),
+    }
+    Ok(true)
 }
 
 pub fn run(o: &Opts, roms: &RomSet) -> ExitCode {
@@ -333,30 +346,77 @@ fn go(o: &Opts, roms: &RomSet, a: &Args) -> Result<ExitCode, String> {
         linknet::settings_hash(play, p.base.as_deref(), p.hosts[h].nodes[0] as usize, p.nodes(), &[])
     };
 
-    // Setup: the lobby, the agreement, the start.
-    let (sess, params) = if let Some(port) = a.host {
-        let ip: std::net::IpAddr = a.bind.parse().map_err(|_| format!("--bind {}: not an address", a.bind))?;
+    let extra: Vec<(usize, u8)> = a.tamper.into_iter().collect();
+    // This host's settings from the master's, as they will be run (with any test tampering), and their hash.
+    let own_hash = |p: &linknet::Params, h: usize| {
+        linknet::settings_hash(play, p.base.as_deref(), p.hosts[h].nodes[0] as usize, p.nodes(), &extra)
+    };
+    let lobby = Lobby {
+        tag: "link-net",
+        game: roms.game.id,
+        host: a.host,
+        join: a.join.as_deref(),
+        bind: &a.bind,
+        mdns: !a.no_mdns,
+        nodes: a.nodes,
+        delay: a.delay,
+        auto: a.auto,
+        profile: a.profile,
+        lobby_wait: a.lobby_wait,
+    };
+    let (sess, params) = connect(cfg, &lobby, base_file, &hash_for, &own_hash)?;
+    run_session(o, roms, a, play, sess, params, &frames_dir)
+}
+
+/// How a session is set up: hosted on `host`'s port (waiting for `nodes` players) or joined at
+/// `join`; the rest is the host's.
+pub(super) struct Lobby<'a> {
+    /// The command's name, for its log lines.
+    pub tag: &'a str,
+    pub game: &'a str,
+    pub host: Option<u16>,
+    pub join: Option<&'a str>,
+    pub bind: &'a str,
+    /// Advertise the hosted session on mDNS.
+    pub mdns: bool,
+    pub nodes: usize,
+    pub delay: Option<usize>,
+    pub auto: Option<(usize, usize)>,
+    pub profile: linknet::Profile,
+    pub lobby_wait: f32,
+}
+
+/// The setup: the lobby, the agreement on the settings (`host_hash`: what the host expects of
+/// host H's settings; `own_hash`: this host's own, as it will run them), the start.
+pub(super) fn connect(
+    cfg: Config,
+    l: &Lobby,
+    base_file: Option<Vec<u8>>,
+    host_hash: &dyn Fn(&linknet::Params, usize) -> u64,
+    own_hash: &dyn Fn(&linknet::Params, usize) -> u64,
+) -> Result<(linknet::Session, linknet::Params), String> {
+    let tag = format!("{:<13}", l.tag);
+    if let Some(port) = l.host {
+        let ip: std::net::IpAddr = l.bind.parse().map_err(|_| format!("--bind {}: not an address", l.bind))?;
         let mut host =
             Host::bind(cfg, SocketAddr::new(ip, port)).map_err(|e| format!("cannot listen on {ip}:{port}: {e}"))?;
-        if !a.no_mdns {
+        if l.mdns {
             match host.advertise() {
-                Ok(()) => println!(
-                    "link-net      advertising {} on mDNS (port {})",
-                    linknet::mdns::SERVICE,
-                    host.local_addr().port()
-                ),
-                Err(e) => println!("link-net      mDNS unavailable ({e}): hosts find this one by broadcast only"),
+                Ok(()) => {
+                    println!("{tag} advertising {} on mDNS (port {})", linknet::mdns::SERVICE, host.local_addr().port())
+                }
+                Err(e) => println!("{tag} mDNS unavailable ({e}): hosts find this one by broadcast only"),
             }
         }
         let lan = linknet::lan_address().map(|i| i.to_string()).unwrap_or_else(|| "this machine's address".into());
         println!(
-            "link-net      hosting {} on {} (join with --join {lan}:{})",
-            roms.game.id,
+            "{tag} hosting {} on {} (join with --join {lan}:{})",
+            l.game,
             host.local_addr(),
             host.local_addr().port()
         );
-        host.set_auto_delay(a.auto);
-        host.set_delay_profile(a.profile);
+        host.set_auto_delay(l.auto);
+        host.set_delay_profile(l.profile);
         let t = Instant::now();
         let mut full_at: Option<Instant> = None;
         let mut started = false;
@@ -364,34 +424,31 @@ fn go(o: &Opts, roms: &RomSet, a: &Args) -> Result<ExitCode, String> {
         loop {
             if host.names() != lobby_names {
                 lobby_names = host.names();
-                println!("link-net      lobby: {}", lobby_names.join(", "));
+                println!("{tag} lobby: {}", lobby_names.join(", "));
             }
-            if !started && host.players() >= a.nodes {
+            if !started && host.players() >= l.nodes {
                 // Let the round trips settle for a moment.
                 let at = *full_at.get_or_insert_with(Instant::now);
-                if at.elapsed() > Duration::from_millis(1200) || a.delay.is_some() {
+                if at.elapsed() > Duration::from_millis(1200) || l.delay.is_some() {
                     for (n, r) in host.joiners() {
-                        println!(
-                            "link-net      player {n}: round trip {} ms",
-                            r.map_or("?".into(), |r| format!("{r:.2}"))
-                        );
+                        println!("{tag} player {n}: round trip {} ms", r.map_or("?".into(), |r| format!("{r:.2}")));
                     }
-                    host.start(a.delay, base_file.clone(), &hash_for)?;
+                    host.start(l.delay, base_file.clone(), host_hash)?;
                     started = true;
                 }
             }
             match host.poll() {
-                HostStatus::Ready(s, p) => break (*s, p),
+                HostStatus::Ready(s, p) => return Ok((*s, p)),
                 HostStatus::Failed(e) => return Err(e),
                 _ => {}
             }
-            if !started && t.elapsed().as_secs_f32() > a.lobby_wait {
-                return Err(format!("only {} of {} players joined in {} s", host.players(), a.nodes, a.lobby_wait));
+            if !started && t.elapsed().as_secs_f32() > l.lobby_wait {
+                return Err(format!("only {} of {} players joined in {} s", host.players(), l.nodes, l.lobby_wait));
             }
             std::thread::sleep(Duration::from_millis(2));
         }
     } else {
-        let target = a.join.as_deref().unwrap();
+        let target = l.join.ok_or("give --host or --join")?;
         let addr = target
             .to_socket_addrs()
             .map_err(|e| format!("--join {target}: {e}"))?
@@ -401,19 +458,15 @@ fn go(o: &Opts, roms: &RomSet, a: &Args) -> Result<ExitCode, String> {
         loop {
             match join.poll() {
                 JoinStatus::Params(p) => {
-                    // This host's settings from the master's, as they will be run (with any test tampering), and their hash.
-                    let node = p.hosts[join.index()].nodes[0] as usize;
-                    let extra: Vec<(usize, u8)> = a.tamper.into_iter().collect();
-                    join.accept(linknet::settings_hash(play, p.base.as_deref(), node, p.nodes(), &extra));
+                    join.accept(own_hash(&p, join.index()));
                 }
-                JoinStatus::Ready(s, p) => break (*s, p),
+                JoinStatus::Ready(s, p) => return Ok((*s, p)),
                 JoinStatus::Failed(e) => return Err(e),
                 _ => {}
             }
             std::thread::sleep(Duration::from_millis(2));
         }
-    };
-    run_session(o, roms, a, play, sess, params, &frames_dir)
+    }
 }
 
 fn run_session(
@@ -505,52 +558,13 @@ fn run_session(
     shot(std::slice::from_mut(&mut m), &frames_dir.join("final.png"));
     m.bus.geo.sync();
     println!("node {node}        state hash {:016x} ({} frames, ip {:#x})", m.bus.state_hash(), m.frames, m.cpu.ip);
-    let (st, ss) = (&net.stalls, &net.sess.stats);
     let secs = started.elapsed().as_secs_f64();
-    let rtt = net.sess.worst_rtt().map_or("?".to_string(), |r| format!("{r:.2} ms"));
-    println!(
-        "link-net      stalls {} of {} boundaries ({:.1} ms in all, longest {:.1} ms), round trip {rtt}",
-        st.stalls,
-        st.boundaries,
-        st.stall_time.as_secs_f64() * 1000.0,
-        st.longest.as_secs_f64() * 1000.0
-    );
-    if !st.start_wait.is_zero() {
-        println!(
-            "link-net      start wait {:.1} s (the others' game loading; not in the stall counts)",
-            st.start_wait.as_secs_f64()
-        );
-    }
-    println!(
-        "link-net      late frames {late} of {} (behind the 57.524 Hz schedule by over 4 ms of its own, longest {:.1} ms)",
+    let late_line = format!(
+        "late frames {late} of {} (behind the 57.524 Hz schedule by over 4 ms of its own, longest {:.1} ms)",
         m.frames,
         latest.as_secs_f64() * 1000.0
     );
-    println!(
-        "link-net      sent {} packets {:.1} KB ({:.0} bytes a frame, {:.1} KB/s at 57.5 frames/s), received {} packets {:.1} KB ({:.0} bytes a frame, {:.1} KB/s at 57.5 frames/s), duplicate records {}, malformed packets {}, dropped by fault injection {}, state checks passed {}",
-        ss.pkts_tx,
-        ss.bytes_tx as f64 / 1024.0,
-        ss.bytes_tx as f64 / m.frames.max(1) as f64,
-        ss.bytes_tx as f64 / m.frames.max(1) as f64 * model2::pacing::FPS / 1024.0,
-        ss.pkts_rx,
-        ss.bytes_rx as f64 / 1024.0,
-        ss.bytes_rx as f64 / m.frames.max(1) as f64,
-        ss.bytes_rx as f64 / m.frames.max(1) as f64 * model2::pacing::FPS / 1024.0,
-        ss.dup_recs,
-        ss.bad,
-        ss.lost_by_fault,
-        ss.checks_ok
-    );
-    if ss.relayed_tx + ss.relayed_rx > 0 {
-        println!(
-            "link-net      records of a player who left, relayed between the players left: sent {}, received {}",
-            ss.relayed_tx, ss.relayed_rx
-        );
-    }
-    if !net.history.is_empty() {
-        let sched: Vec<String> = net.history.iter().map(|(f, d)| format!("{f}:{d}")).collect();
-        println!("link-net      delay schedule (for link-run --delay-at): {}", sched.join(","));
-    }
+    report(&net, m.frames, model2::pacing::FPS, "link-net", Some(&late_line));
     println!("host time     {secs:.1}s for {} frames", m.frames);
     match end {
         Some(e) => {
@@ -558,6 +572,59 @@ fn run_session(
             Ok(ExitCode::from(2))
         }
         None => Ok(ExitCode::SUCCESS),
+    }
+}
+
+/// The session's figures at the end (stalls, traffic, relays, the delay schedule), one line
+/// each with the command's `tag`; `extra` after the stalls (`link-net-test` reads these lines,
+/// and `m3-link-net`'s test reads the same).
+pub(super) fn report(net: &NetLink, frames: u64, fps: f64, tag: &str, extra: Option<&str>) {
+    let tag = format!("{tag:<13}");
+    let (st, ss) = (&net.stalls, &net.sess.stats);
+    let rtt = net.sess.worst_rtt().map_or("?".to_string(), |r| format!("{r:.2} ms"));
+    println!(
+        "{tag} stalls {} of {} boundaries ({:.1} ms in all, longest {:.1} ms), round trip {rtt}",
+        st.stalls,
+        st.boundaries,
+        st.stall_time.as_secs_f64() * 1000.0,
+        st.longest.as_secs_f64() * 1000.0
+    );
+    if !st.start_wait.is_zero() {
+        println!(
+            "{tag} start wait {:.1} s (the others' game loading; not in the stall counts)",
+            st.start_wait.as_secs_f64()
+        );
+    }
+    if let Some(line) = extra {
+        println!("{tag} {line}");
+    }
+    let per_frame = |bytes: u64| bytes as f64 / frames.max(1) as f64;
+    println!(
+        "{tag} sent {} packets {:.1} KB ({:.0} bytes a frame, {:.1} KB/s at {:.1} frames/s), received {} packets {:.1} KB ({:.0} bytes a frame, {:.1} KB/s at {:.1} frames/s), duplicate records {}, malformed packets {}, dropped by fault injection {}, state checks passed {}",
+        ss.pkts_tx,
+        ss.bytes_tx as f64 / 1024.0,
+        per_frame(ss.bytes_tx),
+        per_frame(ss.bytes_tx) * fps / 1024.0,
+        fps,
+        ss.pkts_rx,
+        ss.bytes_rx as f64 / 1024.0,
+        per_frame(ss.bytes_rx),
+        per_frame(ss.bytes_rx) * fps / 1024.0,
+        fps,
+        ss.dup_recs,
+        ss.bad,
+        ss.lost_by_fault,
+        ss.checks_ok
+    );
+    if ss.relayed_tx + ss.relayed_rx > 0 {
+        println!(
+            "{tag} records of a player who left, relayed between the players left: sent {}, received {}",
+            ss.relayed_tx, ss.relayed_rx
+        );
+    }
+    if !net.history.is_empty() {
+        let sched: Vec<String> = net.history.iter().map(|(f, d)| format!("{f}:{d}")).collect();
+        println!("{tag} delay schedule (for link-run --delay-at): {}", sched.join(","));
     }
 }
 
@@ -678,19 +745,25 @@ impl Frames<'_> {
 
 /// What the session says about players leaving, one line each (`make link-net-test` reads them).
 fn notices(net: &mut NetLink, frame: u64) {
+    notices_as(net, frame, "link-net");
+}
+
+/// The same with the command's `tag` (`m3-link-net`'s too).
+pub(super) fn notices_as(net: &mut NetLink, frame: u64, tag: &str) {
+    let tag = format!("{tag:<13}");
     for n in net.take_notices() {
         match n {
             linknet::Notice::Left { name, lost, .. } => {
                 println!(
-                    "link-net      {name} {} (at boundary {frame})",
+                    "{tag} {name} {} (at boundary {frame})",
                     if lost { "lost: connection silent" } else { "left" }
                 );
             }
             linknet::Notice::DelayChange { from, old, d, announced_at } => {
-                println!("link-net      delay {old} -> {d} from frame {from} (announced with the record of frame {announced_at}, seen at boundary {frame})");
+                println!("{tag} delay {old} -> {d} from frame {from} (announced with the record of frame {announced_at}, seen at boundary {frame})");
             }
             linknet::Notice::Dropped { name, frame: f, .. } => {
-                println!("link-net      drop frame of {name}: {f} (agreed at boundary {frame}; rerun link-run with --leave NODE:{f})");
+                println!("{tag} drop frame of {name}: {f} (agreed at boundary {frame}; rerun link-run with --leave NODE:{f})");
             }
         }
     }

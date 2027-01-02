@@ -12,6 +12,13 @@ use std::sync::mpsc;
 /// The games worth looking at, best first; else the first there is.
 const PREFERRED: [&str; 4] = ["topskatr", "vf2", "daytona", "srallyc"];
 
+/// A display faster than this many Hz may have variable refresh.
+const PLAIN_HZ: f64 = 62.0;
+
+pub fn fast(hz: Option<f64>) -> bool {
+    hz.is_some_and(|hz| hz > PLAIN_HZ)
+}
+
 /// What a direct start says, once, on a new install.
 pub fn told() -> String {
     let style = crate::controls::pad_in_use();
@@ -38,6 +45,11 @@ pub fn finish(settings: &mut Settings, out: Out) {
         let mut values = settings.system_for("");
         choices.put(&mut values, shape);
         settings.edit_system(&values);
+        // (No and Not sure leave it as it is, which is off on a new install.)
+        if choices.vrr == Some(true) && !settings.vrr {
+            settings.vrr = true;
+            settings.save();
+        }
     }
 }
 
@@ -152,6 +164,14 @@ mod tests {
         assert_eq!(preview_game(&games[..1], |_| false).unwrap().id, "hotd");
         assert!(preview_game(&games, |_| true).is_none());
         assert!(preview_game(&[], |_| false).is_none());
+    }
+
+    #[test]
+    fn only_a_display_faster_than_60_hz_is_asked_about() {
+        assert_eq!(
+            [None, Some(59.94), Some(60.0), Some(75.0), Some(120.0)].map(fast),
+            [false, false, false, true, true]
+        );
     }
 
     #[test]

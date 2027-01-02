@@ -156,7 +156,7 @@ play out round after round.
   (1.043 on a 60 Hz display) for a minute (0 underruns). With the
   settings the author's `out/play-settings.txt` has (8x MSAA, pixel
   shading, temporal 50%, smooth motion, run-ahead 1) a fight's draw alone
-  takes 9-12 ms (3 ms in attract) on an RTX 2080 SUPER, and with about
+  takes 9-12 ms (3 ms in attract) on the development desktop, and with about
   7 ms of emulation (the i960 interpreter, the most of any game here)
   that is the 16.7 ms a refresh gives: the player drops from "synced to
   60 Hz" (104% speed) to "paced by the clock" (100%), a 70-cent slide,

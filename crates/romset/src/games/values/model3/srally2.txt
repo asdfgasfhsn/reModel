@@ -1,0 +1,7 @@
+# Sega Rally 2 (Model 3) named values: NAME|ADDR:b|w|l[:signed|:float]|note
+# Big-endian, as the PowerPC reads them (docs/cheats-model3.md). Frames are
+# counted from power-on with the play-through script (tools/m3-playthrough.sh).
+stage-clock|0x22cf88:l|The stage's time left in frames (60 a second): 0xa8c (45 s) at frame 4400 of the play-through script's coin start, 0x834 (35 s) at 5000. Found with `make m3-ram-search`; the poke table's hold-clock holds it.
+clock-seconds|0x13ab7c:l|The stage's time left in whole seconds, as the HUD shows it (0x2d at frame 4400, 0x23 at 5000).
+position|0x22d018:l|The race position counted from 0 (0 is first): 0xf (16th of 16) all through the play-through script's stage. The poke table's first-place holds it.
+hud-position|0x13ab74:l|The position the HUD draws, counted from 0, a copy of `position`.

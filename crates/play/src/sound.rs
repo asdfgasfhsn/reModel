@@ -1,6 +1,13 @@
 //! The sound boards on their own thread, playing through the system's audio
 //! API (cpal). The game sends commands in order over one channel, so a save
 //! request sees the boards exactly as the machine is when it's made.
+//!
+//! One [`Sound`] for both boards: the Model 2 player drives it from its
+//! redraws, the Model 3 player from its board model's thread (`m3`); the
+//! sound thread, the audio device, its queue ([`Queue`], [`output`]), the
+//! rate control that keeps the queue fed at the game's pace ([`Rate`]),
+//! pausing, levels and save states are the same code. Only the boards'
+//! own emulation differs, behind [`Board`].
 
 use crate::watch;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -232,7 +239,9 @@ pub struct Aim {
     net: Option<NetAim>,
 }
 
-/// A network game's part of `Aim`.
+/// A network game's part of `Aim`. Network link play links Model 2
+/// boards only, so only a Model 2 set's sound has one (`Sound::set_net_play`);
+/// the rest of `Aim` and `Device` is every board's.
 #[derive(Clone, Debug)]
 struct NetAim {
     /// `REMODEL_TEST_NET_AUDIO_MS`: a floor fixed by a test, no spikes.
@@ -597,23 +606,6 @@ pub fn kept_feed(due: f64, late: f64) -> f64 {
 /// Most audio queued before the oldest is dropped (seconds).
 const AUDIO_MAX: f64 = 0.25;
 
-/// One frame's sound link bytes (as `Model2Bus::uart_log`) and the cycle
-/// to render up to.
-type Link = (Vec<(u64, bool, u8)>, u64);
-
-enum Command {
-    Link(Link),
-    /// Reply with the boards' state.
-    Save(mpsc::Sender<Vec<u8>>),
-    /// Restore the boards' state (and drop queued audio); reply Ok or why not.
-    Load(Vec<u8>, mpsc::Sender<Result<(), String>>),
-    /// Mix in dB: sound board, music board.
-    Mix(f32, f32),
-    /// Left and right gain on everything the boards make (linked play:
-    /// each machine's level and place in the mix).
-    Gain(f32, f32),
-}
-
 /// Audio queue shared with the output callback: interleaved stereo at the
 /// device's rate.
 #[derive(Default)]
@@ -644,56 +636,416 @@ pub struct Queue {
     /// pacing after a pause"): 1.0 and 0.5 leave the pitch within 1 cent after
     /// a stall, 2.0 overfills (+7 to +10 cents for the rest of the run).
     prime: f64,
+    /// When it first ran dry (the first few times), for a report.
+    pub dry_first: Vec<std::time::Instant>,
 }
 
-pub struct Sound {
-    _stream: Option<cpal::Stream>,
-    pub queue: Arc<Mutex<Queue>>,
-    commands: mpsc::Sender<Command>,
-    /// Output samples (44.1 kHz, since boot) the game asked for, and the
-    /// boards have made.
-    asked: u64,
-    made: Arc<AtomicU64>,
-    pub rate: u32,
-    /// Game samples per real-time sample (f64 bits): the game's speed
-    /// relative to real time, times the drift correction.
-    ratio: Arc<AtomicU64>,
-    /// The rate control: follows the game's actual pace, holds the queue
-    /// at its target.
-    pace: model2::pacing::Pace,
-    /// The queue's target (`Aim`).
-    aim: Aim,
-    /// The lowest and highest pitch the rate control set since the status
-    /// line last took them (the step over the game's speed; 1: its own
-    /// pitch), for the log (issue #24).
-    pitch: Option<(f64, f64)>,
-    /// What `pause` last told the device queue.
-    paused: bool,
+impl Queue {
+    /// An empty queue for a device at `rate` samples a second.
+    fn new(rate: f64) -> Queue {
+        Queue { rate, target: AUDIO_TARGET_START, prime: prime_targets(), ..Queue::default() }
+    }
+
+    /// Queue interleaved stereo samples, dropping the oldest past
+    /// `AUDIO_MAX`.
+    pub fn push(&mut self, samples: impl IntoIterator<Item = f32>) {
+        self.samples.extend(samples);
+        let max = (AUDIO_MAX * self.rate) as usize * 2;
+        let excess = self.samples.len().saturating_sub(max) & !1;
+        self.samples.drain(..excess);
+    }
+
+    /// Drop what is queued (a state loaded: it is of another time) and
+    /// fill up to the target again before playing.
+    pub fn clear(&mut self) {
+        self.samples.clear();
+        self.primed = false;
+    }
+
+    /// Seconds queued.
+    fn seconds(&self) -> f64 {
+        self.samples.len() as f64 / 2.0 / self.rate
+    }
+
+    /// The game paused, or running again: silence plays meanwhile, and the
+    /// queue is kept as it is.
+    pub fn set_paused(&mut self, paused: bool) {
+        self.paused = paused;
+    }
 }
 
-impl Drop for Sound {
+/// An audio device's stream, playing for as long as it is kept: the
+/// watchdog expects its callback to beat meanwhile (`watch::audio_opened`),
+/// and no longer once it has gone, whichever player opened it.
+pub struct Stream(Option<cpal::Stream>);
+
+impl Stream {
+    fn new(stream: cpal::Stream) -> Stream {
+        watch::audio_opened();
+        Stream(Some(stream))
+    }
+}
+
+impl Drop for Stream {
     fn drop(&mut self) {
+        // The stream first: no callback beats after the watchdog is told.
+        drop(self.0.take());
         watch::audio_closed();
     }
 }
 
-impl Sound {
+/// The audio device's stream, playing from its queue, and its rate.
+pub struct Output {
+    pub stream: Stream,
+    pub queue: Arc<Mutex<Queue>>,
+    pub rate: u32,
+}
+
+/// Open the default audio device and start it playing from a new queue.
+pub fn output() -> Result<Output, String> {
+    use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+    crate::log::step("audio");
+    let device = cpal::default_host().default_output_device().ok_or("no audio output device")?;
+    let supported = device.default_output_config().map_err(|e| format!("audio: {e}"))?;
+    let rate = supported.sample_rate();
+    let channels = supported.channels() as usize;
+    let config = supported.config();
+    // For the log: the device, once (and again if it changes).
+    {
+        static LAST: Mutex<String> = Mutex::new(String::new());
+        let name = device.description().map_or_else(|_| "an unnamed device".to_string(), |d| d.name().to_string());
+        let line = format!(
+            "{name}, {rate} Hz, {channels} channels, {:?}, buffer {:?}",
+            supported.sample_format(),
+            supported.buffer_size()
+        );
+        crate::report::facts().audio = line.clone();
+        let mut last = LAST.lock().unwrap();
+        if *last != line {
+            println!("audio         {line}");
+            *last = line;
+        }
+    }
+    let queue = Arc::new(Mutex::new(Queue::new(rate as f64)));
+    let q = queue.clone();
+    let stream = match supported.sample_format() {
+        cpal::SampleFormat::F32 => device.build_output_stream(
+            config,
+            move |out: &mut [f32], _: &cpal::OutputCallbackInfo| fill(&q, out, channels, |v| v),
+            |e| eprintln!("audio: {e}"),
+            None,
+        ),
+        cpal::SampleFormat::I16 => device.build_output_stream(
+            config,
+            move |out: &mut [i16], _: &cpal::OutputCallbackInfo| {
+                fill(&q, out, channels, |v| (v * 32767.0).clamp(-32768.0, 32767.0) as i16)
+            },
+            |e| eprintln!("audio: {e}"),
+            None,
+        ),
+        f => return Err(format!("audio: unsupported sample format {f:?}")),
+    }
+    .map_err(|e| format!("audio: {e}"))?;
+    stream.play().map_err(|e| format!("audio: {e}"))?;
+    Ok(Output { stream: Stream::new(stream), queue, rate })
+}
+
+/// The rate control: the resampler's step that keeps the queue at its
+/// target while the game runs at its speed, following the game's actual
+/// pace when it persistently can't keep it (`model2::pacing::Pace`), and
+/// the target, which grows while redraws (or frames) come unevenly.
+#[derive(Default)]
+pub struct Rate {
+    pace: model2::pacing::Pace,
+    /// The queue's target (`Aim`): from the redraw gaps and the device's
+    /// pull, and in a network game its floor.
+    aim: Aim,
+    /// The lowest and highest pitch set since the status line last took
+    /// them (the step over the game's speed; 1: its own pitch), for the
+    /// log (issue #24).
+    pitch: Option<(f64, f64)>,
+}
+
+impl Rate {
+    /// The game's speed relative to real time is `speed` (1 = exact), and
+    /// in the `dt` seconds since the last call it ran `ran` frames of the
+    /// `due` it should have; `in_flight`: seconds of audio asked for and
+    /// still being made. Sets the queue's target (`steer`); the resampler's
+    /// step, or None after a hitch (left to the queue).
+    pub fn update(&mut self, q: &Mutex<Queue>, speed: f64, dt: f64, ran: f64, due: f64, in_flight: f64) -> Option<f64> {
+        let (dev, in_queue) = {
+            let q = q.lock().unwrap();
+            (q.device.clone(), q.seconds())
+        };
+        let (target, step) = steer(&mut self.aim, &mut self.pace, &dev, in_queue + in_flight, speed, dt, ran, due);
+        q.lock().unwrap().target = target;
+        let step = step?;
+        if speed > 0.0 {
+            let p = step / speed;
+            self.pitch = Some(self.pitch.map_or((p, p), |(lo, hi)| (lo.min(p), hi.max(p))));
+        }
+        Some(step)
+    }
+
+    /// Start the pace again from the game's own speed (after a pause: what
+    /// it measured is from before).
+    pub fn restart(&mut self) {
+        self.pace.reset();
+    }
+}
+
+/// A set's sound boards as the sound thread runs them: the one part of the
+/// sound that is each board family's own. Everything else (the thread, the
+/// commands from the game in order, the resampler and the device queue,
+/// the levels, pausing, save states, the rate control and the watchdog) is
+/// [`Sound`]'s, the same for every board, so Model 2 and Model 3 play
+/// their sound one way; only what makes the samples differs (a Model 2
+/// board is driven by the sound link's timed bytes, a Model 3 one by a
+/// frame's MIDI bytes), so it alone sits behind this trait.
+pub trait Board: Send + 'static {
+    /// What the game sent the boards since the last feed: one frame's.
+    type Feed: Send + 'static;
+    /// The boards' output rate (stereo samples a second).
+    const RATE: u32;
+    /// Take `feed` and append what the boards make for it to `pcm`
+    /// (interleaved stereo at `RATE`).
+    fn feed(&mut self, feed: Self::Feed, pcm: &mut Vec<i16>);
+    /// Stereo samples made so far, as the game counts what it has asked
+    /// for (`Sound::feed`): the audio still being made is the difference.
+    fn samples(&self) -> u64;
+    /// The boards' state.
+    fn save(&self) -> Vec<u8>;
+    /// Go on from a state `save` made.
+    fn load(&mut self, saved: &[u8]) -> Result<(), String>;
+    /// The sound board's and the music board's levels, in dB.
+    fn set_mix(&mut self, sound_db: f32, music_db: f32);
+    /// What the resampled output is multiplied by (1: as made): the level
+    /// of boards whose own mix does not have it (`set_mix`).
+    fn level(&self) -> f32 {
+        1.0
+    }
+}
+
+/// A Model 2 set's sound boards: fed the sound link's bytes with the
+/// cycle each was written at (as `Model2Bus::uart_log`) and the cycle to
+/// render up to.
+impl Board for model2::audio::Live {
+    type Feed = (Vec<(u64, bool, u8)>, u64);
+    const RATE: u32 = model2::audio::RATE;
+
+    fn feed(&mut self, (bytes, until): Self::Feed, pcm: &mut Vec<i16>) {
+        model2::audio::Live::feed(self, &bytes, until, pcm);
+    }
+
+    fn samples(&self) -> u64 {
+        model2::audio::Live::samples(self)
+    }
+
+    fn save(&self) -> Vec<u8> {
+        ::state::to_bytes(self)
+    }
+
+    fn load(&mut self, saved: &[u8]) -> Result<(), String> {
+        model2::audio::load_state(self, saved)
+    }
+
+    fn set_mix(&mut self, sound_db: f32, music_db: f32) {
+        model2::audio::Live::set_mix(self, sound_db, music_db);
+    }
+}
+
+/// What the game's side tells the sound thread, in order: so a state is
+/// saved or loaded after the frames before it and before those after, in
+/// step with the machine's.
+enum Command<F> {
+    /// A frame's bytes for the boards.
+    Feed(F),
+    /// Reply with the boards' state.
+    Save(mpsc::Sender<Vec<u8>>),
+    /// Restore the boards' state (and drop queued audio); reply Ok or why not.
+    Load(Vec<u8>, mpsc::Sender<Result<(), String>>),
+    /// The boards powered off and on (Start the game over): as they were when the
+    /// thread started, before any frame (and queued audio dropped).
+    Reset,
+    /// Mix in dB: sound board, music board.
+    Mix(f32, f32),
+    /// Left and right gain on everything the boards make (linked play:
+    /// each machine's level and place in the mix).
+    Gain(f32, f32),
+}
+
+/// The sound as it goes, shared by the game's side, the sound thread and
+/// whoever reports on it (the overlay, the end of a run).
+struct Heard {
+    queue: Arc<Mutex<Queue>>,
+    /// Game samples per real-time sample (f64 bits): the game's speed
+    /// relative to real time, times the drift correction.
+    ratio: AtomicU64,
+    /// Stereo samples (at the boards' rate) the game asked for, and the
+    /// boards have made.
+    asked: AtomicU64,
+    made: AtomicU64,
+    work: Mutex<Work>,
+    since: std::time::Instant,
+    /// The device's rate and the boards'.
+    rate: u32,
+    board_rate: u32,
+}
+
+impl Heard {
+    /// Seconds of audio asked for and not yet made (no lock).
+    fn in_flight(&self) -> f64 {
+        let (asked, made) = (self.asked.load(Ordering::Relaxed), self.made.load(Ordering::Relaxed));
+        asked.saturating_sub(made) as f64 / self.board_rate as f64
+    }
+}
+
+/// What the sound thread did, for the end of a run's report.
+#[derive(Clone, Copy, Default)]
+pub struct Work {
+    /// Seconds of sound made at the boards' rate.
+    pub made: f64,
+    /// Seconds the boards' models took, in all and at most a feed.
+    pub busy: f64,
+    pub longest: f64,
+    /// The loudest sample queued for the device (1.0: full scale), after
+    /// the gain and the level: whether the boards are heard, and how loud.
+    pub peak: f32,
+}
+
+/// The sound for the threads that only look at it or set its levels
+/// (a menu, an overlay, the end of a run) while another drives it
+/// (`Sound`); the thread ends once neither has a way to it.
+pub struct Handle<B: Board> {
+    heard: Arc<Heard>,
+    commands: mpsc::Sender<Command<B::Feed>>,
+}
+
+impl<B: Board> Clone for Handle<B> {
+    fn clone(&self) -> Self {
+        Handle { heard: self.heard.clone(), commands: self.commands.clone() }
+    }
+}
+
+impl<B: Board> Handle<B> {
+    /// Seconds of audio queued or still being made.
+    pub fn queued(&self) -> f64 {
+        let h = &self.heard;
+        h.queue.lock().unwrap().seconds() + h.in_flight()
+    }
+
+    /// The performance overlay's audio facts (one lock): the queue's fill and
+    /// aim, underruns since the device started, the resampler's step and
+    /// the rates.
+    pub fn overlay_facts(&self) -> crate::overlay::Audio {
+        let h = &self.heard;
+        let (in_queue, aim, underruns) = {
+            let q = h.queue.lock().unwrap();
+            (q.seconds(), q.target, q.underruns)
+        };
+        crate::overlay::Audio {
+            queued: in_queue + h.in_flight(),
+            aim,
+            underruns,
+            ratio: f64::from_bits(h.ratio.load(Ordering::Relaxed)),
+            from: h.board_rate,
+            to: h.rate,
+        }
+    }
+
+    /// What the sound thread did so far, the device's rate, its underruns
+    /// and when it first ran dry (seconds from the start).
+    pub fn report(&self) -> (Work, u32, u64, Vec<f32>) {
+        let h = &self.heard;
+        let work = *h.work.lock().unwrap();
+        let q = h.queue.lock().unwrap();
+        let at = q.dry_first.iter().map(|t| t.saturating_duration_since(h.since).as_secs_f32()).collect();
+        (work, h.rate, q.underruns, at)
+    }
+
+    pub fn set_mix(&self, sfx: f32, music: f32) {
+        let _ = self.commands.send(Command::Mix(sfx, music));
+    }
+
+    /// Scale the left and right output (1.0 each: as made).
+    pub fn set_gain(&self, left: f32, right: f32) {
+        let _ = self.commands.send(Command::Gain(left, right));
+    }
+}
+
+/// How long the game's side waits for the sound thread to save or load
+/// before going on without it.
+const REPLY_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// A set's sound: its boards on a thread of their own, playing through the
+/// audio device, and the rate control that keeps the device's queue fed at
+/// the game's pace. Driven from the thread that runs the game (the frames'
+/// bytes, the speed, pausing, save states); `handle` gives the others a
+/// view of it. Model 2 and Model 3 alike: only the boards differ (`Board`).
+pub struct Sound<B: Board = model2::audio::Live> {
+    stream: Option<Stream>,
+    /// The sound thread (it ends once every way to it has gone).
+    thread: Option<std::thread::JoinHandle<()>>,
+    pub queue: Arc<Mutex<Queue>>,
+    pub rate: u32,
+    handle: Handle<B>,
+    /// The rate control: follows the game's actual pace, holds the queue
+    /// at its target.
+    control: Rate,
+    /// What `pause` last told the device queue.
+    paused: bool,
+}
+
+impl Sound<model2::audio::Live> {
+    /// A Model 2 set's sound boards, at the mix given (dB: sound board,
+    /// music board).
+    pub fn new(roms: &romset::RomSet, mix: (f32, f32)) -> Result<Self, String> {
+        let mut live = model2::audio::Live::new(roms);
+        live.set_mix(mix.0, mix.1);
+        Sound::start(live)
+    }
+
+    /// Send the sound link bytes written since the last call.
+    pub fn send(&mut self, bus: &mut model2::Model2Bus) {
+        let asked = Self::asked_at(bus);
+        self.feed((std::mem::take(&mut bus.uart_log), bus.now), asked);
+    }
+
+    /// Restore the boards (for a machine just loaded at `bus`).
+    pub fn load(&mut self, bytes: Vec<u8>, bus: &model2::Model2Bus) -> Result<(), String> {
+        self.at(bus);
+        self.restore(bytes)
+    }
+
+    /// The boards are at the state of a machine loaded at `bus` (a
+    /// preview's, started at its state: `Sound::start` then this).
+    pub fn at(&mut self, bus: &model2::Model2Bus) {
+        self.handle.heard.asked.store(Self::asked_at(bus), Ordering::Relaxed);
+    }
+
     /// A Sound with no device and no boards behind it, and what reads the
     /// mixes it has been sent.
     #[cfg(test)]
-    pub fn deaf() -> (Sound, impl Fn() -> Vec<(f32, f32)>) {
+    pub fn deaf() -> (Self, impl Fn() -> Vec<(f32, f32)>) {
+        let queue: Arc<Mutex<Queue>> = Default::default();
+        let heard = Arc::new(Heard {
+            queue: queue.clone(),
+            ratio: AtomicU64::new(1f64.to_bits()),
+            asked: AtomicU64::new(0),
+            made: AtomicU64::new(0),
+            work: Default::default(),
+            since: std::time::Instant::now(),
+            rate: 48_000,
+            board_rate: model2::audio::RATE,
+        });
         let (commands, rx) = mpsc::channel();
         let sound = Sound {
-            _stream: None,
-            queue: Default::default(),
-            commands,
-            asked: 0,
-            made: Default::default(),
+            stream: None,
+            thread: None,
+            queue,
             rate: 48_000,
-            ratio: Default::default(),
-            pace: Default::default(),
-            aim: Aim::default(),
-            pitch: None,
+            handle: Handle { heard, commands },
+            control: Rate::default(),
             paused: false,
         };
         let mixes = move || {
@@ -706,136 +1058,59 @@ impl Sound {
         (sound, mixes)
     }
 
-    pub fn new(roms: &romset::RomSet, mix: (f32, f32)) -> Result<Sound, String> {
-        let mut live = model2::audio::Live::new(roms);
-        live.set_mix(mix.0, mix.1);
-        Sound::with_boards(live)
+    /// The boards' samples the machine at `bus` has asked for since boot.
+    fn asked_at(bus: &model2::Model2Bus) -> u64 {
+        (bus.now as u128 * model2::audio::RATE as u128 / model2::bus::CPU_HZ as u128) as u64
     }
+}
 
-    /// The device opened for boards made elsewhere (a preview's, already at
-    /// their state: `at` then says where the machine is).
-    pub fn with_boards(mut live: model2::audio::Live) -> Result<Sound, String> {
-        use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-        crate::log::step("audio");
-        let device = cpal::default_host().default_output_device().ok_or("no audio output device")?;
-        let supported = device.default_output_config().map_err(|e| format!("audio: {e}"))?;
-        let rate = supported.sample_rate();
-        let channels = supported.channels() as usize;
-        let config = supported.config();
-        // For the log: the device, once (and again if it changes).
-        {
-            static LAST: Mutex<String> = Mutex::new(String::new());
-            let name = device.description().map_or_else(|_| "an unnamed device".to_string(), |d| d.name().to_string());
-            let line = format!(
-                "{name}, {rate} Hz, {channels} channels, {:?}, buffer {:?}",
-                supported.sample_format(),
-                supported.buffer_size()
-            );
-            crate::report::facts().audio = line.clone();
-            let mut last = LAST.lock().unwrap();
-            if *last != line {
-                println!("audio         {line}");
-                *last = line;
-            }
-        }
-        let queue = Arc::new(Mutex::new(Queue {
-            rate: rate as f64,
-            target: AUDIO_TARGET_START,
-            prime: prime_targets(),
-            ..Queue::default()
-        }));
-        let q = queue.clone();
-        let stream = match supported.sample_format() {
-            cpal::SampleFormat::F32 => device.build_output_stream(
-                config,
-                move |out: &mut [f32], _: &cpal::OutputCallbackInfo| fill(&q, out, channels, |v| v),
-                |e| eprintln!("audio: {e}"),
-                None,
-            ),
-            cpal::SampleFormat::I16 => device.build_output_stream(
-                config,
-                move |out: &mut [i16], _: &cpal::OutputCallbackInfo| {
-                    fill(&q, out, channels, |v| (v * 32767.0).clamp(-32768.0, 32767.0) as i16)
-                },
-                |e| eprintln!("audio: {e}"),
-                None,
-            ),
-            f => return Err(format!("audio: unsupported sample format {f:?}")),
-        }
-        .map_err(|e| format!("audio: {e}"))?;
-        stream.play().map_err(|e| format!("audio: {e}"))?;
-
-        let (commands, rx) = mpsc::channel::<Command>();
-        let made = Arc::new(AtomicU64::new(live.samples()));
-        let ratio = Arc::new(AtomicU64::new(1f64.to_bits()));
-        let (q, m, r) = (queue.clone(), made.clone(), ratio.clone());
-        std::thread::Builder::new()
-            .name("sound".into())
-            .spawn(move || {
-                let mut pcm = Vec::new();
-                // Game time at 44.1 kHz to the device rate.
-                let base = model2::audio::RATE as f64 / rate as f64;
-                let mut resampler = model2::audio::Resampler::default();
-                let max = (AUDIO_MAX * rate as f64) as usize * 2;
-                let mut gain = (1.0f32, 1.0f32);
-                loop {
-                    watch::idle!(watch::SOUND, "waiting for a command");
-                    let Ok(command) = rx.recv() else { break };
-                    watch::run!(watch::SOUND, "running a command");
-                    match command {
-                        Command::Link((bytes, until)) => {
-                            pcm.clear();
-                            live.feed(&bytes, until, &mut pcm);
-                            if gain != (1.0, 1.0) {
-                                for lr in pcm.as_chunks_mut::<2>().0 {
-                                    lr[0] = (lr[0] as f32 * gain.0) as i16;
-                                    lr[1] = (lr[1] as f32 * gain.1) as i16;
-                                }
-                            }
-                            m.store(live.samples(), Ordering::Relaxed);
-                            let step = base * f64::from_bits(r.load(Ordering::Relaxed));
-                            let mut out = Vec::with_capacity(pcm.len() * 2);
-                            resampler.run(&pcm, step, &mut out);
-                            let mut q = q.lock().unwrap();
-                            q.samples.extend(out);
-                            let excess = q.samples.len().saturating_sub(max);
-                            q.samples.drain(..excess);
-                        }
-                        Command::Save(reply) => {
-                            let _ = reply.send(state::to_bytes(&live));
-                        }
-                        Command::Load(bytes, reply) => {
-                            let result = model2::audio::load_state(&mut live, &bytes);
-                            m.store(live.samples(), Ordering::Relaxed);
-                            {
-                                // Nothing queued: fill up to the target again before
-                                // playing, not an underrun on the first callback.
-                                let mut q = q.lock().unwrap();
-                                q.samples.clear();
-                                q.primed = false;
-                            }
-                            let _ = reply.send(result);
-                        }
-                        Command::Mix(sfx, music) => live.set_mix(sfx, music),
-                        Command::Gain(l, r) => gain = (l, r),
-                    }
-                }
-            })
-            .map_err(|e| e.to_string())?;
-        watch::audio_opened();
-        Ok(Sound {
-            _stream: Some(stream),
-            queue,
-            commands,
-            asked: 0,
-            made,
+impl<B: Board> Sound<B> {
+    /// Open the default audio device and start `boards` on the sound thread.
+    pub fn start(boards: B) -> Result<Sound<B>, String> {
+        let Output { stream, queue, rate } = output()?;
+        let heard = Arc::new(Heard {
+            queue: queue.clone(),
+            ratio: AtomicU64::new(1f64.to_bits()),
+            asked: AtomicU64::new(0),
+            made: AtomicU64::new(boards.samples()),
+            work: Default::default(),
+            since: std::time::Instant::now(),
             rate,
-            ratio,
-            pace: Default::default(),
-            aim: Aim::default(),
-            pitch: None,
+            board_rate: B::RATE,
+        });
+        let (commands, rx) = mpsc::channel();
+        let h = heard.clone();
+        let thread = std::thread::Builder::new()
+            .name("sound".into())
+            .spawn(move || run(boards, &rx, &h))
+            .map_err(|e| format!("sound thread: {e}"))?;
+        Ok(Sound {
+            stream: Some(stream),
+            thread: Some(thread),
+            queue,
+            rate,
+            handle: Handle { heard, commands },
+            control: Rate::default(),
             paused: false,
         })
+    }
+
+    /// A view of the sound for another thread.
+    pub fn handle(&self) -> Handle<B> {
+        self.handle.clone()
+    }
+
+    /// The audio device's stream, for a player that keeps it on the thread
+    /// that opened it while this goes to the one that runs the game (the
+    /// device plays for as long as the stream is kept).
+    pub fn take_stream(&mut self) -> Option<Stream> {
+        self.stream.take()
+    }
+
+    /// The sound thread, for a player that joins its threads as it ends
+    /// (else it ends on its own once this and every handle have gone).
+    pub fn take_thread(&mut self) -> Option<std::thread::JoinHandle<()>> {
+        self.thread.take()
     }
 
     /// The game stopped (the menu, photo mode) or runs again. Paused, the
@@ -845,17 +1120,18 @@ impl Sound {
     pub fn pause(&mut self, paused: bool) {
         if self.paused != paused {
             self.paused = paused;
-            self.queue.lock().unwrap().paused = paused;
+            self.queue.lock().unwrap().set_paused(paused);
             if !paused {
                 // The rate control's pace and queue levels are from before the
                 // pause: start them again from the game's own speed.
-                self.pace.reset();
+                self.control.restart();
             }
         }
     }
 
     /// This is a network game's audio: the queue is kept deeper (`net_floor`)
-    /// to ride out short holds for the other machines.
+    /// to ride out short holds for the other machines. (Network link play is
+    /// Model 2's alone: the Model 3 player never calls this.)
     pub fn set_net_play(&mut self) {
         // `REMODEL_TEST_NET_AUDIO_MS=N` (test only) holds the floor at N ms, to
         // measure the choice (docs/play.md, "Network play"); else it adapts.
@@ -866,13 +1142,14 @@ impl Sound {
                 None
             }
         });
-        self.aim.set_net(fixed.map(|ms| ms / 1000.0));
-        self.queue.lock().unwrap().target = self.aim.target();
-        self.pace.set_net(net_pitch_cap_cents());
+        let c = &mut self.control;
+        c.aim.set_net(fixed.map(|ms| ms / 1000.0));
+        self.queue.lock().unwrap().target = c.aim.target();
+        c.pace.set_net(net_pitch_cap_cents());
         // `REMODEL_TEST_NET_TRIM=F` (test only): the trim below the target, 0.01 for the old 1%.
         if let Ok(v) = std::env::var("REMODEL_TEST_NET_TRIM") {
             match v.parse::<f64>() {
-                Ok(t) if (0.0..=0.1).contains(&t) => self.pace.set_net_trim(t),
+                Ok(t) if (0.0..=0.1).contains(&t) => c.pace.set_net_trim(t),
                 _ => println!("REMODEL_TEST_NET_TRIM={v:?} is not a trim from 0 to 0.1 (0.03 is the default, 0.01 the old 1%): the default is used"),
             }
         }
@@ -884,12 +1161,12 @@ impl Sound {
     /// floor (seconds) and why when it changed, for the log.
     pub fn net_tick(&mut self, dt: f64, held_frames: Option<f64>, holds: (u64, u64)) -> Option<(f64, &'static str)> {
         let underruns = self.queue.lock().unwrap().underruns;
-        self.aim.net_tick(dt, held_frames, holds, underruns)
+        self.control.aim.net_tick(dt, held_frames, holds, underruns)
     }
 
     /// Trouble `net_tick` left out as the session started, since last asked.
     pub fn take_ignored_trouble(&mut self) -> Vec<(f64, &'static str)> {
-        self.aim.take_ignored()
+        self.control.aim.take_ignored()
     }
 
     /// The device's pull (seconds, callbacks back to back), once known and
@@ -897,7 +1174,7 @@ impl Sound {
     /// spike (seconds), for the log.
     pub fn take_device_news(&mut self) -> Option<(f64, u32, Option<f64>)> {
         let (pull, calls) = self.queue.lock().unwrap().device.news()?;
-        Some((pull, calls, self.aim.net_floor()))
+        Some((pull, calls, self.control.aim.net_floor()))
     }
 
     /// Set the game's speed relative to real time (1 = exact), after `dt`
@@ -907,36 +1184,27 @@ impl Sound {
     /// slowed with the game once it persistently can't keep it
     /// (`model2::pacing::Pace`).
     pub fn set_speed(&mut self, speed: f64, dt: f64, ran: f64, due: f64) {
-        let (dev, in_queue) = {
-            let q = self.queue.lock().unwrap();
-            (q.device.clone(), q.samples.len() as f64 / 2.0 / self.rate as f64)
-        };
-        let queued = in_queue + self.in_flight();
-        let (target, step) = steer(&mut self.aim, &mut self.pace, &dev, queued, speed, dt, ran, due);
-        self.queue.lock().unwrap().target = target;
-        let Some(step) = step else { return };
-        self.ratio.store(step.to_bits(), Ordering::Relaxed);
-        if speed > 0.0 {
-            let p = step / speed;
-            self.pitch = Some(self.pitch.map_or((p, p), |(lo, hi)| (lo.min(p), hi.max(p))));
+        let in_flight = self.handle.heard.in_flight();
+        if let Some(step) = self.control.update(&self.queue, speed, dt, ran, due, in_flight) {
+            self.handle.heard.ratio.store(step.to_bits(), Ordering::Relaxed);
         }
     }
 
     /// A network game's game is steadily slow (`NetFeed::steady`): its pitch
     /// follows it without the cap (`Pace::set_net_slow`).
     pub fn set_net_slow(&mut self, slow: bool) {
-        self.pace.set_net_slow(slow);
+        self.control.pace.set_net_slow(slow);
     }
 
     /// The pitch's range since the last call, in cents from the game's own
     /// (None before the rate control has run).
     pub fn take_pitch(&mut self) -> Option<(f64, f64)> {
-        self.pitch.take().map(|(lo, hi)| (1200.0 * lo.log2(), 1200.0 * hi.log2()))
+        self.control.pitch.take().map(|(lo, hi)| (1200.0 * lo.log2(), 1200.0 * hi.log2()))
     }
 
     /// The resampler's step now (1: the game at its own speed).
     pub fn step(&self) -> f64 {
-        f64::from_bits(self.ratio.load(Ordering::Relaxed))
+        f64::from_bits(self.handle.heard.ratio.load(Ordering::Relaxed))
     }
 
     /// For the log: seconds in the device's queue alone, how long ago it last
@@ -945,74 +1213,138 @@ impl Sound {
     /// after the redraw's own audio went in, so it never shows the low point.
     pub fn dry_report(&mut self) -> (f64, Option<f64>, f64) {
         let q = self.queue.lock().unwrap();
-        let in_queue = q.samples.len() as f64 / 2.0 / self.rate as f64;
+        let in_queue = q.seconds();
         let ago = q.dry_at.map(|t| t.elapsed().as_secs_f64());
         drop(q);
-        (in_queue, ago, self.aim.take_worst_gap())
+        (in_queue, ago, self.control.aim.take_worst_gap())
     }
 
-    /// The performance overlay's audio facts (one lock): the queue's fill and
-    /// aim, underruns since the device started, the resampler's step and
-    /// the rates.
+    /// The performance overlay's audio facts (`Handle::overlay_facts`).
     pub fn overlay_facts(&self) -> crate::overlay::Audio {
-        let (in_queue, underruns) = {
-            let q = self.queue.lock().unwrap();
-            (q.samples.len() as f64 / 2.0 / self.rate as f64, q.underruns)
-        };
-        crate::overlay::Audio {
-            queued: in_queue + self.in_flight(),
-            aim: self.aim.target(),
-            underruns,
-            ratio: self.step(),
-            from: model2::audio::RATE,
-            to: self.rate,
-        }
+        self.handle.overlay_facts()
     }
 
     /// Seconds of audio queued or still being made.
     pub fn queued(&self) -> f64 {
-        let in_queue = self.queue.lock().unwrap().samples.len() as f64 / 2.0 / self.rate as f64;
-        in_queue + self.in_flight()
+        self.handle.queued()
     }
 
-    /// Seconds of audio asked for and not yet made (no lock).
-    fn in_flight(&self) -> f64 {
-        self.asked.saturating_sub(self.made.load(Ordering::Relaxed)) as f64 / model2::audio::RATE as f64
+    /// The boards' samples the game has asked for so far.
+    pub fn asked(&self) -> u64 {
+        self.handle.heard.asked.load(Ordering::Relaxed)
     }
 
-    /// Send the sound link bytes written since the last call.
-    pub fn send(&mut self, bus: &mut model2::Model2Bus) {
-        self.asked = (bus.now as u128 * model2::audio::RATE as u128 / model2::bus::CPU_HZ as u128) as u64;
-        let _ = self.commands.send(Command::Link((std::mem::take(&mut bus.uart_log), bus.now)));
+    /// A frame's bytes for the boards, by the end of which the game has
+    /// asked for `asked` samples (at the boards' rate) in all.
+    pub fn feed(&mut self, feed: B::Feed, asked: u64) {
+        self.handle.heard.asked.store(asked, Ordering::Relaxed);
+        let _ = self.handle.commands.send(Command::Feed(feed));
     }
 
-    /// The boards' state, once they've caught up with everything sent.
+    /// The boards' state once they've caught up with everything sent: None
+    /// if the sound thread does not answer.
+    pub fn state(&self) -> Option<Vec<u8>> {
+        let (tx, rx) = mpsc::channel();
+        self.handle.commands.send(Command::Save(tx)).ok()?;
+        rx.recv_timeout(REPLY_WAIT).ok()
+    }
+
+    /// The boards' state, empty if the sound thread does not answer.
     pub fn save(&self) -> Vec<u8> {
-        let (tx, rx) = mpsc::channel();
-        let _ = self.commands.send(Command::Save(tx));
-        rx.recv().unwrap_or_default()
+        self.state().unwrap_or_default()
     }
 
-    /// The boards are at the state of a machine loaded at `bus`.
-    pub fn at(&mut self, bus: &model2::Model2Bus) {
-        self.asked = (bus.now as u128 * model2::audio::RATE as u128 / model2::bus::CPU_HZ as u128) as u64;
+    /// Go on from the boards' `state` (queued audio dropped), once they've
+    /// caught up with everything sent; why not if it would not.
+    pub fn restore(&mut self, state: Vec<u8>) -> Result<(), String> {
+        let (tx, rx) = mpsc::channel();
+        let _ = self.handle.commands.send(Command::Load(state, tx));
+        rx.recv_timeout(REPLY_WAIT).map_err(|_| "the sound thread did not answer".to_string())?
     }
 
-    /// Restore the boards (for a machine just loaded at `bus`).
-    pub fn load(&mut self, bytes: Vec<u8>, bus: &model2::Model2Bus) -> Result<(), String> {
-        let (tx, rx) = mpsc::channel();
-        let _ = self.commands.send(Command::Load(bytes, tx));
-        self.asked = (bus.now as u128 * model2::audio::RATE as u128 / model2::bus::CPU_HZ as u128) as u64;
-        rx.recv().map_err(|_| "sound thread stopped".to_string())?
+    /// The boards powered off and on: as they were at the start (Reset
+    /// game, on both boards). The game's machine is at power-on too: it
+    /// has asked for nothing yet.
+    pub fn reset(&self) {
+        self.handle.heard.asked.store(0, Ordering::Relaxed);
+        let _ = self.handle.commands.send(Command::Reset);
     }
 
     pub fn set_mix(&self, sfx: f32, music: f32) {
-        let _ = self.commands.send(Command::Mix(sfx, music));
+        self.handle.set_mix(sfx, music);
     }
 
     /// Scale the left and right output (1.0 each: as made).
     pub fn set_gain(&self, left: f32, right: f32) {
-        let _ = self.commands.send(Command::Gain(left, right));
+        self.handle.set_gain(left, right);
+    }
+}
+
+/// The sound thread: run the boards a command at a time, in the order the
+/// game sent them, until every way to it has gone; the watchdog sees it
+/// as `watch::SOUND`.
+fn run<B: Board>(mut boards: B, rx: &mpsc::Receiver<Command<B::Feed>>, h: &Heard) {
+    // The boards at power-on, for Start the game over.
+    let power_on = boards.save();
+    let mut pcm = Vec::new();
+    // The boards' rate to the device's, times the rate control's step.
+    let base = B::RATE as f64 / h.rate as f64;
+    let mut resampler = model2::audio::Resampler::default();
+    let mut gain = (1.0f32, 1.0f32);
+    let restarted = |boards: &B| {
+        h.made.store(boards.samples(), Ordering::Relaxed);
+        // Nothing queued: what was made before is of another time, and the
+        // queue fills up to the target again before playing, not an underrun
+        // on the first callback.
+        h.queue.lock().unwrap().clear();
+    };
+    loop {
+        watch::idle!(watch::SOUND, "waiting for a command");
+        let Ok(command) = rx.recv() else { break };
+        watch::run!(watch::SOUND, "running a command");
+        watch::test_hang(&watch::SOUND);
+        match command {
+            Command::Feed(feed) => {
+                pcm.clear();
+                let started = std::time::Instant::now();
+                boards.feed(feed, &mut pcm);
+                let took = started.elapsed().as_secs_f64();
+                if gain != (1.0, 1.0) {
+                    for lr in pcm.as_chunks_mut::<2>().0 {
+                        lr[0] = (lr[0] as f32 * gain.0) as i16;
+                        lr[1] = (lr[1] as f32 * gain.1) as i16;
+                    }
+                }
+                h.made.store(boards.samples(), Ordering::Relaxed);
+                let step = base * f64::from_bits(h.ratio.load(Ordering::Relaxed));
+                let mut out = Vec::with_capacity(pcm.len() * 2);
+                resampler.run(&pcm, step, &mut out);
+                let level = boards.level();
+                let peak = out.iter().fold(0f32, |p, v| p.max(v.abs())) * level;
+                h.queue.lock().unwrap().push(out.into_iter().map(|v| v * level));
+                let mut w = h.work.lock().unwrap();
+                w.peak = w.peak.max(peak);
+                w.made += (pcm.len() / 2) as f64 / B::RATE as f64;
+                w.busy += took;
+                w.longest = w.longest.max(took);
+            }
+            Command::Save(reply) => {
+                let _ = reply.send(boards.save());
+            }
+            Command::Load(bytes, reply) => {
+                let result = boards.load(&bytes);
+                restarted(&boards);
+                let _ = reply.send(result);
+            }
+            Command::Reset => {
+                if let Err(e) = boards.load(&power_on) {
+                    eprintln!("reset: the sound boards: {e}");
+                }
+                restarted(&boards);
+            }
+            Command::Mix(sfx, music) => boards.set_mix(sfx, music),
+            Command::Gain(l, r) => gain = (l, r),
+        }
     }
 }
 
@@ -1059,7 +1391,11 @@ fn pull<T: Copy>(q: &mut Queue, out: &mut [T], channels: usize, conv: impl Fn(f3
     q.device.left(q.samples.len() as f64 / 2.0 / rate);
     if dry {
         q.underruns += 1;
-        q.dry_at = Some(std::time::Instant::now());
+        let now = std::time::Instant::now();
+        q.dry_at = Some(now);
+        if q.dry_first.len() < 24 {
+            q.dry_first.push(now);
+        }
         q.primed = false;
     }
 }
@@ -1099,6 +1435,97 @@ mod tests {
         q.lock().unwrap().samples.extend(std::iter::repeat_n(0.5, 100));
         fill(&q, &mut out, 2, |v| v);
         assert!(!q.lock().unwrap().primed);
+    }
+
+    /// Boards that make `n` samples of value `v` for a feed of (n, v); their
+    /// state is the last value.
+    struct Fake {
+        last: i16,
+        made: u64,
+        level: f32,
+    }
+
+    impl Board for Fake {
+        type Feed = (usize, i16);
+        const RATE: u32 = 44_100;
+        fn feed(&mut self, (n, v): (usize, i16), pcm: &mut Vec<i16>) {
+            pcm.extend(std::iter::repeat_n(v, n * 2));
+            self.last = v;
+            self.made += n as u64;
+        }
+        fn samples(&self) -> u64 {
+            self.made
+        }
+        fn save(&self) -> Vec<u8> {
+            self.last.to_le_bytes().to_vec()
+        }
+        fn load(&mut self, saved: &[u8]) -> Result<(), String> {
+            self.last = i16::from_le_bytes(saved.try_into().map_err(|_| "not a state")?);
+            Ok(())
+        }
+        fn set_mix(&mut self, sound_db: f32, _: f32) {
+            self.level = 10f32.powf(sound_db / 20.0);
+        }
+        fn level(&self) -> f32 {
+            self.level
+        }
+    }
+
+    type FakeTo = mpsc::Sender<Command<(usize, i16)>>;
+
+    /// The shared sound thread with `Fake` boards, without an audio device.
+    fn fake_thread() -> (FakeTo, Arc<Heard>, std::thread::JoinHandle<()>) {
+        let heard = Arc::new(Heard {
+            queue: Arc::new(Mutex::new(Queue::new(44_100.0))),
+            ratio: AtomicU64::new(1f64.to_bits()),
+            asked: AtomicU64::new(0),
+            made: AtomicU64::new(0),
+            work: Default::default(),
+            since: std::time::Instant::now(),
+            rate: 44_100,
+            board_rate: 44_100,
+        });
+        let (tx, rx) = mpsc::channel();
+        let h = heard.clone();
+        let t = std::thread::spawn(move || run(Fake { last: 7, made: 0, level: 1.0 }, &rx, &h));
+        (tx, heard, t)
+    }
+
+    #[test]
+    fn the_sound_thread_runs_commands_in_order_for_any_board() {
+        let (tx, h, t) = fake_thread();
+        let state = |tx: &FakeTo| {
+            let (r, rx) = mpsc::channel();
+            tx.send(Command::Save(r)).unwrap();
+            rx.recv().unwrap()
+        };
+        tx.send(Command::Feed((735, 100))).unwrap();
+        // A save sees the boards after the frames sent before it.
+        assert_eq!(state(&tx), 100i16.to_le_bytes());
+        assert_eq!(h.made.load(Ordering::Relaxed), 735);
+        assert!(h.queue.lock().unwrap().seconds() > 0.0);
+        // Loading drops what was queued, as Reset does, which goes back to power-on.
+        let (r, rx) = mpsc::channel();
+        tx.send(Command::Load(5i16.to_le_bytes().to_vec(), r)).unwrap();
+        assert_eq!(rx.recv().unwrap(), Ok(()));
+        assert_eq!(h.queue.lock().unwrap().seconds(), 0.0);
+        assert_eq!(state(&tx), 5i16.to_le_bytes());
+        tx.send(Command::Reset).unwrap();
+        assert_eq!(state(&tx), 7i16.to_le_bytes());
+        // The boards' level scales the output after resampling; a gain the i16 samples.
+        tx.send(Command::Mix(-6.0206, 0.0)).unwrap();
+        tx.send(Command::Gain(1.0, 0.0)).unwrap();
+        tx.send(Command::Feed((2000, 1000))).unwrap();
+        state(&tx);
+        let q = h.queue.lock().unwrap();
+        let (l, r) = (q.samples[q.samples.len() - 2], q.samples[q.samples.len() - 1]);
+        assert!((l - 500.0 / 32768.0).abs() < 1e-3 && r == 0.0, "{l} {r}");
+        drop(q);
+        let w = *h.work.lock().unwrap();
+        assert!((w.made - 2735.0 / 44_100.0).abs() < 1e-9, "{}", w.made);
+        // The thread ends once every way to it has gone.
+        drop(tx);
+        t.join().unwrap();
     }
 
     #[test]

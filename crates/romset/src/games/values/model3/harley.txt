@@ -1,0 +1,4 @@
+# Harley-Davidson & L.A. Riders (Model 3) named values: NAME|ADDR:b|w|l[:signed|:float]|note
+# Big-endian, as the PowerPC reads them (docs/cheats-model3.md). Frames are
+# counted from power-on with the play-through script (tools/m3-playthrough.sh).
+time-left|0x20c624:l|The ride's time left in frames (60 a second): 0x1518 (90 s) before and at the start, 0x1211 at frame 4000 (the HUD's 77), 0xe29 at 5000. Found with `make m3-ram-search`; the poke table's hold-clock holds it. 0x20ce64, 0x20ee64 and 0x20a5cc copy it a frame apart each.

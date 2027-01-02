@@ -1,0 +1,11 @@
+[package]
+name = "remodel-motion"
+description = "Smooth motion's matching and blending of transforms between two frames, shared by the boards"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[lib]
+name = "motion"
+
+[dependencies]

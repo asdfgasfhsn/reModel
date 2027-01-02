@@ -465,3 +465,28 @@ fn the_crosshairs_are_set_from_each_place_and_back_returns_there() {
     }
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// A Model 3 set's own value is handed back from its settings in the launcher
+/// (X on its row), and Undo puts it back, as a Model 2 game's.
+#[test]
+fn a_model_3_sets_own_value_is_handed_back() {
+    let dir = folder("handed-back-m3");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("model3/scud")).unwrap();
+    let file = dir.join("model3/scud/settings.txt");
+    std::fs::write(&file, "gamma = 1.20\nsfx_db = 3\n").unwrap();
+    let mut s = Settings::for_test_in(&dir);
+    let set = Some("model3/scud");
+    let i = crate::m3::menu::inherit(&mut s, "scud", true);
+    assert!(i.is_own("gamma") && i.is_own("sfx_db") && !i.is_own("brightness"));
+    let mut pages = Pages::default();
+    let what = "this game's own setting".to_string();
+    pages.todo = Some(Todo::Remove { scope: None, keys: vec!["gamma"], what });
+    assert!(pages.commit(&mut s, set));
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "sfx_db = 3\n");
+    assert!(!crate::m3::menu::inherit(&mut s, "scud", true).is_own("gamma"));
+    pages.todo = Some(Todo::Undo);
+    assert!(pages.commit(&mut s, set));
+    assert_eq!(s.resolve("model3/scud").0.get("gamma"), "1.20");
+    std::fs::remove_dir_all(dir).unwrap();
+}

@@ -14,9 +14,9 @@
 
 # reModel
 
-**A player and toolkit for Sega Model 2 arcade games.**
+**A player and toolkit for Sega Model 2 and Model 3 arcade games.**
 
-reModel runs Model 2 arcade games on a modern PC. It translates each game's own
+reModel runs Model 2 and Model 3 arcade games on a modern PC. It translates each game's own
 program code into native code as it runs (a just-in-time compiler, with an
 interpreter behind it; building from source, you can also recompile a game
 ahead of time from your own ROMs) and replaces the custom hardware, the geometry processors, the renderer and the
@@ -28,7 +28,7 @@ views with the HUD moved to the edges, smooth motion for fast displays,
 run-ahead to cut input lag, anti-aliasing and an optional depth buffer, smooth
 shading, bezels whose lights follow the game, and texture packs with material
 maps. Everything that is not specific to one game is
-built to be reused across the Model 2 family.
+built to be reused across the Model 2 family and Model 3.
 
 > **Bring your own ROMs.** reModel contains no game code or data. See
 > [Provenance and legal](#provenance-and-legal).
@@ -39,7 +39,7 @@ reModel is free. If you'd like to support its development, there's
 
 ## Games
 
-Thirty-four games run (31 titles and three clones with sets of their own), on the original Model 2 and the 2A, 2B and 2C boards. "Plays" means playable with
+Thirty-four Model 2 games run (31 titles and three clones with sets of their own), on the original Model 2 and the 2A, 2B and 2C boards, and fourteen Model 3 titles. "Plays" means playable with
 sound in the native player; the details, and what each game needed, are in
 [docs/games/](docs/games/README.md).
 
@@ -80,6 +80,34 @@ sound in the native player; the details, and what each game needed, are in
 | Rail Chase 2 | `rchase2` | 2B | plays, with the riders' sticks; the first stage, none finished |
 | Cyber Troopers Virtual-On | `von` | 2B | plays, with twin sticks; its link board answered; the first fight to a draw, none won |
 
+Fourteen Model 3 titles play, on the first and the later Model 3 boards,
+each with its versions ([docs/roms.md](docs/roms.md#model-3) lists the
+sets). Put their zips in the ROM folder or a `model3/` folder inside it
+(`rom/model3/scud.zip`); merged and split zips both work.
+
+| Game | Set | Board | Status |
+|---|---|---|---|
+| Virtua Fighter 3 | `vf3a` | Model 3 | plays, one player or two |
+| Scud Race | `scud` | Model 3 | plays; link play up to 8 cabinets |
+| Sega Rally 2 | `srally2` | Model 3 (later) | plays; link play up to 4 |
+| Daytona USA 2 | `daytona2` | Model 3 (later) | plays, with the Power Edition; link play up to 8 |
+| Le Mans 24 | `lemans24` | Model 3 | plays; link play up to 4 |
+| Harley-Davidson & L.A. Riders | `harley` | Model 3 (later) | plays; link play up to 4 |
+| Virtua Striker 2 | `vs2` | Model 3 (both) | plays, with the '98 and '99 versions |
+| Fighting Vipers 2 | `fvipers2` | Model 3 (later) | plays, one player or two |
+| Sega Bass Fishing | `bass` | Model 3 | plays, with Get Bass and the Deluxe |
+| The Lost World | `lostwsga` | Model 3 | plays, with gun keys and pad buttons |
+| Star Wars Trilogy | `swtrilgy` | Model 3 (later) | plays, with a flight stick |
+| Emergency Call Ambulance | `eca` | Model 3 (later) | plays |
+| The Ocean Hunter | `oceanhun` | Model 3 (later) | plays, with mounted guns |
+| Ski Champ | `skichamp` | Model 3 (later) | plays; link play up to 4, on one screen only |
+
+Five more Model 3 titles (Dirt Devils, L.A. Machineguns, SpikeOut,
+Virtual-On Oratorio Tangram, Magical Truck Adventure) are experimental:
+the launcher lists them only with System settings' **Show experimental
+games** on. Their state and what is still open: [docs/status.md](docs/status.md);
+link play: [docs/model3-link.md](docs/model3-link.md).
+
 ## Highlights
 
 - **Whole games, not demos:** attract mode, coin-up, menus and full play
@@ -92,7 +120,7 @@ sound in the native player; the details, and what each game needed, are in
   (multisampled, or temporal with upscaling in the native player), a lower
   render resolution for slower graphics cards, a depth buffer, smooth shading, bezels and texture packs
   ([docs/enhancements.md](docs/enhancements.md)).
-- **In the browser:** the same games on WebGPU, with a settings panel, gamepad
+- **In the browser:** the Model 2 games on WebGPU, with a settings panel, gamepad
   and touch controls ([docs/web.md](docs/web.md)).
 - **Documented hardware:** what the games' own code shows about the boards,
   chips and protocols is written down in [docs/hw/](docs/hw/), with
@@ -135,6 +163,7 @@ Guides:
 - [docs/usage.md](docs/usage.md): the full command catalogue with examples.
 - [docs/play.md](docs/play.md): the native player, its launcher and settings, with common questions (picture too bright, the operator menu, portable mode) first.
 - [docs/wheels.md](docs/wheels.md): setting up a wheel, pedals, a shifter or a handbrake, and what to do when one is not recognised. [docs/wheel-recognition.md](docs/wheel-recognition.md) is for contributors: the table of known wheels, its sources, and how to add one.
+- [docs/cheats-model3.md](docs/cheats-model3.md): finding a cheat in a Model 3 game by running it (`make m3-ram-search`), confirming it and recording it for the player's Cheats page.
 - [docs/bezels.md](docs/bezels.md): bezels: turning them on, making your own frame, lighting it from the game, covers, and why a frame is not showing. [docs/bezels-reference.md](docs/bezels-reference.md) has every rule, key, signal and limit. [docs/bezel-art.md](docs/bezel-art.md) is for making frames: prompts, image generators, cutting, lamps, the sidecar, `remodel bezel check` and a contact sheet.
 - [docs/steam-deck.md](docs/steam-deck.md): the player on a Steam Deck, with a Steam entry for each game (untested on a Deck).
 - [docs/photo-mode.md](docs/photo-mode.md): the player's photo mode (free camera, time scrub, depth of field, captures).
@@ -151,6 +180,7 @@ Guides:
 - [docs/force-feedback.md](docs/force-feedback.md): force feedback and rumble: what the games send, pad rumble and steering wheel force.
 - [docs/force-feedback-spec.md](docs/force-feedback-spec.md): the clean-room specification wheel force was built from, and where the build departs from it.
 - [docs/raw-input.md](docs/raw-input.md): design note on raw input for several light guns (research, not implemented).
+- [docs/design/board-interface.md](docs/design/board-interface.md): how both boards keep the same features, and the plan for one player over every board.
 - [CHANGELOG.md](CHANGELOG.md): the tagged versions and what each one brought.
 - [docs/architecture.md](docs/architecture.md): the crate layout and what is shared across Model 2.
 - [docs/recompiler.md](docs/recompiler.md): the static recompiler.
@@ -180,6 +210,7 @@ Hardware notes ([docs/hw/](docs/hw/)):
 - [i960-timing-design.md](docs/hw/i960-timing-design.md): the slower timing the Model 2A games run with: the setting, why, and what was checked.
 - [tilemap.md](docs/hw/tilemap.md): the 2D tile layer.
 - [sound.md](docs/hw/sound.md): 68000 + SCSP and the DSB2 music board; [dsb1.md](docs/hw/dsb1.md): the DSB1; [multipcm.md](docs/hw/multipcm.md): the original Model 2's MultiPCM sample chips; [z80.md](docs/hw/z80.md): the Z80 core.
+- [ppc603e.md](docs/hw/ppc603e.md): the PowerPC 603e core (Model 3's main CPU); [model3.md](docs/hw/model3.md): Model 3 findings and the board model its games play on; [model3-link.md](docs/model3-link.md): Model 3's network board as the games use it, its firmware, and link play between cabinets.
 
 Asset conventions: [logo and app icon](assets/README.md), [posters](assets/posters/README.md), [bezels](assets/bezels/README.md).
 

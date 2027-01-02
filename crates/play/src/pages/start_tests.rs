@@ -11,6 +11,8 @@ struct Rig {
     ctx: egui::Context,
     rom: PathBuf,
     default_rom: bool,
+    /// `Facts::hidden`: experimental games found and not listed.
+    hidden: usize,
     frames: usize,
 }
 
@@ -24,7 +26,7 @@ fn tmp(name: &str) -> PathBuf {
 impl Rig {
     fn new(rom: PathBuf, default_rom: bool) -> Rig {
         let ctx = gallery::context(egui::vec2(1280.0, 720.0));
-        let mut r = Rig { start: Start::default(), ctx, rom, default_rom, frames: 0 };
+        let mut r = Rig { start: Start::default(), ctx, rom, default_rom, hidden: 0, frames: 0 };
         r.start.kit.set_source(Source::Pad);
         r.settle();
         r
@@ -39,8 +41,10 @@ impl Rig {
         let pad: Vec<(Nav, bool)> = pad.iter().map(|&n| (n, false)).collect();
         let mut input = gallery::input(egui::vec2(1280.0, 720.0), self.frames);
         input.events = events;
-        let (start, facts) =
-            (&mut self.start, Facts { rom: &self.rom, default_rom: self.default_rom, open: true, logo: None });
+        let (start, facts) = (
+            &mut self.start,
+            Facts { rom: &self.rom, default_rom: self.default_rom, open: true, logo: None, hidden: self.hidden },
+        );
         let mut out = Vec::new();
         let mut drawn = self.ctx.run_ui(input, |ui| out = start.ui(ui.ctx(), &pad, &facts));
         drawn.textures_delta.clear();
@@ -157,6 +161,28 @@ fn a_folder_with_nothing_to_play_says_where_it_looked_and_lists_what_works() {
     assert!(r.start.which && r.shows("Games that work"));
     r.press(Nav::Back);
     assert!(!r.start.which && !r.start.quitting);
+    fs::remove_dir_all(&root).unwrap();
+}
+
+/// A folder of experimental Model 3 sets alone, with them hidden: the start
+/// page, not an empty launcher, saying what is there and how to list it.
+#[test]
+fn a_folder_of_experimental_games_alone_offers_to_list_them() {
+    let root = tmp("experimental");
+    let mut r = Rig::new(root.clone(), false);
+    r.hidden = 2;
+    r.start.scanned(&Found {
+        root: root.clone(),
+        sets: Vec::new(),
+        files: 2,
+        readable: true,
+        empty: false,
+        denied: false,
+    });
+    r.settle();
+    assert!(r.shows("No games found here"));
+    assert!(r.start.kit.painted_part("It holds 2 experimental games, not listed yet."));
+    assert_eq!(r.press(Nav::Accept), [Out::ShowExperimental], "the first row");
     fs::remove_dir_all(&root).unwrap();
 }
 

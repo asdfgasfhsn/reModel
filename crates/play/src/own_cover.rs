@@ -12,7 +12,7 @@ use std::time::SystemTime;
 
 use crate::look::Look;
 use egui::{Color32, ColorImage};
-use romset::Game;
+use romset::catalogue::Entry;
 
 /// A card's picture is this wide at most.
 const CARD: usize = 256;
@@ -66,8 +66,8 @@ pub enum Letter {
 }
 
 /// The set whose choice `game` follows: its title's.
-pub fn key(game: &Game) -> &'static str {
-    romset::games::find(romset::variants::title_of(game.id)).map_or(game.id, |g| g.id)
+pub fn key(game: &Entry) -> &'static str {
+    romset::catalogue::find(romset::catalogue::title_of(game.id)).map_or(game.id, |g| g.id)
 }
 
 fn parse(line: &str) -> Option<(String, Choice)> {
@@ -127,12 +127,12 @@ pub fn trouble(dir: &Path) -> Option<String> {
 }
 
 /// `game`'s title's choice in the covers folder `dir`.
-pub fn choice(game: &Game, dir: &Path) -> Choice {
+pub fn choice(game: &Entry, dir: &Path) -> Choice {
     read(dir).unwrap_or_default().choices.remove(key(game)).unwrap_or_default()
 }
 
 /// Keep `choice` for `game`'s title.
-pub fn set(game: &Game, dir: &Path, choice: Choice) -> Result<(), String> {
+pub fn set(game: &Entry, dir: &Path, choice: Choice) -> Result<(), String> {
     let Kept { choices: mut all, others } = read(dir)?;
     if choice == Choice::default() {
         all.remove(key(game));
@@ -153,7 +153,7 @@ pub fn set(game: &Game, dir: &Path, choice: Choice) -> Result<(), String> {
 }
 
 /// The pictures named after `game`: its set's, its parent's, its title's.
-fn named(game: &Game, dir: &Path) -> impl Iterator<Item = PathBuf> {
+fn named(game: &Entry, dir: &Path) -> impl Iterator<Item = PathBuf> {
     let stems = [Some(game.id), game.parent, Some(key(game))];
     let dir = dir.to_path_buf();
     let all = stems.into_iter().flatten().flat_map(move |s| {
@@ -165,7 +165,7 @@ fn named(game: &Game, dir: &Path) -> impl Iterator<Item = PathBuf> {
 
 /// The picture of the player's that `choice` means to show for `game`, there
 /// or not. None: ours.
-pub fn meant(game: &Game, dir: &Path, choice: &Choice) -> Option<PathBuf> {
+pub fn meant(game: &Entry, dir: &Path, choice: &Choice) -> Option<PathBuf> {
     match &choice.source {
         Source::Ours => None,
         Source::File(p) => Some(dir.join(p)),
@@ -193,7 +193,7 @@ pub fn read_picture(path: &Path) -> Result<Vec<u8>, String> {
 static BROKEN: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
 
 /// What is wrong with the chosen picture, in a few words.
-pub fn problem(game: &Game, dir: &Path, choice: &Choice) -> Option<&'static str> {
+pub fn problem(game: &Entry, dir: &Path, choice: &Choice) -> Option<&'static str> {
     let path = meant(game, dir, choice)?;
     if !path.is_file() {
         return Some("Your picture is missing");
@@ -240,7 +240,7 @@ pub fn cover_from(path: &Path, whole: bool) -> Result<Arc<ColorImage>, String> {
 
 /// A card's picture: the player's at `path`, or (None) ours, as the cover it
 /// would be, small.
-pub fn card(game: &Game, path: Option<&Path>, title: bool, whole: bool) -> Result<ColorImage, String> {
+pub fn card(game: &Entry, path: Option<&Path>, title: bool, whole: bool) -> Result<ColorImage, String> {
     let small = |image| crate::launcher::shrink(image, CARD);
     let Some(path) = path else {
         let ours = crate::art::poster_in(crate::look::chosen(), game);
@@ -347,12 +347,12 @@ fn blurred(p: &crate::art::Picture) -> ColorImage {
 
 /// `game`'s cover: the player's picture, else (none chosen, or it is gone or
 /// cannot be read) our poster. None for neither.
-pub fn load(game: &Game, dir: &Path) -> Option<(ColorImage, Letter)> {
+pub fn load(game: &Entry, dir: &Path) -> Option<(ColorImage, Letter)> {
     load_as(game, dir, &choice(game, dir))
 }
 
 /// The same, were `choice` the game's.
-pub fn load_as(game: &Game, dir: &Path, choice: &Choice) -> Option<(ColorImage, Letter)> {
+pub fn load_as(game: &Entry, dir: &Path, choice: &Choice) -> Option<(ColorImage, Letter)> {
     let theirs: Vec<PathBuf> = match &choice.source {
         Source::Named => named(game, dir).collect(),
         _ => meant(game, dir, choice).into_iter().collect(),
@@ -371,7 +371,7 @@ pub fn load_as(game: &Game, dir: &Path, choice: &Choice) -> Option<(ColorImage, 
 }
 
 /// `image` with `game`'s title on it as `letter` says, if it says.
-pub fn lettered(image: &ColorImage, game: &Game, letter: Letter) -> Option<ColorImage> {
+pub fn lettered(image: &ColorImage, game: &Entry, letter: Letter) -> Option<ColorImage> {
     match letter {
         Letter::Poster(of) => Some(crate::titled::bake(image, game, of)),
         Letter::Scrim => Some(crate::titled::bake_on_scrim(image, game)),
@@ -396,8 +396,8 @@ mod tests {
         std::fs::write(path, png::encode_rgba(w, h, &px)).unwrap();
     }
 
-    fn game(id: &str) -> &'static Game {
-        romset::games::find(id).unwrap()
+    fn game(id: &str) -> Entry {
+        romset::catalogue::find(id).unwrap()
     }
 
     const RED: Color32 = Color32::from_rgb(200, 0, 0);
@@ -410,22 +410,22 @@ mod tests {
     fn a_named_picture_is_taken_without_choosing_and_ours_puts_ours_back() {
         let dir = folder("named");
         let g = game("daytona");
-        let (_, letter) = load(g, &dir).unwrap();
+        let (_, letter) = load(&g, &dir).unwrap();
         assert_eq!(letter, Letter::Poster(Look::Default));
         draw(&dir.join("daytona.png"), 300, 200, [200, 0, 0]);
-        let (image, letter) = load(g, &dir).unwrap();
+        let (image, letter) = load(&g, &dir).unwrap();
         assert_eq!((middle(&image), letter), (RED, Letter::None), "no title unless asked");
         // A version of the title has it too.
-        assert_eq!(middle(&load(game("daytonase"), &dir).unwrap().0), RED);
-        set(g, &dir, Choice { source: Source::Ours, ..Choice::default() }).unwrap();
-        assert_eq!(load(g, &dir).unwrap().1, Letter::Poster(Look::Default));
+        assert_eq!(middle(&load(&game("daytonase"), &dir).unwrap().0), RED);
+        set(&g, &dir, Choice { source: Source::Ours, ..Choice::default() }).unwrap();
+        assert_eq!(load(&g, &dir).unwrap().1, Letter::Poster(Look::Default));
         assert_eq!(
-            load(game("daytonase"), &dir).unwrap().1,
+            load(&game("daytonase"), &dir).unwrap().1,
             Letter::Poster(Look::Default),
             "the choice is the title's"
         );
-        set(g, &dir, Choice { title: true, ..Choice::default() }).unwrap();
-        assert_eq!(load(g, &dir).unwrap().1, Letter::Scrim);
+        set(&g, &dir, Choice { title: true, ..Choice::default() }).unwrap();
+        assert_eq!(load(&g, &dir).unwrap().1, Letter::Scrim);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -437,8 +437,8 @@ mod tests {
         // By its length: never read (the file has no blocks of its own).
         std::fs::File::create(&named).unwrap().set_len(MOST_BYTES + 1).unwrap();
         assert!(read_picture(&named).unwrap_err().contains("too big"));
-        assert_eq!(load(g, &dir).unwrap().1, Letter::Poster(Look::Default));
-        assert_eq!(problem(g, &dir, &Choice::default()), Some("Your picture's file is too big"));
+        assert_eq!(load(&g, &dir).unwrap().1, Letter::Poster(Look::Default));
+        assert_eq!(problem(&g, &dir, &Choice::default()), Some("Your picture's file is too big"));
         // With far more data than its size: its own pixels, and no more is
         // unpacked (the png crate's tests see to that).
         let mut bomb = png::encode_rgba(64, 4096, &vec![0; 64 * 4096 * 4]);
@@ -447,7 +447,7 @@ mod tests {
         bomb[29..33].copy_from_slice(&crc.to_be_bytes());
         std::fs::write(&named, bomb).unwrap();
         assert!(cover_from(&named, false).is_ok());
-        assert_eq!(load(g, &dir).unwrap().1, Letter::None, "theirs");
+        assert_eq!(load(&g, &dir).unwrap().1, Letter::None, "theirs");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -459,7 +459,7 @@ mod tests {
         let held: &[u8] = b"daytona\tfile\tplain\tfill\tcaf\xe9.png\n";
         std::fs::write(dir.join(FILE), held).unwrap();
         let ours = Choice { source: Source::Ours, ..Choice::default() };
-        let why = set(g, &dir, ours.clone()).unwrap_err();
+        let why = set(&g, &dir, ours.clone()).unwrap_err();
         assert!(why.contains("choices.txt") && trouble(&dir).is_some(), "{why}");
         assert_eq!(std::fs::read(dir.join(FILE)).unwrap(), held);
         std::fs::remove_dir_all(&dir).unwrap();
@@ -470,8 +470,8 @@ mod tests {
         let dir = folder("bom");
         let text = "\u{feff}daytona\tours\tplain\tfill\t\nvf2\tvideo\tplain\tfill\tnew.mp4\n# mine\n";
         std::fs::write(dir.join(FILE), text).unwrap();
-        assert_eq!(choice(game("daytona"), &dir).source, Source::Ours);
-        set(game("stcc"), &dir, Choice { title: true, ..Choice::default() }).unwrap();
+        assert_eq!(choice(&game("daytona"), &dir).source, Source::Ours);
+        set(&game("stcc"), &dir, Choice { title: true, ..Choice::default() }).unwrap();
         let now = std::fs::read_to_string(dir.join(FILE)).unwrap();
         for line in ["vf2\tvideo\tplain\tfill\tnew.mp4\n", "# mine\n", "daytona\tours", "stcc\tnamed\ttitle"] {
             assert!(now.contains(line), "{line:?}: {now:?}");
@@ -485,18 +485,18 @@ mod tests {
         let g = game("vf2");
         draw(&dir.join("flyer.png"), 200, 300, [200, 0, 0]);
         let chosen = Choice { source: Source::File("flyer.png".into()), title: false, whole: false };
-        set(g, &dir, chosen.clone()).unwrap();
-        assert_eq!(choice(g, &dir), chosen);
-        assert_eq!(middle(&load(g, &dir).unwrap().0), RED);
-        assert_eq!(problem(g, &dir, &chosen), None);
+        set(&g, &dir, chosen.clone()).unwrap();
+        assert_eq!(choice(&g, &dir), chosen);
+        assert_eq!(middle(&load(&g, &dir).unwrap().0), RED);
+        assert_eq!(problem(&g, &dir, &chosen), None);
         std::fs::write(dir.join("flyer.png"), b"not a picture").unwrap();
-        assert_eq!(load(g, &dir).unwrap().1, Letter::Poster(Look::Default));
-        assert_eq!(problem(g, &dir, &chosen), Some("Your picture can't be read"));
+        assert_eq!(load(&g, &dir).unwrap().1, Letter::Poster(Look::Default));
+        assert_eq!(problem(&g, &dir, &chosen), Some("Your picture can't be read"));
         std::fs::remove_file(dir.join("flyer.png")).unwrap();
-        assert_eq!(load(g, &dir).unwrap().1, Letter::Poster(Look::Default));
-        assert_eq!(problem(g, &dir, &chosen), Some("Your picture is missing"));
+        assert_eq!(load(&g, &dir).unwrap().1, Letter::Poster(Look::Default));
+        assert_eq!(problem(&g, &dir, &chosen), Some("Your picture is missing"));
         // Choosing nothing again takes the line out.
-        set(g, &dir, Choice::default()).unwrap();
+        set(&g, &dir, Choice::default()).unwrap();
         assert_eq!(std::fs::read_to_string(dir.join(FILE)).unwrap(), "");
         std::fs::remove_dir_all(&dir).unwrap();
     }

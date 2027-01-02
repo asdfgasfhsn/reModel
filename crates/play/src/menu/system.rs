@@ -92,7 +92,20 @@ pub struct SystemView {
     /// The titles of the games with their own values for each page
     /// (`page_keys` order).
     pub keepers: [Vec<String>; KEEP_PAGES],
+    /// "Show experimental games" is on: the launcher lists the games not
+    /// ready for release too.
+    pub experimental: bool,
 }
+
+/// A Model 3 set as the rumble line names it: its launcher name, and
+/// whether its force feedback is decoded (`romset::games::m3_force_feedback`).
+pub fn m3_rumble_game(set: &str) -> (String, bool) {
+    (romset::catalogue::display_name(set), romset::games::m3_force_feedback(set).is_some())
+}
+
+/// The help under System settings' "Show experimental games" row.
+pub const EXPERIMENTAL_HELP: &str = "Lists the Model 3 games that are not ready for release yet too, marked \
+                                     Experimental. They may stop or draw wrongly.";
 
 impl SystemView {
     /// A page's footer: which games keep their own values for it.

@@ -11,7 +11,8 @@ goes on exactly where it was, and a run with a photo session in the middle
 ends on the same state hash as one without (`make photo-check`).
 
 It is native only; the browser build doesn't have it (below, "In the
-browser").
+browser"). A Model 3 set has it too, with the same dock, controls, scripts
+and files and a few rows fewer (below, "Model 3").
 
 It isn't offered in link play (a photo is one machine's picture) or in a
 network game: pausing one machine would hold up the other players, so F8
@@ -92,7 +93,8 @@ tab).
   **Tint**, and **Shading** (the game's setting, flat, vertex or pixel).
 - **Effects**: **Vignette**, **Film grain**, **Aberration** (chromatic),
   **Bloom**, **Motion blur** (4 to 32 images averaged) and its **Shutter**
-  (the share of the frame before that it covers).
+  (the share of the frame before that it covers; over a Model 3 set, how
+  many frames the images take: "Model 3", below).
 - **Frame**: **Letterbox** (2.39:1, 1.85:1, 16:9, 4:3, 1:1 bars), **Photo
   size** (the window's, 1080p, 1440p, 4K (2160) or 8K (4320) lines, the window's
   picture's shape), **HUD** (the game's HUD over the photo, as the game drew it,
@@ -110,7 +112,11 @@ starting from the game's.)
 and for making the same picture again: `FRAME[:KEY=VALUE,...]`, sessions
 separated by `;`. When the game reaches FRAME the player opens photo mode,
 applies the settings in order, takes one photo (waiting for the PNG),
-prints a `photo` line and closes it. Keys:
+prints a `photo` line and closes it. Sessions run in frame order however
+they are written. One runner does this for both boards' players
+(`photo::run_script`; since 2026-12-20, Model 3's had no frame order and
+no `stay=`): only opening photo mode on the frame, the scrub, keeping a
+moment and grabbing the picture are each board's own. Keys:
 
 | Key | Value |
 |---|---|
@@ -123,7 +129,7 @@ prints a `photo` line and closes it. Keys:
 | `focus` | focus distance in the scene's scale |
 | `bokeh`, `exposure`, `contrast`, `saturation`, `warmth`, `tint`, `vignette`, `grain`, `aberration` | the look's values as the dock has them (exposure in stops) |
 | `letterbox` | `W:H` or a ratio |
-| `blur`, `shutter` | motion blur images and shutter (a share of a frame) |
+| `blur`, `shutter` | motion blur images and shutter (a share of a frame; on Model 3, the share of the images that are frames of their own) |
 | `hud`, `background`, `depth` | `on` or `off` |
 | `shading` | `flat`, `vertex` or `pixel` |
 | `bloom` | percent |
@@ -281,7 +287,7 @@ Supersampling and memory: as many times the photo's size a side (up to
 4) as keeps the drawn picture under about 36 million pixels, within the
 GPU's largest texture and within a budget of about 1.4 GB. The photo pass
 keeps about 28 bytes a drawn pixel (measured with the driver allocator's
-report on an RTX 2080 SUPER: the picture, its depth and depth test, the 3D
+report on an NVIDIA desktop GPU: the picture, its depth and depth test, the 3D
 layer and its depth buffer, the 16-bit float picture the look works on, the
 bloom chain), 8 more each with the HUD and with motion blur (their
 pictures and the sum). 1080p is drawn at 4x (7680x4320), 1440p at 3x, 4K at
@@ -308,7 +314,7 @@ the budget allows, then 1x alone. A photo fails only if even that does not
 fit. The draw runs in a wgpu error scope, so an out-of-memory error is
 caught and not the player's panic.
 
-Measured (2026-11-17, RTX 2080 SUPER 8 GB, Vulkan, daytona, `res=4k`; the
+Measured (2026-11-17, an NVIDIA desktop GPU with 8 GB, Vulkan, daytona, `res=4k`; the
 desktop held 6.3 GB of the 8 GB before the player started): before, a 4K
 photo drew at 7680x4320 with 4x MSAA (16 samples a pixel; the multisampled
 colour and depth alone 1 GB, 1.8 GB or more with the rest) and failed with
@@ -372,7 +378,7 @@ pictures looked at):
 
 ## Costs
 
-Measured on the development machine (16-core desktop, RTX 2080 SUPER):
+Measured on the development desktop:
 
 - **History, while playing**: a save state every 60 frames, 2.4 to 3.9 ms
   on the game's thread (`topskatr`, `lastbrnx`, `stcc`; 10 to 12 ms on a
@@ -404,6 +410,170 @@ Measured on the development machine (16-core desktop, RTX 2080 SUPER):
   drawn in the game's order (skies, but also large floors and roads), which
   would blur the road under a car as if far away; photo mode draws its own
   1/z of every polygon instead.
+
+## Model 3
+
+A Model 3 set in the player's window (`remodel-play --model3 SET`, or
+from the launcher) opens the same photo mode: F8, the Esc menu's **Photo
+mode**, Select+Y, `--photo` (the same script; `--photo-history` and
+`--photo-dir` too). The dock, the keys, the pad, the mouse, the shutter,
+the photo sizes and the file names are the Model 2 player's own
+(`crate::photo::Mode`); what is the board's is in
+`crates/play/src/m3/photo.rs` behind three steps:
+
+- **The frame shown and the time scrub**: the history keeps what the
+  board's picture is made from, not machine states. For every picture
+  the lister takes (`m3.rs`), it keeps the Real3D device's state and the
+  tile generator's (about 4.3 MB a scene in `vf3a`, 5.7 in `daytona2`,
+  3.6 in `scud`) and the texture sheets' changes, packed on a thread of
+  its own (`model3::photo::History`: a whole scene every 60, the others
+  the bytes that differ from it, LZ4; the sheets as a base plus each
+  picture's parts). Scrubbing lists a held scene again; nothing is run.
+  With run-ahead on, the pictures the lister takes are run-ahead's
+  machine's, so the history and live are the frames shown, as on
+  Model 2 (docs/play.md, "Run-ahead on Model 3"); turning it on or off
+  starts the history again.
+- **The free camera**: the scene is listed again from the photo's eye
+  (`model3::draw::list_seen`): every placing the game's camera made is
+  composed with the photo's camera, so the lister's own culling (against
+  the photo's view), clipping (near plane: **Near clip**) and lighting
+  (the light turned with the eye) work for the new view. **Field of
+  view** scales the views' focal lengths.
+- **The photo**: the Model 3 renderer (`gpu::m3`) draws the list at a
+  whole multiple of the board's 496x384 (about twice the photo's lines,
+  32 M pixels at most, edge smoothing's supersampling counted, 1x if
+  that fails), and the Model 2 player's passes
+  (`gpu::PhotoPasses`, split out of `gpu::Renderer::photo` and unchanged
+  for Model 2) lay depth of field (from a 1/z of the list's own
+  polygons, `gpu::m3::depth_triangles`), the look, the HUD and the finish
+  (downsample, aberration, grain, vignette, letterbox) over it.
+- **Motion blur** (Effects, the same **Motion blur** and **Shutter**
+  rows and `blur=`, `shutter=` in a script): the history has whole
+  pictures and nothing between them (Model 2's are posed between the
+  frame before and this one by smooth motion; Model 3's smooth motion,
+  `model3::smooth`, could pose them too, not yet done), so the images are the
+  pictures held before the one shown, each listed again from the photo's
+  camera as it is, drawn with its own texture sheets and 2D layer behind,
+  and averaged with it by the same passes (`gpu::PhotoPasses::accumulate`,
+  Model 2's sum split out). The **Shutter** says how many frames that
+  takes: of the images, that share are pictures of their own (`8 images`
+  at 50%: the last 4 pictures held; at 100%, 8; at least 2), so a long
+  shutter is a long exposure, not more samples of one frame. A picture is
+  a frame where the game lists one every frame (`daytona2` in a race: 8
+  pictures are frames 4993 to 5000, an eighth of a second); where it
+  lists fewer (`vf3a` in places), they reach further back (8 pictures,
+  frames 970 to 1000). The depth (the focus), the HUD and the 2D layer
+  in front are the shown picture's; 3D parts the game keeps still on the
+  screen (`daytona2`'s map and speedometer) stay sharp. The window's
+  preview averages at most 8 of them, spread over the same frames (as
+  Model 2's draws at most 8 images); the photo all of them, up to as
+  many as 512 MiB holds of the scenes and their texture sheets (a scene
+  unpacked plus 11 MB of sheets each, the most it can have: 34 in `vf3a`,
+  30 in `daytona2`; `MOST_HELD_BYTES`), fewer spread over the same frames
+  as the preview's are, and its line says which (`8 pictures of frames
+  5093 to 5100 averaged`). A script's `blur=` goes to 64 images, as on
+  Model 2 (whose images are the scene posed again, not pictures held, so
+  it holds none). With
+  `--fast` the lister passes some pictures by, so the frames it takes
+  have fewer pictures.
+
+Over a Model 3 set the **HUD** is the front tile layer (the credits,
+`INSERT COIN(S)`, a race's text), laid sharp where the picture with it
+differs from the one without, and **2D background** is the tile layer
+behind the 3D.
+
+What Model 3 lacks beside Model 2 (rows left out, as the dock leaves out
+any that does nothing):
+
+- **Shading**, **Bloom**, **Depth buffer** (Look, Effects, Frame): the
+  Model 2 renderer's settings. A Model 3 photo is drawn with the
+  window's picture styles instead (since 2026-12-17: the glow and the
+  Comic look as the window has them, and its edge smoothing where the
+  photo is not drawn at twice its size or more, and only as much of it
+  as keeps the picture drawn within the 32 M pixels: 4x for 8x, else
+  none; docs/play.md, "Picture
+  styles", "On a Model 3 board"), so its glow is the Picture page's, not
+  a row of the dock's (spread as far over the photo as over the window:
+  a level of it more each time the photo is drawn twice as large as the
+  window's picture, as a Model 2 photo's glow has), and the Comic look is in it, which a Model 2
+  photo leaves out.
+- **Save this moment** scrubbed back: the history keeps pictures, not
+  machine states, so only live (the quick save) works; it says so. With
+  run-ahead on, live is a quick save of the game's own machine, which is
+  the run-ahead frames (1 to 3) behind the picture shown: the state saved
+  is those frames before the photo's moment.
+- A HUD's 3D parts in the racers (`daytona2`, `scud`, `srally2`,
+  `lemans24`, `harley`: the map, the speedometer and its needle;
+  `romset`'s `hud_3d`) go with the **HUD** row: left out with it off, and
+  with it on laid over the photo where the game drew them, whatever the
+  camera does. `lostwsga`'s and `skichamp`'s share their view with parts
+  of the scene and stay; *not looked at* in the others.
+- What the game left out of its scene (culled before the board saw it)
+  must be missing from a moved camera, as on Model 2 (*unconfirmed*: not
+  yet seen in a photo).
+
+*Confirmed* (2026-12-16, scripted and `--nav` runs in a hidden window,
+one NVIDIA GPU, Vulkan; the photos and the window's `--shot` looked at):
+
+- The game is left alone: `vf3a` to frame 1200 ends on state hash
+  `7429cf8f52a00752` (the sound boards' `6ebf2216e533bcb9`) with photo
+  mode opened three times (frames 1000, 1100, 1150: at live, orbited,
+  scrubbed 60 back) and taken, as without; opened by the pad (Select+Y,
+  a tab changed, B) in a run at the board's speed, the same.
+- Photos of `vf3a` (the fighters on the beach at live, orbited 40 degrees,
+  moved in, scrubbed back 120 frames, orbited and tilted with depth of
+  field), `daytona2` and `scud` in a race (at live, orbited behind the
+  car, scrubbed back 150 frames): the moved camera keeps the scene's
+  lighting and shadows, culls and clips for the new view; depth of field
+  focuses on the car or the fighters. The window in photo mode shows the
+  dock over the picture as on Model 2.
+- Motion blur (2026-12-17, hidden runs, the photos looked at with it
+  off and on): `daytona2` in attract, a replay camera standing still as
+  a car passes (8 pictures: the car and the fence it passes behind
+  streak) and the chase camera orbited 25 degrees (16 images at 50%,
+  8 pictures, with depth of field: the stands and the wall streak, the
+  car it follows stays nearly sharp); `vf3a`, 4 to 32 pictures. `vf3a`
+  to frame 1200 with a quick save at 900 and three blurred photos
+  (frames 1000, 1100 orbited, 1150 scrubbed 60 back) ends on
+  `7429cf8f52a00752` and `6ebf2216e533bcb9`, as without. A Model 2
+  photo with 8-image blur (`daytona`, frame 1500) is byte for byte the
+  one before (the sum's pass split out).
+- Model 2's photos are unchanged: `topskatr` and `stcc` (the
+  `make photo-check` session and a plain 4K one) are byte for byte the
+  photos of the commit before.
+
+*Not checked*: a drawn window at full redraw rate (the hidden one draws
+about once a second, so the window's cost while flying the camera is
+not measured), the keys, mouse and a real pad by hand (the pad by `--nav`
+only), macOS and Windows, and the sets beyond these three.
+
+Costs (`vf3a`, `daytona2`, `scud` on a laptop):
+
+- **History while playing**: about 2 ms of the packing thread's time a
+  picture; nothing on the board's thread (the lister hands over its scene
+  and takes a spare back). Ten seconds hold about 110 MB in `vf3a`'s
+  fights (its scenes change a lot), 56 MB in a `daytona2` race, 66 MB in
+  `scud`'s (`photo history ...` at the end of a run); 256 MiB at most,
+  past which the oldest go. With `--fast` the lister passes some pictures
+  by, and the scrub has fewer of them.
+- **Opening**: 14 to 155 ms (the scene restored, listed and drawn at the
+  window's size for the focus); 250 ms on a `scud` scene of 58,000
+  polygons. **Scrubbing** to a held picture: 6 to 13 ms (`vf3a`, 1 to
+  600 frames back; two scenes unpacked), then its listing and drawing.
+- **Taking a photo**: drawn at 5952x4608 or 6534x4224 for 4K in 80 to
+  310 ms; the PNG written on a thread in 0.3 to 1.4 s.
+- **Motion blur**: each picture is recalled from the history (3 to 10
+  ms), listed for the camera and drawn: a 1080p photo of `daytona2`
+  (drawn at 2976x2304) took 92 to 190 ms without, 270 to 630 ms with 8
+  pictures; `vf3a` 65 ms with 4, 280 to 320 ms with 8, 730 ms with 32.
+  While photo mode is open with it on it holds the pictures' scenes
+  (4.3 MB each in `vf3a`, 6.4 in `daytona2`: up to about 200 MB at 32)
+  and their lists, their texture sheets where they differ from the
+  shown one's (11 MB each, shared by those alike; scenes and sheets 512
+  MiB at most, the lists not counted; sent to the GPU before
+  each that differs and the shown one's after), and on the GPU the sum,
+  8 bytes a pixel of the picture drawn (55 MB at 2976x2304, 256 MB at
+  the 32 M pixels most). All of it goes when photo mode closes.
 
 ## The browser
 

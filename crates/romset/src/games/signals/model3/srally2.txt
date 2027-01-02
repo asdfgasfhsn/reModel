@@ -1,0 +1,19 @@
+# Sega Rally 2 (Model 3, `srally2`) bezel signals (docs/games/srally2.md, "Bezel signals"), in the
+# format of crates/romset/src/games/signals.rs.
+# Wired: `games::m3_signals_text`, read through the Model 3 board's signal port (`model3::signals`).
+# BYTE ORDER: big-endian. Every ADDR is as the PowerPC sees it and every word (the floats too) is read
+# most significant byte first; the port says so
+# (`SignalPort::big_endian`) and the reader turns each word.
+# LAMPS: REG is the offset of Model 3's one lamps port from the control latch (0xF004_0014, a byte),
+# not a Model 2 output register; MASK its bit. It fits the Model 2 limits (REG below 64, MASK a byte).
+# Frames are from power-on with the play-through keys (tools/m3-playthrough.sh srally2). `srally2x`
+# and the prototypes have their own programs and are not covered.
+gate|0x22cf88:l|gt 0|The stage clock (the cheat's hold-clock word), derived, not a flag the game keeps: 0 before the stage (to frame 3999), 0xBB8 at 4000, falling by 1 a frame, 0 again at time up (7500 on). Evidence (2026-12-22): a 20000-frame run from power-on with no input, read every 100 frames, read it, the speed, the revs and the place all 0 at all 200 samples
+game.speed|0x22f3a8:l:float|56|The car's speed in metres a second, an IEEE single: km/h = v * 3.6. Confirmed against the HUD: 92, 74, 46, 51 and 61 km/h at frames 4500, 5000, 5500, 6000 and 7000 read 25.64, 20.73, 13.01, 14.21 and 17.23 (the only longs, with a copy at 0x1b0c24). MAX 56 is the top seen (55.4, 200 km/h, the accelerator held and the wheel left alone) rounded up, not a limit the game states
+game.rpm|0x22f368:l:float|0 9000|The rev counter's needle as an IEEE single in revs a minute (the dial is x100, 0 to 80). Confirmed against the needle: about 6000, 4200, 2800, 3200 and 3800 read 5756, 4666, 2863, 3139 and 3833 at frames 4500 to 7000; 0x22f364 beside it runs a little ahead (the engine, the needle following) and 0x22f360 reads 8500 in a race. 9000 is the top seen (at the start line)
+game.time_left|0x22cf88:l|0 3000|The stage clock in frames, 0xBB8 (3000, 50 s) at the start of the first stage, falling by 1 a frame; the HUD's seconds (0x13ab7c) follow it. Confirmed by the cheat (docs/games/srally2.md, Cheats). Another stage may start higher and reads 1 until it falls below 3000
+game.position|0x22d018:l|field 16 from0|The place counted from 0 (0 first), in a field of 16. Confirmed by the cheat: held at 0 the HUD says 1st/16; unheld it read 15 (16th/16) all through the blind stage. UNCONFIRMED: the places between, and the field on other stages. 0 in attract and before the stage, which the gate hides
+lamp.start|0x14|0x04|Lamps port bit 2. Confirmed by the OUTPUT TEST (test menu, five services from EXIT, test), whose cursor moves between START and VIEW CHANGE every 60 frames and lights that lamp: 0x24 with START marked (frame 780), 0x28 with VIEW CHANGE (760); bit 5 (0x20) is set through the test and in attract and is not a lamp the test names. Not seen lit in play (from the coin at 1250 to the race)
+lamp.view1|0x14|0x08|Bit 3, the VIEW CHANGE lamp (the only view button). Confirmed by the OUTPUT TEST (above); lit through most of the race (0xF8, 0xB8 from 4000), off for moments (0xF0, 0xB0)
+# Bits 4 to 7 change in the race (0x30 to 0xF0) and the COCKPIT REACTION TEST moves bits 4 to 6: the
+# moving cabinet's, not lamps; left out. Not found: the gear (the HUD showed AT 1 throughout), the lap.

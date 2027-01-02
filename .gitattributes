@@ -5,6 +5,7 @@
 # Per-game tables (tours, pokes, values, moves) and the pace test's data.
 crates/romset/src/games/**/*.txt text eol=lf
 crates/model2/tests/data/*.txt text eol=lf
+crates/play/golden/*.txt text eol=lf
 # The issue form, which the report tests check the app's fields against.
 .github/ISSUE_TEMPLATE/*.yml text eol=lf
 # Docs and sources that tests compare with each other or read examples from.

@@ -1,7 +1,7 @@
 reModel @VERSION@ (@TARGET@)
 ===========================
 
-remodel-play runs Sega Model 2 arcade games in a window: the game's own
+remodel-play runs Sega Model 2 and Model 3 arcade games in a window: the game's own
 code on an emulated board, drawn on the GPU, with both sound boards live.
 Supported so far: Top Skater (topskatr), Sega Ski Super G (skisuprg),
 Sega Touring Car Championship (stcc), Sega Water Ski (segawski),
@@ -14,6 +14,14 @@ Japanese release Sonic The Fighters (sfight), Virtua Striker (vstriker), Last Br
 (vcop), Desert Tank (desert), Virtua Cop 2 (vcop2), Sky Target
 (skytargt), Manx TT Superbike (manxtt, manxttc), Motor Raid
 (motoraid), Gunblade NY (gunblade), Dynamite Cop (dynamcop), Zero Gunner (zerogun), Pilot Kids (pltkids), Rail Chase 2 (rchase2) and Cyber Troopers Virtual-On (von).
+Model 3: Virtua Fighter 3 (vf3a), Scud Race (scud), Sega Rally 2
+(srally2), Daytona USA 2 (daytona2), Le Mans 24 (lemans24),
+Harley-Davidson & L.A. Riders (harley), Virtua Striker 2 (vs2), Fighting
+Vipers 2 (fvipers2), Sega Bass Fishing (bass), The Lost World
+(lostwsga), Star Wars Trilogy (swtrilgy), Emergency Call Ambulance
+(eca), The Ocean Hunter (oceanhun) and Ski Champ (skichamp), each with
+its versions; more are listed with Settings > System > Show
+experimental games.
 This build runs the game code on its interpreter and JIT (no recompiled
 game code is included).
 
@@ -32,6 +40,8 @@ the ROM folder, roms in the data folder (see Files):
 or start the player: with no supported set found, its start screen asks
 where your games are (Choose folder), by pad, keyboard or mouse.
 `remodel-play --rom DIR` sets the folder from the command line.
+Model 3 sets (vf3a.zip, scud.zip, ...) go in the same folder, or in a
+model3/ folder inside it; merged and split zips both work.
 
     ./remodel-play            the start screen: choose a game (arrows or
                               d-pad, Enter or A opens, Tab or the pad's

@@ -153,7 +153,7 @@ pub fn render(roms: &RomSet, tx: &[(u64, u8)], seconds: Option<f64>, wav: &Path)
             })
             .collect();
         let dsp = &b.scsp.dsp;
-        let prog = &dsp.mpro[..dsp.program_len()];
+        let prog = &dsp.mpro()[..dsp.program_len()];
         let ewa: std::collections::BTreeSet<u64> =
             prog.iter().filter(|&&o| o >> 28 & 1 != 0).map(|o| o >> 24 & 0xf).collect();
         let ira: std::collections::BTreeSet<u64> = prog.iter().map(|o| o >> 38 & 0x3f).filter(|&i| i >= 0x20).collect();

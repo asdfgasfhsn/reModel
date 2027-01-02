@@ -1,0 +1,24 @@
+# Le Mans 24 (Model 3, `lemans24`) bezel signals (docs/games/lemans24.md, "Bezel signals"), in the
+# format of crates/romset/src/games/signals.rs.
+# Wired: `games::m3_signals_text`, read through the Model 3 board's signal port (`model3::signals`).
+# BYTE ORDER: big-endian. Every ADDR is as the PowerPC sees it and every word (the floats too) is read
+# most significant byte first; the port says so
+# (`SignalPort::big_endian`) and the reader turns each word.
+# LAMPS: REG is the offset of Model 3's one lamps port from the control latch (0xF004_0014, a byte),
+# not a Model 2 output register; MASK its bit. It fits the Model 2 limits (REG below 64, MASK a byte).
+# Frames are from power-on, the play-through keys (tools/m3-playthrough.sh lemans24) from a kept file
+# set to NO LINK (the script's own first 1600 frames).
+gate|0x17fd70:l:float|gt 0|The race's time left (the cheat's hold-clock word), derived, not a flag the game keeps: 0 before the race, 120.0 from the start (4500), falling, and a little under 0 (-0.0114) from time up (about 11700). Evidence (2026-12-22): a 20000-frame run from power-on with no input, read every 100 frames, read it 0 at all 200 samples (the speed and gear words 0 too)
+game.speed|0x1ad5da:w|210|The speedometer's km/h, a halfword (a copy at 0x1b5ac6). Confirmed against the HUD digits: 36, 17, 115, 1, 18 and 37 km/h at frames 5500 to 10000 read 0x24, 0x11, 0x73, 0x1, 0x12, 0x25, the only halfwords. MAX 210 is the top seen (206, the accelerator held from the start and the wheel left alone) rounded up: a long straight may go faster, so it may want raising
+game.rpm|0x1ad5dc:w|0 10000|The engine's revs a minute, a halfword between the speed and the gear (2026-12-29), which the rev counter's bar (the band of segments over the speed, white, then yellow, then red) shows from about 4400: one segment for about 240 revs. Confirmed against the bar in the play-through: 5779, 9990, 3772, 6639, 7816, 74, 7585 and 4924 at frames 5340, 5420, 5500, 5540, 5620, 5660, 5860 and 5900 with 6, 23 (into the red), 0, 9, 16, 0, 13 and 2 segments lit. Found by searching for the words that rose, fell, rose, rose, fell, rose, fell over those frames as the bar did (the float at 0x17f224 follows it too). 10000 is the top seen (9990, the bar into the red) rounded up
+game.gear|0x1ad5e0:w|raw|The gear counted from 0 (the HUD's AT 1 is 0). Confirmed against the HUD: 0, 1, 0, 1, 0, 0 at frames 5500 to 10000 with the HUD showing 1, 2, 1, 2, 1, 1; up to 3 (4th) in the straight run
+game.time_left|0x17fd70:l:float|0 120|The race's time left in seconds, an IEEE single, 120.0 at the start. Confirmed by the cheat (held at 120.0 the HUD shows 119 throughout)
+game.position|0x17fe60:l|field 40|valid 1 40|The place, 1 first, in the field of 40 (the HUD's Total Position "20th/40"). Confirmed: 0x14 from the start with the HUD at 20th/40 (picture at 7000), then 0x15, 0x16 as cars pass the stalled car (9000, 10000), up to 0x18 with the clock held; the HUD's copy at 0x1799d4 moves with it. 1 before the race, which the gate hides. UNCONFIRMED: the places above 20th
+lamp.start|0x14|0x04|Lamps port bit 2. Confirmed by the OUTPUT TEST (test menu, three services from EXIT, test; each line lit while test is held on it): START ON read 0x04. Seen lit outside it: it blinks (about 60 frames on, 20 off) after the race with a credit left (the title with CREDIT 1, 11800 to 14000)
+lamp.view1|0x14|0x08|Bit 3. Confirmed by the OUTPUT TEST (VIEW1, 0x08)
+lamp.view2|0x14|0x10|Bit 4. Confirmed by the OUTPUT TEST (VIEW2, 0x10)
+lamp.view3|0x14|0x20|Bit 5. Confirmed by the OUTPUT TEST (VIEW3, 0x20). Lit through the race with the default view (4500 to 11500)
+lamp.view4|0x14|0x40|Bit 6. Confirmed by the OUTPUT TEST (VIEW4, 0x40)
+lamp.leader|0x14|0x80|Bit 7. Confirmed by the OUTPUT TEST (LEADER, 0x80); blinks now and then in attract
+event.overtaken|derived|-|Being passed: the place word rising (getting worse), 20th to 21st near 9000 and 21st to 22nd near 9900 of the play-through, inside the gate
+# Not found: the lap (the blind runs never finished one).

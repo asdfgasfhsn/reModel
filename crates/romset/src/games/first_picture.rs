@@ -12,7 +12,7 @@
 /// The frame of `id`'s first picture, taking `parent`'s for a version with no
 /// figure of its own (they were looked at and agree).
 pub fn first_picture(id: &str, parent: Option<&str>) -> Option<u64> {
-    let of = |id: &str| FRAMES.iter().find(|(game, _)| *game == id).map(|&(_, frame)| frame);
+    let of = |id: &str| FRAMES.iter().chain(&MODEL3).find(|(game, _)| *game == id).map(|&(_, frame)| frame);
     of(id).or_else(|| parent.and_then(of))
 }
 
@@ -52,6 +52,60 @@ const FRAMES: [(&str, u64); 33] = [
     ("zerogun", 240),
 ];
 
+/// The Model 3 titles', measured 2026-12-28 the same way on the board model
+/// (`make m3-ram-show` pictures every 15 frames, a new cabinet, no input). The
+/// linked racers (`scud`, `daytona2`, `lemans24`) from a new cabinet set to
+/// stand alone, as the player sets one (`kept::alone`, its kept file passed
+/// with `KEPT=`): run plain they stand as linked masters or slaves and wait on
+/// the network (`lemans24` at its network check past frame 1500).
+const MODEL3: [(&str, u64); 22] = [
+    // The warning notice (2026-12-30; the stray shapes from 195 are not one).
+    ("bass", 345),
+    // The warning notice, after their own I/O board's checks and `MACHINE
+    // INITIALIZE` (text on black from 255). Past the cover's 20 seconds: it
+    // stays up to here all the same (`play::starting::limit`, 2026-12-31).
+    ("bassdx", 1350),
+    ("getbass", 1350),
+    // The Japanese warning notice (Power Edition's two frames after the first's).
+    ("dayto2pe", 255),
+    ("daytona2", 240),
+    // The title (`ecaj`'s warning notice at the same frame; the board
+    // check's text before it is not one, nor the stray polygons at 120).
+    ("eca", 555),
+    // The title, sooner than the other versions' (2026-12-30).
+    ("ecap", 375),
+    // The warning notice, after "ONE PROCESSOR DETECTED" from frame 165 (`fvipers2o` the same).
+    ("fvipers2", 255),
+    // Its attract (the boot's board message and stray polygons before it are not one).
+    ("harley", 375),
+    // The warning notice, after "Initializing Lemans System now" from frame 225.
+    ("lemans24", 855),
+    // The warning notice (2026-12-30).
+    ("lostwsga", 135),
+    // The warning notice, after its own gun board's check text from 75 (2026-12-30).
+    ("oceanhun", 180),
+    // The licence notice (BPR), a notice as a warning is; stray polygons from 240
+    // are not one. Its attract follows at 615.
+    ("scud", 390),
+    // The Japanese versions' warning notice, sooner than the export set's notice.
+    ("scuda", 225),
+    ("scudj", 225),
+    ("scudplus", 225),
+    ("scudplusa", 225),
+    // The warning notice, after its network board's stand-alone text from
+    // 150 (2026-12-30).
+    ("skichamp", 300),
+    // The SEGA logo.
+    ("srally2", 420),
+    // The SEGA logo, after the force feedback lever's set-up text from 135
+    // (2026-12-30).
+    ("swtrilgy", 285),
+    // The warning notice.
+    ("vf3a", 270),
+    // The SEGA logo (the stray polygons at 120 are not one).
+    ("vs2", 420),
+];
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -67,5 +121,9 @@ mod tests {
         assert_eq!(first_picture("vf2o", Some("vf2")), Some(60));
         assert_eq!(first_picture("topskatrj", Some("topskatr")), Some(135));
         assert_eq!(first_picture("nothing", None), None);
+        // A Model 3 version takes its title's too.
+        assert_eq!(first_picture("vf3", Some("vf3a")), Some(270));
+        // Unless it was found to differ.
+        assert_eq!(first_picture("scuda", Some("scud")), Some(225));
     }
 }

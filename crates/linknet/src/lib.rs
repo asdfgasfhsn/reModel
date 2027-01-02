@@ -61,6 +61,17 @@ pub fn rom_hash(roms: &romset::RomSet) -> u64 {
     h
 }
 
+/// A hash of a set's chips for a board whose ROMs are not a `romset::RomSet` (a Model 3 set's):
+/// its id, then each part's name, length and bytes, in the order given.
+pub fn parts_hash(id: &str, parts: &[(&str, &[u8])]) -> u64 {
+    let mut h = fnv(FNV_START, id.as_bytes());
+    for (what, bytes) in parts {
+        h = fnv(h, format!("|{what}|{}|", bytes.len()).as_bytes());
+        h = fnv(h, bytes);
+    }
+    h
+}
+
 /// A hash of the settings image node `node` of a game runs with (`base`: the settings the
 /// session starts from; `extra`: bytes set on top, a test): what a host checks against
 /// what the master sent.
@@ -71,7 +82,10 @@ pub fn settings_hash(
     nodes: usize,
     extra: &[(usize, u8)],
 ) -> u64 {
-    let role = *play.roles.get(node).or(play.roles.last()).unwrap();
+    // A board whose cabinets keep their own settings (a Model 3 set's, `SettingsStore::Model3Kept`:
+    // no roles, no image): each cabinet's role is in its own kept file, and the image agreed is
+    // the empty one.
+    let Some(&role) = play.roles.get(node).or(play.roles.last()) else { return fnv(FNV_START, &[]) };
     let set = play.node_set(node, nodes, extra);
     fnv(FNV_START, &play.settings.image(base, play.role_off, role, &set))
 }

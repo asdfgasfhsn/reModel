@@ -1,13 +1,15 @@
-//! The launcher's live attract mode previews: getting a game ready to show.
+//! The launcher's live attract mode previews: getting a game ready to show,
+//! either board's, by the same rules.
 //!
 //! A preview starts from a save state at the game's `attract_frame` (from
-//! its manifest: a frame of the attract mode that shows it well), so it's
-//! live almost at once. The state is made the first time a game is
-//! previewed, by running it headless from power-on to that frame (with its
-//! sound boards, so the preview has its sound), and kept in
-//! `<data dir>/<set>/preview-<geometrizer>.save` (the save state format of
-//! F5 and the slots), made again if it no longer loads
-//! or is of another frame. A fresh EEPROM is used, never the player's.
+//! its manifest, the catalogue's `Entry`: a frame of the attract mode that
+//! shows it well), so it's live almost at once. The state is made the first
+//! time a game is previewed, by running it headless from power-on to that
+//! frame (with its sound boards, so the preview has its sound), and kept in
+//! the set's folder of the data dir ([`cache_path`]; the save state format
+//! of F5 and the slots), made again if it no longer loads or is of another
+//! frame. A fresh EEPROM (a Model 3 set: a new cabinet, `m3::preview`) is
+//! used, never the player's.
 //!
 //! Each job runs on a thread of its own: loading the chips and the state
 //! (or making the state), then building the preview's machine and its sound
@@ -28,33 +30,58 @@ use std::time::{Duration, Instant};
 /// for.
 #[derive(Clone, Copy, Debug)]
 pub struct Setup {
+    /// Model 2's geometrizer (a Model 3 set has one board model).
     pub geo: model2::geo::GeoMode,
-    /// The i960 interpreted.
+    /// The i960 interpreted (Model 3: the PowerPC without its JIT).
     pub interp: bool,
     /// With its sound boards.
     pub sound: bool,
 }
 
-/// A game ready to preview: its machine at the attract frame, and its sound
-/// boards there too.
+/// What a job previews: a Model 2 game, or a Model 3 set as its session is
+/// set up (`m3::Args`, `Args::preview`).
+pub enum Job {
+    Model2(&'static romset::Game),
+    Model3(Box<crate::m3::Args>),
+}
+
+/// The chips a preview was built from: a start of its game need not load
+/// them again.
+pub enum Chips {
+    Model2(romset::RomSet),
+    Model3(model3::rom::Roms),
+}
+
+/// A preview's machine at the attract frame, and its sound boards there too.
+pub enum Built {
+    /// Without its JIT, which is enabled where it runs; the geometrizer it
+    /// was set up for.
+    Model2 {
+        game: &'static romset::Game,
+        machine: model2::Built,
+        /// (Boxed: with a second sound board's state in it, it would
+        /// make every preview the size of a Model 2 one.)
+        live: Option<Box<model2::audio::Live>>,
+        geo: model2::geo::GeoMode,
+    },
+    /// Its session made ready (`m3::Prepared`): the main thread starts it.
+    Model3(Box<crate::m3::Prepared>),
+}
+
+/// A game ready to preview.
 pub struct Ready {
-    pub game: &'static romset::Game,
-    /// The chips it was built from: a start of this game need not load them
-    /// again.
-    pub roms: romset::RomSet,
+    pub set: &'static str,
+    pub chips: Chips,
     /// Where they were read from, and its files as they were then.
     pub rom: PathBuf,
     pub stamp: Files,
-    /// Without its JIT, which is enabled where it runs.
-    pub machine: model2::Built,
-    pub live: Option<model2::audio::Live>,
-    pub geo: model2::geo::GeoMode,
+    pub built: Built,
     /// The state was made just now (else read from the cache).
     pub made: bool,
     /// Since the job started.
     pub took: Duration,
     /// How much of `took` was building the machine, and loading the state.
-    pub built: Duration,
+    pub building: Duration,
     pub loaded: Duration,
     /// Held until the machine is taken over or dropped.
     _slot: Taken,
@@ -110,7 +137,7 @@ impl Flags {
     }
 }
 
-struct Job {
+struct Running {
     set: String,
     flags: Flags,
     /// Making the state: frames run so far, of `total`.
@@ -124,14 +151,21 @@ struct Message {
     event: Option<Event>,
 }
 
-/// The preview's cached state for `set` with the geometrizer `geo`.
-pub fn cache_path(set: &str, geo: model2::geo::GeoMode) -> PathBuf {
-    let geo = if geo == model2::geo::GeoMode::Chip { "chip" } else { "native" };
-    crate::settings::data_dir().join(set).join(format!("preview-{geo}.save"))
+/// The preview's cached state for `entry`, in its folder of the data dir
+/// (`library::home`): a Model 2 game's for the geometrizer `geo`
+/// (`preview-chip.save`, `preview-native.save`), a Model 3 set's
+/// `preview.save` (one board model, nothing to choose).
+pub fn cache_path(entry: &romset::catalogue::Entry, geo: model2::geo::GeoMode) -> PathBuf {
+    let name = match (entry.system, geo) {
+        (romset::catalogue::System::Model3, _) => "preview.save",
+        (_, model2::geo::GeoMode::Chip) => "preview-chip.save",
+        _ => "preview-native.save",
+    };
+    crate::settings::data_dir().join(crate::library::home(entry)).join(name)
 }
 
 pub struct Previews {
-    jobs: Vec<Job>,
+    jobs: Vec<Running>,
     tx: mpsc::Sender<Message>,
     rx: mpsc::Receiver<Message>,
     /// Results waiting for the next `poll`.
@@ -150,29 +184,34 @@ impl Default for Previews {
 }
 
 impl Previews {
-    /// Get `game` ready to preview (from ROM folder `rom`, set up as
-    /// `setup`), unless it's on the way. Jobs only loading for other games
-    /// are dropped; one making another game's state is too if this one needs
-    /// making.
-    pub fn request(&mut self, game: &'static romset::Game, rom: &Path, setup: Setup) {
-        if self.jobs.iter().any(|j| j.set == game.id) {
+    /// Get `entry` ready to preview (from ROM folder `rom`, as `job` says,
+    /// set up as `setup`), unless it's on the way. Jobs only loading for
+    /// other games are dropped; one making another game's state is too if
+    /// this one needs making.
+    pub fn request(&mut self, entry: &romset::catalogue::Entry, job: Job, rom: &Path, setup: Setup) {
+        if self.jobs.iter().any(|j| j.set == entry.id) {
             return;
         }
-        let path = cache_path(game.id, setup.geo);
+        let path = cache_path(entry, setup.geo);
         let make = !path.is_file();
         self.drop_jobs(|j| !j.making || make);
-        let job = Job {
-            set: game.id.to_string(),
+        let attract = entry.attract_frame;
+        let running = Running {
+            set: entry.id.to_string(),
             flags: Flags::default(),
             making: make,
             frames: Arc::new(AtomicU64::new(0)),
-            total: game.attract_frame,
+            total: attract,
         };
-        let (flags, frames, tx, rom) = (job.flags.clone(), job.frames.clone(), self.tx.clone(), rom.to_path_buf());
-        let (gate, slot) = (self.gate.clone(), self.slot.clone());
-        let spawned = std::thread::Builder::new().name(format!("preview {}", game.id)).spawn(move || {
+        let (flags, frames, tx, rom) =
+            (running.flags.clone(), running.frames.clone(), self.tx.clone(), rom.to_path_buf());
+        let (gate, slot, set) = (self.gate.clone(), self.slot.clone(), entry.id);
+        let spawned = std::thread::Builder::new().name(format!("preview {set}")).spawn(move || {
             give_back();
-            let event = run(game, &rom, setup, &path, &flags, &frames, &slot);
+            let event = match job {
+                Job::Model2(game) => run(game, &rom, setup, &path, &flags, &frames, &slot),
+                Job::Model3(args) => run_model3(set, *args, attract, &rom, &path, &flags, &frames, &slot),
+            };
             let _sending = gate.lock().unwrap_or_else(PoisonError::into_inner);
             // (A state that was made is reported even so: it is kept.)
             if !flags.cancel.load(Ordering::Relaxed) || matches!(event, Some(Event::Made(..))) {
@@ -180,12 +219,12 @@ impl Previews {
             }
         });
         if spawned.is_ok() {
-            self.jobs.push(job);
+            self.jobs.push(running);
         }
     }
 
     /// Cancel the jobs `which` picks, and drop what they already sent.
-    fn drop_jobs(&mut self, which: impl Fn(&Job) -> bool) {
+    fn drop_jobs(&mut self, which: impl Fn(&Running) -> bool) {
         let gate = self.gate.clone();
         let _emptying = gate.lock().unwrap_or_else(PoisonError::into_inner);
         for j in self.jobs.iter().filter(|j| which(j)) {
@@ -289,16 +328,60 @@ fn run(
     // (Never `None`: no JIT was enabled.)
     let machine = model2::Built::new(machine)?;
     Some(Event::Ready(Box::new(Ready {
-        game,
-        roms,
+        set: game.id,
+        chips: Chips::Model2(roms),
         rom: rom.to_path_buf(),
         stamp,
-        machine,
-        live: live.flatten(),
-        geo: setup.geo,
+        built: Built::Model2 { game, machine, live: live.flatten().map(Box::new), geo: setup.geo },
         made,
         took: start.elapsed(),
-        built,
+        building: built,
+        loaded,
+        _slot: taken,
+    })))
+}
+
+/// [`run`] for a Model 3 set (`m3::preview`), by the same steps: the chips
+/// and the state, the slot, then its session made ready.
+#[allow(clippy::too_many_arguments)]
+fn run_model3(
+    set: &'static str,
+    args: crate::m3::Args,
+    attract: u64,
+    rom: &Path,
+    path: &Path,
+    flags: &Flags,
+    frames: &AtomicU64,
+    slot: &Slot,
+) -> Option<Event> {
+    let start = Instant::now();
+    let stamp = files(rom, set);
+    let (roms, state, made) = match crate::m3::preview::prepare(&args, path, attract, &flags.cancel, frames) {
+        Ok(prepared) => prepared,
+        Err(e) => return Some(Event::Failed(set.to_string(), e)),
+    };
+    let unbuilt = || made.then(|| Event::Made(set, start.elapsed()));
+    let Some(taken) = slot.take(|| flags.gone()) else { return unbuilt() };
+    if flags.gone() {
+        return unbuilt();
+    }
+    let (p, building, loaded) = match crate::m3::preview::build(args, roms.clone(), &state) {
+        Ok(built) => built,
+        Err(e) => {
+            // Made by another version, say: make it again.
+            let _ = std::fs::remove_file(path);
+            return made.then(|| Event::Failed(set.to_string(), e));
+        }
+    };
+    Some(Event::Ready(Box::new(Ready {
+        set,
+        chips: Chips::Model3(roms),
+        rom: rom.to_path_buf(),
+        stamp,
+        built: Built::Model3(Box::new(p)),
+        made,
+        took: start.elapsed(),
+        building,
         loaded,
         _slot: taken,
     })))
@@ -347,14 +430,8 @@ fn prepare(
         return Ok((roms, state, false));
     }
     let state = make_state(&roms, geo, interp, cancel, frames)?;
-    // Written whole, then renamed: a half-written cache never loads.
-    let tmp = path.with_extension("save.part");
-    let written = path
-        .parent()
-        .map_or(Ok(()), std::fs::create_dir_all)
-        .and_then(|_| std::fs::write(&tmp, &state))
-        .and_then(|_| std::fs::rename(&tmp, path));
-    if let Err(e) = written {
+    // Written whole (`saves::write_whole`): a half-written cache never loads.
+    if let Err(e) = crate::saves::write_whole(path, &state) {
         eprintln!("preview: can't keep {}: {e}", path.display());
     }
     Ok((roms, state, true))
@@ -409,15 +486,18 @@ pub struct Failed(std::collections::HashMap<String, (String, Files, Instant)>);
 /// every redraw).
 const LOOK_AGAIN: Duration = Duration::from_secs(1);
 
-/// The size and time of each file `set` may be loaded from: its own and its
-/// title's, as archives or a folder.
+/// The size and time of each file `set` may be loaded from: its own, its
+/// title's and (a Model 3 set's) those it borrows chips from, as archives or
+/// a folder, in the ROM folder or its `model3/`.
 pub type Files = Vec<Option<(u64, std::time::SystemTime)>>;
 
 pub fn files(rom: &std::path::Path, set: &str) -> Files {
-    [set, romset::variants::title_of(set)]
-        .iter()
-        .flat_map(|id| [format!("{id}.zip"), format!("{id}.7z"), id.to_string()])
-        .map(|name| std::fs::metadata(rom.join(name)).ok().and_then(|m| Some((m.len(), m.modified().ok()?))))
+    let borrows = romset::catalogue::model3(set).map_or(&[][..], |e| e.borrows);
+    let ids = [set, romset::catalogue::title_of(set)].into_iter().chain(borrows.iter().copied());
+    let folders = [rom.to_path_buf(), rom.join("model3")];
+    ids.flat_map(|id| [format!("{id}.zip"), format!("{id}.7z"), id.to_string()])
+        .flat_map(|name| folders.iter().map(move |f| f.join(&name)))
+        .map(|file| std::fs::metadata(file).ok().and_then(|m| Some((m.len(), m.modified().ok()?))))
         .collect()
 }
 
@@ -505,7 +585,7 @@ mod job_tests {
     #[test]
     fn what_was_cancelled_never_arrives() {
         let mut p = Previews::default();
-        let job = |set: &str, making| Job {
+        let job = |set: &str, making| Running {
             set: set.to_string(),
             flags: Flags::default(),
             making,
@@ -561,17 +641,103 @@ mod job_tests {
         let game: &'static romset::Game = Box::leak(Box::new(romset::Game { attract_frame: frames, ..game.clone() }));
         let event = run(game, rom, setup, &path, &Flags::default(), &counted, &slot);
         let Some(Event::Ready(r)) = event else { panic!("no machine") };
-        assert_eq!((r.live.is_some(), r.made), (true, false));
+        let Built::Model2 { machine, live, .. } = r.built else { panic!("a Model 2 machine") };
+        assert_eq!((live.is_some(), r.made, r.set), (true, false, "daytona"));
+        assert!(matches!(r.chips, Chips::Model2(_)));
         assert!(slot.take(|| true).is_none() && slot.0.load(Ordering::Relaxed), "held with the machine");
-        {
-            let taken = *r;
-            assert_eq!(taken.machine.take().frames, frames);
-        }
+        assert_eq!(machine.take().frames, frames);
+        drop(r._slot);
         assert!(!slot.0.load(Ordering::Relaxed));
         // Cancelled: nothing is built.
         let gone = Flags::default();
         gone.cancel.store(true, Ordering::Relaxed);
         assert!(run(game, rom, setup, &path, &gone, &counted, &slot).is_none());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The same for a Model 3 set, by the same steps: its session made
+    /// ready at the attract state, held in the slot, with its chips; Play
+    /// pressed on the way leaves nothing behind; a state that will not load
+    /// is dropped from the cache so the next visit makes it again.
+    #[test]
+    fn a_model3_job_hands_over_a_session_at_the_attract_frame() {
+        let rom = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../rom"));
+        let set = "vf3a";
+        if model3::rom::find(rom, set).is_none() {
+            return eprintln!("no {set} in rom/: skipped");
+        }
+        let dir =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../out/scratch/m3-preview-{}", std::process::id()));
+        let path = dir.join("preview.save");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let args = || {
+            let mut a = crate::args::model3_line(vec![set.into(), "--rom".into(), rom.display().to_string()]).unwrap();
+            (a.kept, a.home, a.preview, a.sound) = (None, Some(dir.clone()), true, false);
+            a
+        };
+        // (A short way in: a few frames, made by the job itself.)
+        let (slot, counted) = (Slot::default(), AtomicU64::new(0));
+        let event = run_model3(set, args(), 3, rom, &path, &Flags::default(), &counted, &slot);
+        let Some(Event::Ready(r)) = event else { panic!("no session") };
+        assert!(r.made && path.is_file(), "made and kept");
+        assert_eq!(counted.load(Ordering::Relaxed), 3);
+        let Built::Model3(p) = &r.built else { panic!("a Model 3 session") };
+        assert_eq!(p.set(), set);
+        assert!(matches!(r.chips, Chips::Model3(_)));
+        assert!(slot.take(|| true).is_none(), "held with the session");
+        drop(r);
+        // From the cache now, at its frame.
+        let Some(Event::Ready(r)) = run_model3(set, args(), 3, rom, &path, &Flags::default(), &counted, &slot) else {
+            panic!("no session from the cache")
+        };
+        assert!(!r.made);
+        let Built::Model3(p) = r.built else { panic!("a Model 3 session") };
+        assert_eq!(p.frames(), 3);
+        drop((p, r._slot));
+        // Cancelled: nothing is built.
+        let gone = Flags::default();
+        gone.cancel.store(true, Ordering::Relaxed);
+        assert!(run_model3(set, args(), 3, rom, &path, &gone, &counted, &slot).is_none());
+        // A cache that will not load goes, and is made again next time.
+        std::fs::write(&path, b"not a state").unwrap();
+        assert!(run_model3(set, args(), 3, rom, &path, &Flags::default(), &counted, &slot).is_none());
+        assert!(!path.exists(), "dropped");
+        // Nothing of the player's was written: only the preview's state.
+        let files: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name()).collect();
+        assert!(files.is_empty(), "{files:?}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Each board's state is kept in the set's own folder of the data dir:
+    /// a Model 2 game's by geometrizer, a Model 3 set's once.
+    #[test]
+    fn each_boards_cache_is_in_the_sets_folder() {
+        let data = crate::settings::data_dir();
+        let daytona = romset::catalogue::find("daytona").unwrap();
+        assert_eq!(cache_path(&daytona, model2::geo::GeoMode::Chip), data.join("daytona/preview-chip.save"));
+        assert_eq!(cache_path(&daytona, model2::geo::GeoMode::Native), data.join("daytona/preview-native.save"));
+        let scud = romset::catalogue::find("scudplus").unwrap();
+        let path = cache_path(&scud, model2::geo::GeoMode::Chip);
+        assert_eq!(path, data.join(crate::library::home(&scud)).join("preview.save"));
+        assert_eq!(path, cache_path(&scud, model2::geo::GeoMode::Native));
+    }
+
+    /// A Model 3 set's files are looked at where its zips are (`model3/`),
+    /// and those of the sets it borrows from too: replacing one is a change.
+    #[test]
+    fn a_model3_sets_files_are_its_own_and_its_borrows() {
+        let dir =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../out/scratch/m3-files-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("model3")).unwrap();
+        std::fs::write(dir.join("model3/scudplus.zip"), "one").unwrap();
+        let before = files(&dir, "scudplus");
+        std::fs::write(dir.join("model3/scud.zip"), "the borrowed chips").unwrap();
+        assert_ne!(files(&dir, "scudplus"), before);
+        let before = files(&dir, "scudplus");
+        std::fs::write(dir.join("model3/scudplus.zip"), "another").unwrap();
+        assert_ne!(files(&dir, "scudplus"), before);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

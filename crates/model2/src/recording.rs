@@ -32,11 +32,13 @@ use romset::Controls;
 use std::fmt::Write as _;
 
 /// The newest version the first line may name (2: a start state, `l` lines;
-/// 3: `cheat` events).
-pub const VERSION: u32 = 3;
+/// 3: `cheat` events; 4: a Model 3 set's, its header's `board model3`).
+pub const VERSION: u32 = 4;
 
 /// The frames' rate of a game, for lengths in seconds (the board's 57.5 Hz).
 const FPS: f64 = 57.5;
+/// A Model 3 set's.
+const MODEL3_FPS: f64 = 60.0;
 
 /// A line that did not read: 1-based, with what was wrong.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -58,12 +60,25 @@ impl std::fmt::Display for Error {
 impl std::error::Error for Error {}
 
 /// The bytes the machine runs from `frame` on, until the next entry:
-/// `bus.inputs` and `bus.analog`.
+/// `bus.inputs` and `bus.analog`; of a Model 3 set its four bytes of
+/// switches and its eight dials, and the DIP switches in `dips` (0 for a
+/// Model 2 game, whose lines have no such byte).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct InputAt {
     pub frame: u64,
     pub inputs: [u8; 4],
+    pub dips: u8,
     pub analog: [u8; 8],
+}
+
+impl InputAt {
+    /// The bytes as an `i` line has them, a Model 3 set's or not.
+    fn line(&self, model3: bool) -> String {
+        match model3 {
+            true => model3_input_line(self.frame, &self.inputs, self.dips, &self.analog),
+            false => input_line(self.frame, &self.inputs, &self.analog),
+        }
+    }
 }
 
 /// A player event: seconds of wall time since the first redraw, the game
@@ -237,10 +252,7 @@ impl PlayerEvent {
 /// The holds a set of cheats (by the poke table's names) makes, in the
 /// table's order; a name the table does not have is ignored.
 pub fn cheat_holds(defs: &[romset::pokes::Poke], names: &[String]) -> std::sync::Arc<[crate::bus::Hold]> {
-    defs.iter()
-        .filter(|p| names.contains(&p.name))
-        .map(|p| crate::bus::Hold { name: p.name.clone(), addr: p.addr, value: p.value, width: p.width })
-        .collect()
+    romset::pokes::holds(defs, names)
 }
 
 /// How the recording ended.
@@ -405,6 +417,32 @@ impl Recording {
         Recording { game: game.to_string(), header, ..Recording::default() }
     }
 
+    /// A recording of Model 3 set `set`, nothing in it yet. It always starts
+    /// from a state (`start`), one made at power-on too: the state holds
+    /// what the cabinet keeps.
+    pub fn model3(set: &str, build: &str, start: &str) -> Recording {
+        let header = vec![
+            ("build".into(), build.to_string()),
+            ("board".into(), "model3".into()),
+            ("start".into(), start.into()),
+        ];
+        Recording { game: set.to_string(), header, ..Recording::default() }
+    }
+
+    /// Whether it is of a Model 3 set.
+    pub fn is_model3(&self) -> bool {
+        self.get("board") == Some("model3")
+    }
+
+    /// Its board's frames a second.
+    pub fn fps(&self) -> f64 {
+        if self.is_model3() {
+            MODEL3_FPS
+        } else {
+            FPS
+        }
+    }
+
     /// Whether this build runs the game with the timing it was recorded
     /// with; if not, it would play out differently.
     pub fn check_timing(&self) -> Result<(), String> {
@@ -437,7 +475,7 @@ impl Recording {
                     ),
                 )
             }
-            _ => return err(1, "the first line should be `remodel-recording 1` (or 2, 3)"),
+            _ => return err(1, "the first line should be `remodel-recording 1` (or 2, 3, 4)"),
         };
         let mut r = Recording::default();
         let mut have_game = false;
@@ -467,6 +505,13 @@ impl Recording {
         }
         if !have_game {
             return err(0, "the header has no `game` line");
+        }
+        match r.get("board") {
+            None if version >= 4 => return err(0, "a version 4 recording's header says its board (`board model3`)"),
+            None => {}
+            Some("model3") if version >= 4 => {}
+            Some("model3") => return err(0, "`board model3` is in version 4 recordings"),
+            Some(b) => return err(0, format!("`board {b}`: this build knows no such board")),
         }
         match parse_start(r.get("start").unwrap_or("power-on")) {
             Ok(Some(_)) if version < 2 => {
@@ -509,7 +554,11 @@ impl Recording {
         };
         match f[0] {
             "i" => {
-                if f.len() != 14 {
+                let model3 = self.is_model3();
+                if model3 && f.len() != 15 {
+                    return err(n, "`i FRAME` wants 13 bytes: 4 of switches, the DIP switches and 8 dials, in hex");
+                }
+                if !model3 && f.len() != 14 {
                     return err(n, "`i FRAME` wants 12 bytes: 4 inputs and 8 analog channels, in hex");
                 }
                 let frame = number(f[1], n, "a frame")?;
@@ -525,7 +574,7 @@ impl Recording {
                         ),
                     );
                 }
-                let mut b = [0u8; 12];
+                let mut b = [0u8; 13];
                 for (slot, s) in b.iter_mut().zip(&f[2..]) {
                     if s.len() != 2 {
                         return err(n, format!("{s:?}: a byte is two hex digits"));
@@ -536,8 +585,9 @@ impl Recording {
                 let mut inputs = [0; 4];
                 let mut analog = [0; 8];
                 inputs.copy_from_slice(&b[..4]);
-                analog.copy_from_slice(&b[4..]);
-                self.inputs.push(InputAt { frame, inputs, analog });
+                let (dips, dials) = if model3 { (b[4], 5) } else { (0, 4) };
+                analog.copy_from_slice(&b[dials..dials + 8]);
+                self.inputs.push(InputAt { frame, inputs, dips, analog });
             }
             "h" => {
                 if f.len() != 3 {
@@ -715,9 +765,12 @@ impl Recording {
     }
 
     /// The lowest version that can hold it: 1 for a power-on recording that
-    /// loads no state, 2 with a start state or a load, 3 with a `cheat` event.
+    /// loads no state, 2 with a start state or a load, 3 with a `cheat` event,
+    /// 4 of a Model 3 set.
     pub fn version(&self) -> u32 {
-        if self.events.iter().any(|e| matches!(e.parsed(), Ok(PlayerEvent::Cheat { .. }))) {
+        if self.is_model3() {
+            4
+        } else if self.events.iter().any(|e| matches!(e.parsed(), Ok(PlayerEvent::Cheat { .. }))) {
             3
         } else if self.loads.is_empty() && self.start_state().is_none() {
             1
@@ -756,8 +809,7 @@ impl Recording {
                     let _ = writeln!(s, "{}", hash_line(next, hashes[hi].1));
                     hi += 1;
                 } else {
-                    let x = &inputs[ii];
-                    s.push_str(&input_line(x.frame, &x.inputs, &x.analog));
+                    s.push_str(&inputs[ii].line(self.is_model3()));
                     s.push('\n');
                     ii += 1;
                 }
@@ -790,7 +842,7 @@ impl Recording {
         for frame in 0..frames {
             let (inputs, analog) = script.frame_bytes(frame, controls)?;
             if last != Some((inputs, analog)) {
-                r.inputs.push(InputAt { frame, inputs, analog });
+                r.inputs.push(InputAt { frame, inputs, dips: 0, analog });
                 last = Some((inputs, analog));
             }
         }
@@ -878,7 +930,7 @@ impl Recording {
         let _ = writeln!(
             s,
             "frames        {run} run ({:.1} s of game time), ending at game frame {frames}",
-            run as f64 / FPS
+            run as f64 / self.fps()
         );
         if let Some(st) = self.start_state() {
             let _ = writeln!(s, "starts from   {} at frame {}", st.file, st.frame);
@@ -919,6 +971,16 @@ pub fn inputs_in(inputs: &[InputAt], cursor: &mut usize, frame: u64, controls: &
     }
 }
 
+/// A Model 3 set's bytes for `frame` over one run of `i` lines, as
+/// [`inputs_in`]: None before the first (a recorder writes one where each
+/// run begins).
+pub fn model3_inputs_in(inputs: &[InputAt], cursor: &mut usize, frame: u64) -> Option<InputAt> {
+    while inputs.get(*cursor + 1).is_some_and(|i| i.frame <= frame) {
+        *cursor += 1;
+    }
+    inputs.get(*cursor).filter(|i| i.frame <= frame).copied()
+}
+
 /// The `l` line for a state loaded as frame `at` was to run.
 pub fn load_line(at: u64, file: &str, frame: u64, hash: u64) -> String {
     format!("l {at} {file} frame {frame} hash {hash:016x}")
@@ -933,6 +995,15 @@ pub fn start_state_value(file: &str, frame: u64, hash: u64) -> String {
 pub fn input_line(frame: u64, inputs: &[u8; 4], analog: &[u8; 8]) -> String {
     let mut s = format!("i {frame}");
     for b in inputs.iter().chain(analog) {
+        let _ = write!(s, " {b:02x}");
+    }
+    s
+}
+
+/// The `i` line for `frame`'s bytes of a Model 3 set.
+pub fn model3_input_line(frame: u64, switches: &[u8; 4], dips: u8, dials: &[u8; 8]) -> String {
+    let mut s = format!("i {frame}");
+    for b in switches.iter().chain([&dips]).chain(dials) {
         let _ = write!(s, " {b:02x}");
     }
     s
@@ -970,6 +1041,31 @@ pub enum Length {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A Model 3 set's recording: version 4, its board in the header, 13
+    /// bytes a line, and the text read back is the same.
+    #[test]
+    fn a_model_3_recording_reads_back() {
+        let start = start_state_value("a.start.save", 0, 7);
+        let mut r = Recording::model3("scuda", "remodel test", &start);
+        let at = InputAt { frame: 0, inputs: [1, 2, 3, 4], dips: 5, analog: [6, 7, 8, 9, 10, 11, 12, 13] };
+        r.inputs = vec![at, InputAt { frame: 9, dips: 0, ..at }];
+        r.hashes = vec![(0, 7)];
+        r.end = Some(End { frame: Some(120), hash: Some(8), ..End::default() });
+        let text = r.text();
+        assert!(text.starts_with("remodel-recording 4\ngame scuda\n"), "{text}");
+        assert!(text.contains("\ni 0 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d\n"), "{text}");
+        let back = Recording::parse(&text).unwrap();
+        assert_eq!(back, r);
+        assert!(back.is_model3() && back.check_timing().is_ok() && back.info().contains("120 run (2.0 s"));
+        let mut cursor = 0;
+        assert_eq!(model3_inputs_in(&back.inputs, &mut cursor, 8), Some(at));
+        assert_eq!(model3_inputs_in(&back.inputs, &mut cursor, 50).unwrap().frame, 9);
+        // A Model 2 line in it, its board in an older version, a board not known.
+        assert!(Recording::parse(&text.replace(" 0d\n", "\n")).is_err());
+        assert!(Recording::parse(&text.replace("recording 4", "recording 3")).is_err());
+        assert!(Recording::parse(&text.replace("board model3", "board model9")).is_err());
+    }
 
     fn game() -> &'static romset::Game {
         romset::games::find("topskatr").unwrap()
@@ -1026,6 +1122,7 @@ mod tests {
             String::new(),
             "hello\n".into(),
             "remodel-recording 4\ngame x\n---\n".into(),
+            "remodel-recording 5\ngame x\n---\n".into(),
             "remodel-recording 1\n---\n".into(),
             "remodel-recording 1\ngame topskatr\n".into(),
             ok.replace("i 1100", "i zz"),
@@ -1085,7 +1182,7 @@ mod tests {
         r.hashes.clear();
         r.events.clear();
         let idle = idle_bytes(&g.controls);
-        let at = |frame| InputAt { frame, inputs: idle.0, analog: idle.1 };
+        let at = |frame| InputAt { frame, inputs: idle.0, dips: 0, analog: idle.1 };
         r.inputs.push(at(500));
         r.hashes.push((600, 7));
         r.loads.push(Load {
@@ -1236,8 +1333,8 @@ mod tests {
         let v2 = text.replacen("remodel-recording 3", "remodel-recording 2", 1);
         assert!(Recording::parse(&v2).unwrap_err().msg.contains("version 3"));
         // Newer versions are refused with a clear message.
-        let v4 = text.replacen("remodel-recording 3", "remodel-recording 4", 1);
-        assert!(Recording::parse(&v4).unwrap_err().msg.contains("versions 1 to 3"));
+        let v5 = text.replacen("remodel-recording 3", "remodel-recording 5", 1);
+        assert!(Recording::parse(&v5).unwrap_err().msg.contains("versions 1 to 4"));
     }
 
     #[test]

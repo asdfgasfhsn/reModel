@@ -17,6 +17,20 @@ pub fn bumps(id: &str) -> Bumps {
         "rchase2" => RCHASE2,
         "motoraid" => MOTORAID,
         "desert" => DESERT,
+        // Model 3's.
+        "srally2" => SRALLY2,
+        "eca" | "ecau" | "ecaj" => ECA,
+        "ecap" => ECAP,
+        "dirtdvls" => DIRTDVLS,
+        "harley" | "harleya" => HARLEY,
+        "harleyb" => HARLEYB,
+        "magtruck" => MAGTRUCK,
+        // (Their bumps are in their drive board's bytes; this says when they
+        // are driven.)
+        "scud" | "scuda" | "scudplus" => SCUD,
+        "scudj" => SCUDJ,
+        "daytona2" | "dayto2pe" => DAYTONA2,
+        "lemans24" => LEMANS24,
         _ => Bumps::NONE,
     }
 }
@@ -178,6 +192,117 @@ const DESERT: Bumps = Bumps {
     and_while: &[((0x52_1288, 1), 0, 1)],
 };
 
+/// Model 3 from here on: big-endian words, as its PowerPC reads them.
+///
+/// `0x1353D4` counts the frames since the game last played a wall's sound: it
+/// goes back to 0 when a wall pushes the car and it has passed 60, so once in
+/// 61 frames along one. `0x1353D0` is the same for another car. `0x2242FC` and
+/// `0x224310` are a wall's push to either side in this frame, `f32`s: 0.02 to
+/// 0.06 along one, 0.08 and up a hit, 0.217 one at 200 km/h. `0x22CF80` is 1 in
+/// a stage and 2 once time is up with the car still rolling; 0 in attract.
+/// The speed is `0x22F3A8`.
+const SRALLY2: Bumps = Bumps {
+    list: &[
+        Bump { name: "wall", at: 0x13_53d4, size: 4, when: When::Restarts(60), only_while: SPEED2, strength: LIGHT },
+        Bump { name: "car", at: 0x13_53d0, size: 4, when: When::Restarts(60), only_while: SPEED2, strength: LIGHT },
+        push(0x22_42fc, "hit", 0.07, 0.7),
+        push(0x22_4310, "hit", 0.07, 0.7),
+        push(0x22_42fc, "crash", 0.14, 1.0),
+        push(0x22_4310, "crash", 0.14, 1.0),
+    ],
+    jolts: Jolts::Silent,
+    and_while: &[((0x22_cf80, 4), 1, 2)],
+};
+const SPEED2: Option<u32> = Some(0x22_f3a8);
+
+const fn push(at: u32, name: &'static str, size: f32, strength: f32) -> Bump {
+    Bump { name, at, size: 4, when: When::Surges(size.to_bits()), only_while: None, strength }
+}
+
+/// `0x2AC150`, an `f32`, is the size of a blow to the ambulance, for the two
+/// or three frames it lasts, and 0 otherwise: to 0.2 a scrape, 1 and up a hit
+/// that takes 20 km/h or more off it. `0x2AC0C8` is 6 while a case is driven,
+/// and not in attract.
+const ECA: Bumps = Bumps {
+    list: &[
+        push(0x2a_c150, "scrape", 0.05, LIGHT),
+        push(0x2a_c150, "hit", 0.4, 0.7),
+        push(0x2a_c150, "crash", 1.2, 1.0),
+    ],
+    jolts: Jolts::Silent,
+    and_while: &[((0x2a_c0c8, 4), 6, 6)],
+};
+
+/// `ECA`'s words in the prototype, `0x23160` on. The gate there was read by
+/// running it; the blow is taken from the block's shift and is unconfirmed.
+const ECAP: Bumps = Bumps {
+    list: &[
+        push(0x2c_f2b0, "scrape", 0.05, LIGHT),
+        push(0x2c_f2b0, "hit", 0.4, 0.7),
+        push(0x2c_f2b0, "crash", 1.2, 1.0),
+    ],
+    jolts: Jolts::Silent,
+    and_while: &[((0x2c_f228, 4), 6, 6)],
+};
+
+/// The byte at `0x261E50` counts the frames since the player's buggy last
+/// touched anything (1 in the frame it does, and for as long as it does),
+/// up to 29 and back to 0: it blinks the cabinet's lamps. No size: another
+/// car's blows come from the drive board's bytes as well, with theirs. Still
+/// 0 in attract. The halfword at `0x21B048` is 1 from GO! to time up (the
+/// frames the board is told `0xC7` and `0xC9`) and 3 elsewhere.
+const DIRTDVLS: Bumps = Bumps {
+    list: &[Bump {
+        name: "wall",
+        at: 0x26_1e50,
+        size: 1,
+        when: When::Becomes(1),
+        only_while: None,
+        strength: 4.0 / 7.0,
+    }],
+    jolts: Jolts::Silent,
+    and_while: &[((0x21_b048, 2), 1, 1)],
+};
+
+/// The speed on the clock in km/h, a halfword: brakes take 1 to 3 off it in a
+/// frame, a wall or a car from 7 to 66. The byte at `0x20C5C3` is 5 on a ride
+/// and 0 elsewhere, attract included.
+const HARLEY: Bumps = Bumps {
+    list: &[loses(0x22_7b02, "hit", 7, 0.6), loses(0x22_7b02, "crash", 25, 1.0)],
+    jolts: Jolts::Silent,
+    and_while: &[((0x20_c5c3, 1), 5, 5)],
+};
+
+/// `HARLEY`'s words, 8 bytes on.
+const HARLEYB: Bumps = Bumps {
+    list: &[loses(0x22_7b0a, "hit", 7, 0.6), loses(0x22_7b0a, "crash", 25, 1.0)],
+    jolts: Jolts::Silent,
+    and_while: &[((0x20_c5cb, 1), 5, 5)],
+};
+
+const fn loses(at: u32, name: &'static str, much: u32, strength: f32) -> Bump {
+    Bump { name, at, size: 2, when: When::Loses(much), only_while: None, strength }
+}
+
+/// The race clock, a word that counts down from the start to -1: as a race
+/// starts and ends the drive board is told `0xC7` and `0xC8` or `0xC9`, within
+/// 6 frames of it in every run. 0 in attract.
+const SCUD: Bumps = Bumps { and_while: &[((0x10_4010, 4), 1, 0xffff_fffe)], ..Bumps::NONE };
+const SCUDJ: Bumps = Bumps { and_while: &[((0x10_2010, 4), 1, 0xffff_fffe)], ..Bumps::NONE };
+const DAYTONA2: Bumps = Bumps { and_while: &[((0x10_5010, 4), 1, 0xffff_fffe)], ..Bumps::NONE };
+
+/// The seconds left of the race, an `f32` over 0 from its start to time up.
+const LEMANS24: Bumps = Bumps { and_while: &[((0x17_fd70, 4), 1, f32::INFINITY.to_bits() - 1)], ..Bumps::NONE };
+
+/// `0x7F8` is the byte the game sends its motors' board: 1 for the 5 to 8
+/// frames of a crash (and through the scene before `GO!`, one tap here); 3
+/// as it starts and at the end. Never 1 in attract.
+const MAGTRUCK: Bumps = Bumps {
+    list: &[Bump { name: "crash", at: 0x7f8, size: 1, when: When::Becomes(1), only_while: None, strength: 5.0 / 7.0 }],
+    jolts: Jolts::Silent,
+    and_while: &[],
+};
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -216,18 +341,23 @@ mod tests {
             assert!(crate::games::find(id).is_ok_and(|g| g.force_feedback.is_some()), "{id}");
             assert!(!bumps(id).list.is_empty(), "{id}");
         }
-        for g in all() {
-            for b in bumps(g.id).list {
-                assert!([1, 2, 4].contains(&b.size) && b.at % b.size as u32 == 0, "{} {}", g.id, b.name);
-                assert!(b.strength > 0.0 && b.strength <= 1.0, "{} {}", g.id, b.name);
+        let m3 = ["srally2", "eca", "ecau", "ecaj", "ecap", "dirtdvls", "harley", "harleya", "harleyb", "magtruck"];
+        for id in m3 {
+            assert!(crate::games::m3_force_feedback(id).is_some() && !bumps(id).list.is_empty(), "{id}");
+        }
+        for id in all().map(|g| g.id).chain(m3) {
+            for b in bumps(id).list {
+                assert!([1, 2, 4].contains(&b.size) && b.at % b.size as u32 == 0, "{} {}", id, b.name);
+                assert!(b.strength > 0.0 && b.strength <= 1.0, "{} {}", id, b.name);
                 // A race being set up clears the game's memory. To a count of
                 // frames that is a hit, so it needs a gate; for the others
                 // going to 0 must not be one, and then none is needed.
                 match b.when {
-                    When::Restarts(_) => assert!(b.only_while.is_some(), "{} {}", g.id, b.name),
+                    When::Restarts(_) => assert!(b.only_while.is_some(), "{} {}", id, b.name),
                     When::Becomes(v) | When::Reaches(v) | When::Falls(v) | When::Sets(v) | When::Loses(v) => {
-                        assert!(v > 0, "{} {}", g.id, b.name)
+                        assert!(v > 0, "{} {}", id, b.name)
                     }
+                    When::Surges(v) => assert!(f32::from_bits(v) > 0.0, "{} {}", id, b.name),
                     When::Starts => {}
                 }
             }
@@ -235,5 +365,39 @@ mod tests {
         for id in ["indy500d", "indy500to", "stcca", "stccb"] {
             assert_eq!(bumps(id), Bumps::NONE, "{id}: another build, other addresses");
         }
+    }
+
+    /// A Model 3 game that sends its steering force on every frame sends the
+    /// road's shake in it: its jolts are no hits.
+    #[test]
+    fn a_force_that_shakes_by_itself_is_not_a_hit() {
+        for e in crate::games::model3::SETS {
+            if crate::games::m3_force_feedback(e.id) == Some(crate::FfProtocol::Rally2) {
+                assert!(bumps(e.id).jolts == Jolts::Silent && !bumps(e.id).list.is_empty(), "{}", e.id);
+            }
+        }
+    }
+
+    /// `srally2` along a wall, as a run of it had them (frame, count, push),
+    /// then into one at 200 km/h: a tap a second, and the hit whole.
+    #[test]
+    fn srally2_s_wall() {
+        let mut r = crate::bumps::BumpReader::new(bumps("srally2"));
+        let mut frame = |stage: u32, count: u32, push: f32| {
+            let ram =
+                [(0x22_cf80, stage), (0x22_f3a8, 20f32.to_bits()), (0x13_53d4, count), (0x22_4310, push.to_bits())];
+            r.frame(|at, _| Some(ram.iter().find(|w| w.0 == at).map_or(0, |w| w.1))).map(|b| (b.name, b.strength))
+        };
+        assert_eq!(frame(1, 900, 0.0), None);
+        assert_eq!(frame(1, 0, 0.03), Some(("wall", LIGHT)));
+        for k in 1..=60 {
+            assert_eq!(frame(1, k, -0.04), None, "the same wall");
+        }
+        assert_eq!(frame(1, 0, -0.04), Some(("wall", LIGHT)));
+        assert_eq!(frame(1, 1, -0.09), Some(("hit", 0.7)));
+        frame(1, 2, 0.0);
+        assert_eq!(frame(1, 3, 0.217), Some(("crash", 1.0)));
+        frame(0, 4, 0.0);
+        assert_eq!(frame(0, 5, 0.217), None, "attract");
     }
 }

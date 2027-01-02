@@ -131,6 +131,79 @@ fn every_kind_is_in_use() {
     }
 }
 
+/// A Model 3 title's controls held to its cabinet kind as [`check`] holds
+/// a Model 2 game's, as a Model 3 manifest has them: one player's panel
+/// (a pad's inputs are its own player's), a gun's aim as two analogs and
+/// its trigger a button, a driving game's pedals analogs on the triggers
+/// (as Model 2's).
+fn check_model3(id: &str, cabinet: Cabinet, c: &Controls) {
+    let p1 = kinds_of(c, 1);
+    let steering = c.analogs.iter().filter(|a| a.steering).count();
+    let has = |k: RoleKind| p1.contains(&k);
+    match cabinet {
+        Cabinet::Driving => {
+            assert_eq!(steering, 1, "{id}: a wheel");
+            assert!(has(RoleKind::Steer) && has(RoleKind::Gas) && has(RoleKind::Brake), "{id}: wheel and pedals");
+        }
+        Cabinet::Handlebar => {
+            assert_eq!(steering, 1, "{id}: a handlebar");
+            assert!(has(RoleKind::Steer) && has(RoleKind::Gas), "{id}: steer and throttle");
+        }
+        Cabinet::RideOn => {
+            assert!(!c.analogs.is_empty(), "{id}");
+            assert!(p1.iter().any(|k| matches!(k, RoleKind::Axis(_) | RoleKind::Steer)), "{id}: a lean");
+        }
+        Cabinet::Gun => {
+            assert!(has(RoleKind::Aim) && has(RoleKind::Trigger), "{id}: aim and trigger");
+            assert_eq!(steering, 0, "{id}");
+        }
+        Cabinet::TwinStick => {
+            assert!(lever_complete(&p1, RoleKind::LeftLever), "{id}: left lever");
+            assert!(lever_complete(&p1, RoleKind::RightLever), "{id}: right lever");
+        }
+        Cabinet::StickAndButtons => {
+            assert!(lever_complete(&p1, RoleKind::Lever), "{id}: a lever");
+            assert!(has(RoleKind::Button(1)), "{id}: a button");
+            assert_eq!(steering, 0, "{id}");
+        }
+        Cabinet::FlightStick => {
+            assert!(has(RoleKind::StickX) && has(RoleKind::StickY), "{id}: a stick");
+            assert_eq!(steering, 0, "{id}");
+        }
+        Cabinet::Special => {}
+    }
+}
+
+#[test]
+fn every_model3_set_has_its_cabinet_and_family() {
+    use crate::catalogue::{self, System};
+    use crate::games::{model3, model3_controls};
+    for e in model3::SETS {
+        let c = model3_controls::of(e.id);
+        check_model3(e.id, e.cabinet, c);
+        // Its bindings have its kind's profile under them, as a Model 2 game's.
+        assert_eq!(crate::Bindings::defaults(c).kind(), Some(e.cabinet), "{}", e.id);
+        if matches!(e.cabinet, Cabinet::Driving | Cabinet::Handlebar) {
+            for name in ["accelerator", "brake"] {
+                let i = c.analogs.iter().position(|a| a.name == name).unwrap_or_else(|| panic!("{}: {name}", e.id));
+                assert_eq!(c.axis_use(i), crate::controls::AxisUse::OneWay, "{}: {name}", e.id);
+            }
+        }
+        let all: Vec<RoleKind> = kinds_of(c, 0).into_iter().chain(kinds_of(c, 1)).collect();
+        for k in [RoleKind::Coin, RoleKind::Start, RoleKind::Test, RoleKind::Service] {
+            assert!(all.contains(&k), "{}: no {k:?}", e.id);
+        }
+        for (i, (name, _)) in c.roles.iter().enumerate() {
+            assert!(c.button(name).is_some() || c.analog(name).is_some(), "{}: role for unknown input {name}", e.id);
+            assert!(c.roles[..i].iter().all(|(n, _)| n != name), "{}: {name} twice", e.id);
+        }
+        assert_eq!((e.system, e.family()), (System::Model3, BoardFamily::Model3), "{}", e.id);
+        if let Some(p) = e.parent {
+            assert_eq!(e.cabinet, catalogue::model3(p).unwrap().cabinet, "{}: its title's cabinet", e.id);
+        }
+    }
+}
+
 /// One arcade stick set up for all such games has the same three on the same
 /// buttons in these.
 #[test]

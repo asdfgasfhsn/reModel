@@ -1,0 +1,32 @@
+# The Lost World, the set with its own program chips (Model 3, `lostwsgo`, the rest from `lostwsga`) bezel
+# signals (docs/games/lostwsga.md, "Bezel signals"), in the format of crates/romset/src/games/signals.rs.
+# Wired: `games::m3_signals_text`, read through the Model 3 board's signal port (`model3::signals`).
+# BYTE ORDER: big-endian. Every ADDR is as the PowerPC sees it and every word is read most significant
+# byte first; the port says so
+# (`SignalPort::big_endian`) and the reader turns each word.
+# LAMPS: REG is the offset of Model 3's one lamps port from the control latch (0xF004_0014, a byte),
+# not a Model 2 output register; MASK its bit. It fits the Model 2 limits (REG below 64, MASK a byte).
+# Its words are not `lostwsga`'s: the player's slot is 0x4E3C lower, and the ammo sits 0xA4 before the
+# lives, not 0xA0. Found 2026-12-29 with `make m3-ram-search` and `m3-ram-show` (pictures with
+# `--shots`), frames from power-on, `PARENTS=lostwsga`, the guns at the picture's middle (`--dials
+# 76,6e,7b,6c`): `lostwsga`'s play-through keys (tools/m3-playthrough.sh lostwsga: one coin, start,
+# player 1 shooting with a reload every fifth shot) and a two-player run (two coins, start 1, start 2
+# again at 2000 to 2400 for its PUSH 2P START, player 2 shooting on the same timetable with d0, d1).
+# This program plays longer before its lives are gone than `lostwsga`'s (the last lost at 5500).
+gate.p1|0x19e8e4:l|ge 1|Player 1 in play: the lives below, 3 from the start (2000) and 0 once the last is lost (5500 of the play-through), 0 in attract. Evidence (2026-12-29): a 20000-frame run from power-on with no input, read every 100 frames, read it 0 at all 200 samples (the ammo word reads 5 at 166 of them, the gate hides it)
+gate.p2|0x19e940:l|ge 1|Player 2 in play: its lives, as player 1's (0 at all 200 samples of the no-input run, 0 all through the one-player play-through)
+game.lives.p1|0x19e8e4:l|0 3|Player 1's lives, 3 at the start (the medical kits at the bottom left), one less at each wound. Confirmed against the HUD: three kits at 3000, two at 4000, one at 5000 of the play-through, which read 3 to 3800, 2 from 3900, 1 at 5000, 0 from 5500 (a search for the only longs 0, 3, 2, 1 at 1000, 3000, 4000, 5000; a copy at 0x1bc404). 3 is the cabinet's setting as found (UNCONFIRMED, as `lostwsga`'s)
+game.lives.p2|0x19e940:l|0 3|Player 2's lives, 0x5C after player 1's as in `lostwsga`. Confirmed in the two-player run: 3 from 2100 to 4500 (three kits on each side at 4500), 2 at 5000, 1 at 5500, 0 at 6000
+game.ammo.p1|0x19e840:l|0 5|Player 1's gun, 5 loaded, one less a shot, filled again by a reload. Confirmed against the bullets at the left of the picture: five, four and three at frames 2997, 3003 and 3021 read 5, 4, 3; a search for the longs reading 3, 5, 4, 3, 5 at 2996, 2999, 3002, 3020, 3023 (as `lostwsga`'s at the same frames) left it and 0x1fdd80. It reads 5 in attract (the gate hides it)
+game.ammo.p2|0x19e844:l|0 5|Player 2's gun, beside player 1's: in the two-player run with player 2 shooting on player 1's timetable it reads 3, 5, 4, 3, 5 at the same five frames, as player 1's does in the play-through
+lamp.start|0x14|0x04|Lamps port bit 2, PLAYER 1 in the OUTPUT TEST (test menu, eight services from EXIT, test: PLAYER 1, PLAYER 2, ROOM LIGHT, MARS LIGHT, service moving between them), which blinks it (0x04 on, 0 off, about 30 frames each), as `lostwsga`'s. Lit with a credit to start: 0x2C with two credits at 1520 of the two-player run
+lamp.start2|0x14|0x08|Bit 3, PLAYER 2 in the OUTPUT TEST, blinked as player 1's (0x08). Lit (blinking) with a credit for player 2: 0x28 at 1620, 1700 and 2000, 0x20 at 1800 and 1900, of the two-player run before its start 2 was taken
+event.life_lost.p1|derived|-|A life lost: player 1's lives falling, 3 to 2 between 3800 and 3900 and 2 to 1 by 5000 of the play-through (inside the gate); the last, 1 to 0, shuts the gate with it
+event.life_lost.p2|derived|-|The same for player 2 (3 to 2 between 4500 and 5000, 2 to 1 by 5500 of the two-player run)
+event.hit.p1|derived|-|A wound: this game has no health bar, so a hit is a life lost (strength 1)
+event.hit.p2|derived|-|The same for player 2
+event.shot.p1|derived|-|A shot fired: player 1's ammo falling (5 to 4 to 3 over 2997 to 3021 of the play-through, every few frames while the trigger is worked)
+event.shot.p2|derived|-|The same for player 2 (the two-player run)
+# ROOM LIGHT is bit 4 (0x10) and MARS LIGHT bit 5 (0x20) in its OUTPUT TEST, held on while chosen: no
+# names for them in OUTPUTS, left out, as `lostwsga`'s. MARS LIGHT is lit through play (0x20). Unlike
+# `lostwsga`'s, bit 7 was not seen lit in attract (0, 0x10 or 0x20 at all 200 samples of the no-input run).

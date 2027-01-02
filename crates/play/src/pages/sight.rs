@@ -16,12 +16,12 @@ pub(super) const PAGE: usize = 5;
 /// Whether a player can aim a crosshair of ours in the game shown (Settings:
 /// in some games).
 pub(super) fn applies(view: &View) -> bool {
-    view.system.is_some() || view.game.is_some_and(|g| g.controls.stick_aims_gun())
+    view.system.is_some() || view.entry().is_some_and(|e| e.controls().stick_aims_gun())
 }
 
 /// With players set, a game that draws its own crosshairs gets no others.
 fn own(view: &View) -> bool {
-    view.system.is_none() && view.players_set && view.game.is_some_and(|g| g.controls.draws_own_sight())
+    view.system.is_none() && view.players_set && view.entry().is_some_and(|e| e.controls().draws_own_sight())
 }
 
 /// The crosshairs to show as a sample, if any are drawn.

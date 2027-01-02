@@ -41,6 +41,7 @@ mod wall;
 pub use channels::broken_file;
 #[cfg(test)]
 pub use coverpage::samples as cover_samples;
+pub(crate) use covers::shrink as shrink_cover;
 pub(crate) use covers::shrink;
 #[cfg(test)]
 pub use gamepage::samples as cover_tab_samples;
@@ -51,13 +52,14 @@ pub use players::samples as players_samples;
 pub use players::{Goes as PlayersGoes, Outcome as PlayersOutcome, PlayersScreen, PlayersView};
 
 use crate::library::{self, Continue, Filter, Place, Start, ViewMode};
-use crate::menu;
 use crate::menusound::Cue;
 use crate::saves::{self, SlotInfo};
 use crate::theme;
 use egui::{pos2, vec2, Color32, Rect, Vec2};
 #[cfg(test)]
 use egui::{FontFamily, FontId, Pos2};
+use romset::catalogue::Entry;
+use romset::BoardFamily;
 use std::collections::{BTreeMap, HashMap};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -229,6 +231,15 @@ pub struct PreviewView {
     pub light: Option<egui::TextureId>,
 }
 
+/// What an experimental set (not ready for release: `Entry::ready`) is
+/// marked with: a word of its facts, on the Library's line, the Showcase
+/// and its page (the board's name is one of them too). Words, not a badge
+/// on its poster: the launcher's own facts line says it for either board.
+pub const EXPERIMENTAL: &str = "Experimental";
+/// The About tab's line for one.
+pub const EXPERIMENTAL_ABOUT: &str = "Experimental: it is not ready for release yet, and is listed because \
+     Show experimental games is on.";
+
 /// A save slot's entry in the Saves panel.
 struct SaveItem {
     from: Start,
@@ -264,7 +275,7 @@ pub(crate) enum Click {
     /// Start the chosen version.
     Play,
     /// A version chosen in the page's list.
-    SetVersion(&'static romset::Game),
+    SetVersion(Entry),
     /// Open the Players screen for the chosen version (one cabinet), as it is.
     Players,
     /// The same from Play together, which asks who plays.
@@ -278,8 +289,8 @@ pub(crate) enum Click {
     /// [`Click::Play`] and opening the page for the card that was
     /// selected when the button was pressed: a direction in the same frame
     /// moves on before the click is done.
-    PlayCard(&'static romset::Game),
-    OpenCard(&'static romset::Game),
+    PlayCard(Entry),
+    OpenCard(Entry),
     /// The panel's Continue row.
     Resume,
     /// A plate of the header.
@@ -311,10 +322,10 @@ pub struct Launcher {
     pub open: bool,
     /// The playable games (titles and their variants), and the recently
     /// played (latest first).
-    all: Vec<&'static romset::Game>,
+    all: Vec<Entry>,
     /// The cards: one per title (a variant whose title isn't there stands
     /// alone), the two views draw from these.
-    cards: Vec<&'static romset::Game>,
+    cards: Vec<Entry>,
     /// How many versions each card has (its own set and every variant there).
     versions_n: HashMap<&'static str, usize>,
     recent: Vec<String>,
@@ -327,15 +338,21 @@ pub struct Launcher {
     pub view_kept: bool,
     pub filter: Filter,
     chips: Vec<Filter>,
+    /// The boards the Wall can be narrowed to (none with one only), and
+    /// those ticked: none is all of them.
+    boards: Vec<BoardFamily>,
+    boards_on: Vec<BoardFamily>,
+    /// The Filter panel is open, on this line.
+    filter_panel: Option<usize>,
     /// The filtered list: the Wall's.
-    grid: Vec<&'static romset::Game>,
+    grid: Vec<Entry>,
     /// Every card A to Z: Channels', which no filter touches.
-    every: Vec<&'static romset::Game>,
+    every: Vec<Entry>,
     /// Channels' game, and the one the Wall chose in its place for its
     /// filter leaving that one out: coming back unmoved restores it.
-    stood_in: Option<(&'static romset::Game, &'static romset::Game)>,
+    stood_in: Option<(Entry, Entry)>,
     /// The selected game.
-    cur: Option<&'static romset::Game>,
+    cur: Option<Entry>,
     /// When the selection last changed.
     pub selected_at: Instant,
     /// Play together is the place shown.
@@ -441,6 +458,9 @@ impl Default for Launcher {
             view_kept: false,
             filter: Filter::All,
             chips: vec![Filter::All],
+            boards: Vec::new(),
+            boards_on: Vec::new(),
+            filter_panel: None,
             grid: Vec::new(),
             every: Vec::new(),
             stood_in: None,
@@ -549,6 +569,8 @@ struct Heard {
     place: Section,
     game: Option<&'static str>,
     filter: Filter,
+    /// The boards ticked, and the Filter panel's line.
+    boards: (usize, Option<usize>),
     page: bool,
     row: (usize, usize),
     /// A would do nothing here.
@@ -564,7 +586,7 @@ fn cue_of(was: Heard, is: Heard, navs: &[Nav], actions: &[Action]) -> Option<Cue
         Some(Cue::Section)
     } else if was.page != is.page {
         Some(if is.page { Cue::Select } else { Cue::Back })
-    } else if (was.game, was.filter, was.row) != (is.game, is.filter, is.row) {
+    } else if (was.game, was.filter, was.boards, was.row) != (is.game, is.filter, is.boards, is.row) {
         Some(Cue::Move)
     } else if pressed(&[Nav::Back]) {
         Some(Cue::Back)
@@ -584,7 +606,9 @@ impl Launcher {
     /// Set the games (playable sets in the ROM folder) and the recently
     /// played (most recent first), keeping the selection if it's still
     /// there, else selecting the first.
-    pub fn set_games(&mut self, games: &[&'static romset::Game], recent: &[String]) {
+    pub fn set_games(&mut self, games: &[Entry], recent: &[String]) {
+        // (A set not listed, an experimental one hidden, brings nothing forward.)
+        let recent = &library::recent_among(recent, games);
         let fresh = self.cards.is_empty();
         // (Every return from a game comes through here: the same games'
         // covers are not read again. A scan says so itself: `rescanned`.)
@@ -597,7 +621,11 @@ impl Launcher {
         self.versions_n = self.cards.iter().map(|c| (c.id, library::versions(c, games).len())).collect();
         self.recent = recent.to_vec();
         self.chips = Filter::chips(&self.cards, recent);
-        self.chips.extend(Filter::boards(&self.cards));
+        self.boards = library::boards(&self.cards);
+        self.boards_on.retain(|b| self.boards.contains(b));
+        if self.boards.is_empty() {
+            self.filter_panel = None;
+        }
         if !self.chips.contains(&self.filter) {
             self.filter = Filter::All;
         }
@@ -652,11 +680,14 @@ impl Launcher {
     /// The lists, from the games, the recent, the filter and the sort.
     fn relist(&mut self) {
         self.grid = library::list(&self.cards, &self.recent, self.filter);
+        if !self.boards_on.is_empty() {
+            self.grid.retain(|g| self.boards_on.contains(&g.family()));
+        }
         self.every = library::list(&self.cards, &self.recent, Filter::All);
     }
 
     /// The games the current view lists.
-    fn view_list(&self) -> &[&'static romset::Game] {
+    fn view_list(&self) -> &[Entry] {
         match self.mode {
             ViewMode::Channels => &self.every,
             ViewMode::Wall => &self.grid,
@@ -680,19 +711,22 @@ impl Launcher {
         }
     }
 
-    /// Read where each game can be picked up, `dir` being a set's saves
-    /// folder: after the games are set and whenever a save may have changed,
-    /// so that flicking through them reads nothing.
+    /// Read where each game can be picked up, `dir` being the saves folder of
+    /// a set's place in the settings (`library::home`: a Model 3 set's is
+    /// under `model3/`): after the games are set and whenever a save may have
+    /// changed, so that flicking through them reads nothing.
     pub fn read_places(&mut self, dir: impl Fn(&str) -> std::path::PathBuf) {
-        self.places = self.all.iter().filter_map(|g| Some((g.id, crate::saves::place(&dir(g.id))?))).collect();
-        let resumed = |set: &str| std::fs::metadata(dir(set).join("resume.save")).and_then(|m| m.modified()).ok();
-        self.resumes = self.all.iter().filter_map(|g| Some((g.id, resumed(g.id)?))).collect();
-        self.pictures = self
-            .places
+        let dirs: Vec<(&'static str, std::path::PathBuf)> =
+            self.all.iter().map(|g| (g.id, dir(&library::home(g)))).collect();
+        self.places = dirs.iter().filter_map(|(set, d)| Some((*set, crate::saves::place(d)?))).collect();
+        let resumed = |d: &std::path::Path| std::fs::metadata(d.join("resume.save")).and_then(|m| m.modified()).ok();
+        self.resumes = dirs.iter().filter_map(|(set, d)| Some((*set, resumed(d)?))).collect();
+        self.pictures = dirs
             .iter()
-            .filter_map(|(&set, place)| {
-                let picture = crate::saves::thumb_path(&crate::saves::place_file(&dir(set), place.from));
-                picture.is_file().then_some((set, picture))
+            .filter_map(|(set, d)| {
+                let place = self.places.get(set)?;
+                let picture = crate::saves::thumb_path(&crate::saves::place_file(d, place.from));
+                picture.is_file().then_some((*set, picture))
             })
             .collect();
         // (An open page lists them too.)
@@ -720,18 +754,12 @@ impl Launcher {
     /// from its place is on the game's page, and Y for the last game played).
     /// A place this build can't load is never started over unasked: the panel
     /// says why.
-    fn play_card(&mut self, card: &'static romset::Game, no_preview: Option<&str>, actions: &mut Vec<Action>) {
+    fn play_card(&mut self, card: Entry, no_preview: Option<&str>, actions: &mut Vec<Action>) {
         self.start_card(card, false, no_preview, actions);
     }
 
     /// Start `card`'s chosen version, from its place if it has one and `go_on`.
-    fn start_card(
-        &mut self,
-        card: &'static romset::Game,
-        go_on: bool,
-        no_preview: Option<&str>,
-        actions: &mut Vec<Action>,
-    ) {
+    fn start_card(&mut self, card: Entry, go_on: bool, no_preview: Option<&str>, actions: &mut Vec<Action>) {
         let set = library::chosen_version(card, &self.versions_of(card), &self.chosen).id;
         self.stood_in = None;
         // (What was found wrong is the chosen game's.)
@@ -780,7 +808,7 @@ impl Launcher {
     /// (Channels lists every game, whatever the filter).
     fn filter_gives_way(&mut self) {
         if self.index().is_none() {
-            self.set_filter(Filter::All);
+            self.show_all();
         }
     }
 
@@ -791,18 +819,18 @@ impl Launcher {
 
     /// The versions the card `card` lists: the title, then every variant
     /// whose ROMs are there, hacks and prototypes too.
-    fn versions_of(&self, card: &'static romset::Game) -> Vec<&'static romset::Game> {
-        library::versions(card, &self.all)
+    fn versions_of(&self, card: Entry) -> Vec<Entry> {
+        library::versions(&card, &self.all)
     }
 
     /// The version of the selected card that is shown and played.
-    fn version(&self) -> Option<&'static romset::Game> {
+    fn version(&self) -> Option<Entry> {
         let card = self.cur?;
         Some(library::chosen_version(card, &self.versions_of(card), &self.chosen))
     }
 
     /// Choose version `to` of the selected card.
-    fn choose_version(&mut self, to: &'static romset::Game, actions: &mut Vec<Action>) {
+    fn choose_version(&mut self, to: Entry, actions: &mut Vec<Action>) {
         // (The version's own card: the selection may have moved on already.)
         let Some(card) = self.cards.iter().copied().find(|c| library::is_version_of(to.id, c)) else { return };
         if library::chosen_version(card, &self.versions_of(card), &self.chosen).id == to.id {
@@ -813,7 +841,7 @@ impl Launcher {
         self.selected_at = Instant::now();
     }
 
-    fn select(&mut self, game: &'static romset::Game) {
+    fn select(&mut self, game: Entry) {
         if self.cur.map(|c| c.id) != Some(game.id) {
             self.selected_at = Instant::now();
         }
@@ -821,13 +849,19 @@ impl Launcher {
     }
 
     /// The game the selected card plays: its chosen version.
-    pub fn selected(&self) -> Option<&'static romset::Game> {
+    pub fn selected(&self) -> Option<Entry> {
         self.version()
+    }
+
+    /// The Model 2 game the selected card plays, if it is one (what runs a
+    /// machine here, its settings and its preview, takes this).
+    pub fn selected_game(&self) -> Option<&'static romset::Game> {
+        self.version().and_then(|e| e.game)
     }
 
     /// The selected card (the title).
     #[cfg(test)]
-    fn card(&self) -> Option<&'static romset::Game> {
+    fn card(&self) -> Option<Entry> {
         self.cur
     }
 
@@ -869,7 +903,7 @@ impl Launcher {
                 self.select(near);
                 if let (ViewMode::Wall, Some(was)) = (mode, was) {
                     self.stood_in = Some((was, near));
-                    self.say(format!("{} isn't in {}: chose {}", was.title, self.filter.label(), near.title));
+                    self.say(format!("{} isn't in {}: chose {}", was.title, self.filter_said(), near.title));
                 }
             }
         }
@@ -891,6 +925,12 @@ impl Launcher {
             return;
         }
         self.filter = filter;
+        self.refilter();
+    }
+
+    /// The Wall's list again, for a filter changed: a game it leaves out
+    /// gives its place to the first.
+    fn refilter(&mut self) {
         self.stood_in = None;
         self.relist();
         if self.index().is_none() {
@@ -898,6 +938,52 @@ impl Launcher {
                 self.select(first);
             }
         }
+    }
+
+    /// Tick board `i` of the Filter panel, or take its tick off.
+    fn toggle_board(&mut self, i: usize) {
+        let Some(&board) = self.boards.get(i) else { return };
+        match self.boards_on.iter().position(|b| *b == board) {
+            Some(at) => drop(self.boards_on.remove(at)),
+            None => self.boards_on.push(board),
+        }
+        self.refilter();
+    }
+
+    /// Every board's games again.
+    fn no_boards(&mut self) {
+        self.boards_on.clear();
+        self.refilter();
+    }
+
+    /// No filter at all.
+    fn show_all(&mut self) {
+        self.boards_on.clear();
+        self.set_filter(Filter::All);
+    }
+
+    /// Something keeps games off the Wall.
+    fn filtering(&self) -> bool {
+        self.filter != Filter::All || !self.boards_on.is_empty()
+    }
+
+    /// The filter in words: "Racing", "Model 3", "Racing, Model 3".
+    fn filter_said(&self) -> String {
+        let kind = (self.filter != Filter::All || self.boards_on.is_empty()).then(|| self.filter.label());
+        kind.into_iter().chain(self.boards_on.iter().map(|b| b.name())).collect::<Vec<_>>().join(", ")
+    }
+
+    /// The pad's View is the Library's Filter button here.
+    fn view_filters(&self) -> bool {
+        self.mode == ViewMode::Wall && !self.together && !self.boards.is_empty()
+    }
+
+    /// Open the Filter panel, or close it.
+    fn turn_filter_panel(&mut self) {
+        self.filter_panel = match self.filter_panel {
+            None if self.view_filters() => Some(0),
+            _ => None,
+        };
     }
 
     /// The filter `d` chips on, wrapping round.
@@ -1017,7 +1103,7 @@ impl Launcher {
 
     /// What a page opened from the game's page shows of where it came from:
     /// the place it goes back to, the header's logo and `game`'s cabinet.
-    pub fn opened_from(&mut self, ctx: &egui::Context, game: &'static romset::Game) -> crate::pages::Opened {
+    pub fn opened_from(&mut self, ctx: &egui::Context, game: Entry) -> crate::pages::Opened {
         let tall = (crate::kit::marquee::LOGO_H * theme::scale(ctx) * ctx.pixels_per_point()).round().max(1.0) as usize;
         let logo = self.logo_at(ctx, tall).map(|t| (t.id(), t.size()[0] as f32 / t.size()[1].max(1) as f32));
         crate::pages::Opened {
@@ -1070,7 +1156,7 @@ impl Launcher {
     fn view_free(&self, view: &View) -> bool {
         let links = self.cur.is_some_and(|c| crate::link::title_links(c.id));
         let over = view.menu_open || self.net_page.is_some() || self.page.is_some();
-        !over && !self.together && !links && self.lan_hosts.is_empty()
+        !over && !self.together && !links && self.lan_hosts.is_empty() && !self.view_filters()
     }
 
     /// Draw the launcher and act on the input. `navs` are the gamepad's;
@@ -1262,6 +1348,7 @@ impl Launcher {
             place: self.section(),
             game: self.selected().map(|g| g.id),
             filter: self.filter,
+            boards: (self.boards_on.len(), self.filter_panel),
             page: self.page.is_some(),
             row: (self.together_row, self.together_cols[self.together_row]),
             refused: self.together && self.together_full(),
@@ -1333,7 +1420,7 @@ impl Launcher {
         let new = open.iter().find(|f| !self.lan_hosts.iter().chain(&self.lan_full).any(|h| h.addr == f.addr));
         // (Elsewhere the header's banner says it.)
         if let Some(f) = new.filter(|_| self.together) {
-            let title = romset::games::find(&f.game).map_or_else(|_| f.game.clone(), |g| g.title.to_string());
+            let title = romset::catalogue::find(&f.game).map_or_else(|| f.game.clone(), |g| g.title.to_string());
             self.say(format!("{} is hosting {title}", f.name));
         }
         let lit = self.together.then(|| self.together_lit()).flatten();
@@ -1386,8 +1473,8 @@ impl Launcher {
 mod tests {
     use super::*;
 
-    pub(super) fn games(ids: &[&str]) -> Vec<&'static romset::Game> {
-        ids.iter().map(|id| romset::games::find(id).unwrap()).collect()
+    pub(super) fn games(ids: &[&str]) -> Vec<Entry> {
+        ids.iter().map(|id| romset::catalogue::find(id).unwrap()).collect()
     }
 
     pub(super) const SET: [&str; 8] = ["topskatr", "hotd", "vf2", "stcc", "srallyc", "vcop", "doa", "sgt24h"];
@@ -1532,7 +1619,7 @@ mod tests {
     }
 
     pub(super) fn continuing(set: &str, from: Start) -> Option<Continue> {
-        Some(Continue { game: romset::games::find(set).unwrap(), from })
+        Some(Continue { game: romset::catalogue::find(set).unwrap(), from })
     }
 
     #[test]
@@ -1791,10 +1878,46 @@ mod tests {
         assert_eq!(r.selected(), "topskatr");
     }
 
+    /// Model 3 sets sit beside the Model 2 games through the same paths: a card a
+    /// title (its versions under it), the board among the Library's filters, its
+    /// facts naming the board, and Play asking for the set (`main.rs` hands it to its
+    /// session).
+    #[test]
+    fn model3_titles_list_beside_model2_and_play() {
+        let mut r = Rig::new(&["hotd", "vcop", "vf3a", "vf3c", "von2", "von2a"], &[]);
+        assert_eq!(r.l.counts().1, 4, "vf3c and von2a are versions");
+        assert_eq!(r.l.boards, BoardFamily::ALL);
+        go_to(&mut r, "vf3a");
+        assert_eq!(versions(&r), ["vf3a", "vf3c"]);
+        assert!(r.l.selected_game().is_none(), "no Model 2 game behind it");
+        assert!(wall::facts(&r.l.version().unwrap()).starts_with("Model 3"));
+        r.l.apply(Click::Play, &view(None, false), &mut r.actions);
+        assert_eq!(r.played(), [("vf3a".to_string(), Start::New)]);
+    }
+
+    /// An experimental set is listed only when given (`library::shown`), its facts
+    /// saying so; one played last and hidden brings nothing forward.
+    #[test]
+    fn experimental_sets_are_marked_and_hidden_ones_leave_no_trace() {
+        let ids = ["hotd", "vf3a", "von2", "vs2", "vs298"];
+        let all = games(&ids);
+        let mut r = Rig::new(&ids, &[]);
+        assert_eq!(r.l.counts().1, 4);
+        let von2 = romset::catalogue::find("von2").unwrap();
+        assert!(wall::facts(&von2).ends_with(EXPERIMENTAL));
+        let vf3a = romset::catalogue::find("vf3a").unwrap();
+        assert!(!wall::facts(&vf3a).contains(EXPERIMENTAL));
+        r.l.set_games(&library::shown(&all, false), &["vs298".to_string(), "von2".to_string()]);
+        assert_eq!(r.l.counts().1, 3);
+        assert!(!r.l.chips.contains(&Filter::Recent), "nothing listed was played");
+        let vs2 = romset::catalogue::find("vs2").unwrap();
+        assert_eq!(r.l.versions_of(vs2).iter().map(|g| g.id).collect::<Vec<_>>(), ["vs2"]);
+    }
+
     #[test]
     fn a_choice_is_remembered_and_a_missing_one_falls_back_to_the_title() {
         let mut r = Rig::new(&["srallyc", "srallycb"], &[]);
-        let b = romset::games::find("srallycb").unwrap();
+        let b = romset::catalogue::find("srallycb").unwrap();
         r.l.apply(Click::SetVersion(b), &view(None, false), &mut r.actions);
         assert_eq!(r.selected(), "srallycb");
         assert_eq!(chosen(&r), [("srallyc".to_string(), "srallycb".to_string())]);
@@ -1835,6 +1958,7 @@ mod cue_tests {
             place,
             game: Some(game),
             filter: Filter::All,
+            boards: (0, None),
             page: false,
             row: (0, 0),
             refused: false,

@@ -86,10 +86,20 @@ impl Sights {
     /// the game, if they are: a gun whose crosshair the game draws then gets
     /// no second one, and two are numbered, whichever of them shows yet.
     pub fn shown<T>(&self, aimed: Vec<(T, usize)>, guns: &[Gun], players: Option<usize>) -> Vec<(T, (usize, bool))> {
+        self.shown_over(aimed, |p| guns.get(p).is_some_and(|g| g.own_sight), players)
+    }
+
+    /// [`Self::shown`] where the game draws the crosshairs of the players `own`.
+    pub fn shown_over<T>(
+        &self,
+        aimed: Vec<(T, usize)>,
+        own: impl Fn(usize) -> bool,
+        players: Option<usize>,
+    ) -> Vec<(T, (usize, bool))> {
         if !self.on {
             return Vec::new();
         }
-        let ours = |p: usize| players.is_none() || !guns.get(p).is_some_and(|g| g.own_sight);
+        let ours = |p: usize| players.is_none() || !own(p);
         let numbered = players.is_some_and(|n| n >= 2);
         aimed.into_iter().filter(|(_, p)| ours(*p)).map(|(at, p)| (at, (p, numbered))).collect()
     }
@@ -169,11 +179,11 @@ impl Sights {
     /// The pointer over a game with `controls` where the mouse aims
     /// `player`'s gun. `set`: players are set for the game.
     pub fn pointer(&self, controls: &Controls, player: usize, set: bool) -> Pointer {
-        let Some(gun) = controls.guns.get(player).or(controls.guns.first()) else { return Pointer::Arrow };
+        let Some(own) = controls.own_sight(player) else { return Pointer::Arrow };
         // (The settings are not offered for a gun that is itself a stick, nor
         // where the game's own crosshairs are used.)
         match () {
-            _ if !controls.stick_aims_gun() || set && gun.own_sight => Pointer::System,
+            _ if !controls.stick_aims_gun() || set && own => Pointer::System,
             _ if !self.on => Pointer::Hidden,
             _ => Pointer::Ours(self.size, self.colours[player.min(1)]),
         }

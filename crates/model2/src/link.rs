@@ -190,7 +190,8 @@ pub struct LinkHub {
     /// unless a test sets them apart).
     pub delays: Vec<usize>,
     /// Which node's block goes in received block `k` of node `ID` (a test of the layout):
-    /// 0 `(ID + k) mod N` (the first guess, own block first), 1 `(ID - k) mod N`, 2 `k` (by node ID, own included), 3 `(ID + k + 1) mod N` with the ID register 1-based (own block last): the default, the one the game works with.
+    /// 0 `(ID + k) mod N` (the first guess, own block first), 1 `(ID - k) mod N`, 2 `k` (by node ID, own included), 3 `(ID + k + 1) mod N` with the ID register 1-based (own block last): the default, the one the game works with;
+    /// 4 `(ID - 1 - k) mod N` (own block last, the others by ID going down: another board's order).
     pub layout: u8,
     /// Stop reporting ready from this frame (0: never): a test.
     pub drop_at: u64,
@@ -270,6 +271,8 @@ pub fn source(layout: u8, me: usize, k: usize, n: usize) -> usize {
         1 => (me + n - k) % n,
         2 => k,
         3 => (me + k + 1) % n,
+        // Own block last, the others by ID going down (a board that numbers its slots that way).
+        4 => (me + n - 1 - k) % n,
         _ => (me + k) % n,
     }
 }

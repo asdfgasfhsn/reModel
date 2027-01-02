@@ -5,6 +5,19 @@
 ```
 crates/
   i960/      i960KB decoder and reference interpreter (CPU-generic)
+  ppc/       PowerPC 603e decoder, disassembler and reference interpreter
+             (CPU-generic; Model 3's main CPU: docs/hw/ppc603e.md)
+  model3/    Model 3 board model (docs/hw/model3.md): the
+             ROMs by socket, RAM, the data ROM's bank register, the
+             settings EEPROM, a frame interrupt, the chips' scan chain,
+             the SCSI chip's script processor, PCI device 13's memories
+             and the scene the games leave in them (followed, and drawn
+             with its textures as a check), the 2D device's four layers
+             of tiles, and a log of every access to anything else;
+             `remodel m3-boot` runs a set on it, and the Model 3
+             player (`remodel-play-m3`) plays the games on it
+  eeprom/    93C46 serial EEPROM (board-generic: Model 2's and Model 3's
+             settings; `model2::eeprom` is this crate)
   romset/    ROM manifests, verification, assembly (Model 2-generic)
     src/games/  one module per supported game
   analyze/   recursive-descent code discovery      (CPU-generic)
@@ -17,13 +30,18 @@ crates/
   m68k/      68000 interpreter and disassembler (sound CPUs)
   z80/       Z80 interpreter (DSB1 music board CPU)   (generic)
   sound/     SCSP (YMF292) with its DSP, and the sound board; the original
-             Model 2's board: MultiPCM, OPN2 (Model 2-generic)
+             Model 2's board: MultiPCM, OPN2 (Model 2-generic); Model 3's
+             board as its program shows it, with two SCSPs (`m3_board`;
+             `remodel m3-sound` runs it alone)
   mpeg/      MPEG-1 Audio Layer II decoder          (generic)
   dsb/       DSB2 and DSB1 MPEG music boards: 68000 or Z80, UART,
              decoder chip model, replacement soundtracks (WAV/MP2
              reader, resampler)
   png/       PNG decode/encode with zlib inflate/deflate (generic)
   state/     save states: a small binary serialisation   (generic)
+  motion/    smooth motion's matching and blending of transforms between
+             two frames (board-generic: Model 2's geometrizer in-betweens,
+             Model 3's lister's; docs/hw/geometrizer.md, "Smooth motion")
   gpu/       3D rasteriser on the GPU (wgpu) and the 2D layers' composition
   recomp/    registry of recompiled programs (a stub; `make recomp` builds
              the real one in out/recomp/)

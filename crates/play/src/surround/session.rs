@@ -62,6 +62,21 @@ pub fn fill_for_copy(fill: bezel_frame::Fill, mode: surround::Mode, can_copy: bo
     }
 }
 
+/// What the menu's Bezel rows show of the surround ([`Surround::menu_facts`]).
+#[derive(Default)]
+pub struct MenuFacts {
+    /// The frames the Bezel row lists.
+    pub files: Vec<String>,
+    /// The frame in use, while it is drawn.
+    pub frame_name: Option<String>,
+    pub frame_loading: bool,
+    pub light_hint: Option<bezel_frame::Lighting>,
+    pub has_frame: bool,
+    pub fill_hint: Option<bezel_frame::Fill>,
+    pub has_wings: bool,
+    pub shape: crate::menu::ShapeFacts,
+}
+
 /// What the app keeps of the surround between redraws.
 #[derive(Default)]
 pub struct Surround {
@@ -212,8 +227,39 @@ impl Surround {
             .at_epoch(machine.loads(), machine.frames())
     }
 
-    /// What the surround pass draws for `target` (None: nothing).
-    pub fn job(&mut self, machine: &impl link::Board, scene: &Scene, target: &Target) -> Option<surround_gpu::Job> {
+    /// What the menu's Bezel rows show of the frame in a `w` x `h` window
+    /// (`menu::View`'s fields), for either board's menu. `files_for`: the
+    /// game the Bezel row lists frames for (any session's game, drawn for
+    /// or not); `shown`: the menu is showing (the list is read again as it
+    /// opens).
+    pub fn menu_facts(&mut self, scene: &Scene, w: u32, h: u32, files_for: Option<GameKey>, shown: bool) -> MenuFacts {
+        let values = scene.values;
+        let files = self.files(files_for, shown);
+        let drawn = self.frame_plan(scene, w, h).is_some();
+        let used = self.frame_used(values);
+        MenuFacts {
+            files,
+            // (Named only while it is drawn, not hidden for this picture shape.)
+            frame_name: used.filter(|_| drawn).map(|f| f.name.clone()),
+            frame_loading: self.frame_load.is_some(),
+            light_hint: used.and_then(|f| f.sidecar.lighting),
+            // (One being decoded counts, so the rows do not flicker.)
+            has_frame: used.is_some() || (self.frame_load.is_some() && values.bezel),
+            fill_hint: self.fill_hint(values),
+            has_wings: used.is_some_and(|f| f.has_wings()),
+            shape: self.shape_facts(scene, w, h),
+        }
+    }
+
+    /// What the surround pass draws for `target` (None: nothing). `signals` reads the game's signals
+    /// (`Surround::signals` on the machine, or a board model's thread's
+    /// last reading of it): asked only when something is drawn.
+    pub fn job(
+        &mut self,
+        signals: impl FnOnce(&GameKey) -> surround::Signals,
+        scene: &Scene,
+        target: &Target,
+    ) -> Option<surround_gpu::Job> {
         let Target { w, h, pic, snap, tube } = *target;
         let values = scene.values;
         // Nothing round the picture, a session that draws none (a launcher
@@ -277,7 +323,7 @@ impl Surround {
         // Only now, with something to draw, are the game's signals read.
         let key = scene.game?;
         let game = key.id;
-        let signals = Self::signals(machine, &key);
+        let signals = signals(&key);
         // `--shot-frames`: each draw is one game frame later.
         let dt = scene.shot_frames.then(|| 1.0 / scene.fps);
         Some(surround_gpu::Job {

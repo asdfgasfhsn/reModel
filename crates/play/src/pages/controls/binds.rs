@@ -268,6 +268,10 @@ pub fn rows(v: &View, class: ClassSel) -> Vec<Bind> {
             out.push(bind(r.role, Side::Button, r.analog, name, cell));
         }
     }
+    // (Both of a pad's sticks aim a Model 3 gun, as they do a Model 2 one.)
+    if class == ClassSel::Pad && b.controls().aims_dials() {
+        out.retain(|r| !matches!(r.at, At::Role(role, _) if role.role().is_some_and(|r| r.1 == K::Aim)));
+    }
     // The pad aims a gun with its sticks, whichever player's it is, and fires
     // and reloads it with its own two inputs. A player's trigger with no pad
     // button besides would read as if the pad did not fire.

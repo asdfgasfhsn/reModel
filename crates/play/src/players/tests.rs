@@ -782,7 +782,7 @@ mod on_the_screen {
     use gilrs::Button;
 
     fn screen(n: usize) -> PlayersScreen {
-        let game = romset::games::find("vf2").unwrap();
+        let game = romset::catalogue::find("vf2").unwrap();
         PlayersScreen::new(game, n, false, PlayersGoes::Resume, true)
     }
 
@@ -837,7 +837,7 @@ mod as_the_player_does_it {
 
     impl Room {
         fn new() -> Room {
-            let game = romset::games::find("vf2").unwrap();
+            let game = romset::catalogue::find("vf2").unwrap();
             let s = PlayersScreen::new(game, 2, false, PlayersGoes::Resume, true);
             let mut m = Players::default();
             m.start_setting();
@@ -904,7 +904,7 @@ mod as_the_player_does_it {
 
     #[test]
     fn a_gun_also_joins_by_holding_start() {
-        let game = romset::games::find("vcop2").unwrap();
+        let game = romset::catalogue::find("vcop2").unwrap();
         let mut s = PlayersScreen::new(game, 2, false, PlayersGoes::Resume, true);
         let (mut sh, t) = (Shoulders::default(), Instant::now());
         let mut c = ctx(2);
@@ -1050,7 +1050,7 @@ fn r8_a_gun_joins_by_its_fire_button() {
     use crate::launcher::{PlayersGoes, PlayersScreen};
     use crate::players::wiring::{on_screen, PadEv};
     use gilrs::Button;
-    let game = romset::games::find("vcop2").unwrap();
+    let game = romset::catalogue::find("vcop2").unwrap();
     let mut s = PlayersScreen::new(game, 2, false, PlayersGoes::Resume, true);
     let (mut sh, c, t) = (Shoulders::default(), ctx(2), Instant::now());
     let mut m = with(&[(1, "gun", 1)]);
@@ -1086,7 +1086,7 @@ fn r8_a_gun_is_a_device_bound_to_a_trigger() {
 #[test]
 fn what_the_screen_chose_is_saved_and_read() {
     use crate::launcher::{PlayersGoes, PlayersScreen};
-    let game = romset::games::find("daytona").unwrap();
+    let game = romset::catalogue::find("daytona").unwrap();
     let mut s = PlayersScreen::new(game, 1, false, PlayersGoes::Resume, true);
     let mut m = with(&[(1, "a", 1)]);
     m.start_setting();

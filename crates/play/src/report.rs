@@ -133,8 +133,9 @@ pub struct Facts {
 /// when the report was opened (before the menu covered it).
 #[derive(Clone, Debug, Default)]
 pub struct Played {
-    /// The set this is about.
+    /// The set this is about, and its title.
     pub game: String,
+    pub title: String,
     /// The cheats on now, and every one that has been on this session (labels).
     pub cheats_on: Vec<String>,
     pub cheats_ever: Vec<String>,
@@ -146,6 +147,9 @@ pub struct Played {
     pub net: Option<String>,
     /// The game's frame as a PNG.
     pub frame: Option<Vec<u8>>,
+    /// A Model 3 session's kept file (`--kept`), where it is not the data
+    /// folder's `model3/SET/SET.kept`.
+    pub kept: Option<PathBuf>,
 }
 
 static FACTS: Mutex<Facts> = Mutex::new(Facts {
@@ -746,7 +750,7 @@ fn last_perf(data: &Path, game: Option<&str>) -> Option<PathBuf> {
             let n = e.file_name().to_string_lossy().into_owned();
             n.starts_with(&prefix)
                 && crate::perf::is_run_log(&n)
-                && !n[prefix.len()..].contains(|c: char| c.is_alphabetic())
+                && !n[prefix.len()..].trim_end_matches(".log").contains(|c: char| c.is_alphabetic())
         })
         .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
         .max()
@@ -765,11 +769,36 @@ fn kb(n: usize) -> String {
     }
 }
 
+/// A Model 3 set, not a Model 2 game (whose files and logs differ).
+fn model3(id: &str) -> bool {
+    romset::games::find(id).is_err() && romset::catalogue::model3(id).is_some()
+}
+
 /// The game's EEPROM and, if it keeps one, its backup RAM or I/O board
-/// record, from its folder in the data folder: binary, as they are.
+/// record, from its folder in the data folder: binary, as they are. A
+/// Model 3 set's are in one file, `model3/SET/SET.kept` (the EEPROM, the
+/// backup memory and the clock; an older player's `model3/SET.kept` until
+/// the set is played again), or the running session's `--kept`, and go in
+/// as it is.
 fn game_files_item(data: &Path, id: &str) -> Item {
-    let dir = data.join(id);
-    let mut names = vec!["eeprom.bin"];
+    let (dir, mut names) = (data.join(id), vec!["eeprom.bin"]);
+    let mut kept3 = format!("{id}.kept");
+    let dir = if model3(id) {
+        let session = facts().played.as_ref().filter(|p| p.game == id).and_then(|p| p.kept.clone());
+        let file = session.unwrap_or_else(|| {
+            let (now, old) = (crate::m3::launch::kept_file(data, id), data.join("model3").join(&kept3));
+            if !now.exists() && old.exists() {
+                old
+            } else {
+                now
+            }
+        });
+        kept3 = file.file_name().map_or(kept3, |n| n.to_string_lossy().into_owned());
+        names = vec![kept3.as_str()];
+        file.parent().map_or_else(|| data.join("model3"), Path::to_path_buf)
+    } else {
+        dir
+    };
     if let Some(k) = romset::games::find(id).ok().and_then(romset::Kept::of) {
         names.push(k.file());
     }
@@ -1293,6 +1322,41 @@ mod tests {
         assert_eq!(p.files[0].0, "pacing.txt");
         let none = gather(&game_gather(&dir, 1), &r);
         assert!(!none.iter().find(|i| i.id == "pace").unwrap().present);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A Model 3 set's report: its kept file (EEPROM, backup memory,
+    /// clock) as its own settings, and its last perf log.
+    #[test]
+    fn a_model_3_sets_report_has_its_kept_file_and_its_perf_log() {
+        let dir = scratch("m3");
+        let r = Redactor::new("/home/alice", "alice");
+        let g = Gather {
+            game: Some(("vf3a", "Virtua Fighter 3")),
+            pacing: Some("ran 60 frames".into()),
+            ..game_gather(&dir, 1)
+        };
+        let items = gather(&g, &r);
+        let nv = items.iter().find(|i| i.id == "nv").unwrap();
+        assert!(!nv.present && nv.view.contains("vf3a.kept"), "{}", nv.view);
+        // An older player's, loose in `model3/`, until the set is played again.
+        std::fs::create_dir_all(dir.join("model3/vf3a")).unwrap();
+        std::fs::write(dir.join("model3/vf3a.kept"), [7u8; 16]).unwrap();
+        let items = gather(&g, &r);
+        let nv = items.iter().find(|i| i.id == "nv").unwrap();
+        assert_eq!(nv.files, [("vf3a.kept".to_string(), vec![7u8; 16])]);
+        // In the set's folder.
+        std::fs::write(dir.join("model3/vf3a/vf3a.kept"), [8u8; 16]).unwrap();
+        let items = gather(&g, &r);
+        let nv = items.iter().find(|i| i.id == "nv").unwrap();
+        assert_eq!(nv.files, [("vf3a.kept".to_string(), vec![8u8; 16])]);
+        let perf = items.iter().find(|i| i.id == "perf").unwrap();
+        assert!(!perf.present && perf.sub.contains("--perf-log"), "{}", perf.sub);
+        std::fs::create_dir_all(dir.join("perf")).unwrap();
+        std::fs::write(dir.join("perf/vf3a-20270101-010203.log"), "a line\n").unwrap();
+        let items = gather(&g, &r);
+        assert!(items.iter().find(|i| i.id == "perf").unwrap().present);
+        assert!(items.iter().find(|i| i.id == "pace").unwrap().present);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

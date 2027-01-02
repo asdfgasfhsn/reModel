@@ -1,0 +1,25 @@
+# The Ocean Hunter (Model 3, `oceanhun`) bezel signals (docs/games/oceanhun.md, "Bezel signals"), in the
+# format of crates/romset/src/games/signals.rs: the players' gates and life, the lamps and the mounts' outputs.
+# Wired: `games::m3_signals_text`, read through the Model 3 board's signal port (`model3::signals`).
+# BYTE ORDER: big-endian. Every ADDR is as the PowerPC sees it and every word is read most significant
+# byte first; the port says so (`SignalPort::big_endian`).
+# `oceanhuna` (revision A, its own program) shares the table: its words were read at the same addresses
+# in the same two-player run (2026-12-30), and its lamps lit the same bits.
+# LAMPS: REG is the offset of Model 3's one lamps port from the control latch (0xF004_0014, a byte),
+# not a Model 2 output register; MASK its bit. It fits the Model 2 limits (REG below 64, MASK a byte).
+# Found 2026-12-29 with `make m3-ram-show`'s `0xf0040014:b`, frames from power-on: the OUTPUT TEST (test
+# menu, four services from EXIT, test; service moves to a line, test turns it ON and OFF: 1P START LAMP,
+# 2P START LAMP, 1P CONTROLLER REACTION, 2P CONTROLLER REACTION) and the play-through keys
+# (tools/m3-playthrough.sh oceanhun: two coins, a start, both shots held now and then), read every 6 frames.
+gate.p1|0x1fc986:w|ge 1|Player 1 in the game: 1 from the start press (1760 of the play-through) through the dive, the last life's loss (5090) and the CONTINUE? count, 0 once it is over (6000) and in attract. Found 2026-12-30 with `make m3-ram-search`: of the words 0 in attract and non-zero in play, the one beside the players' life that stays 1 past the life's 0, so the last hit fires. Evidence: a no-input run from power-on, read every 250 frames from 500 to 20000 (oceanhun and oceanhuna), read it 0 at all 79 samples, as the life words
+gate.p2|0x1fc98a:w|ge 1|Player 2 in the game, as player 1's: in a two-player run (four coins, both starts) 1 from 1760 through player 2's last life (3700) to 3800, 0 by 4000 while player 1's stayed 1; 0 all through the one-player play-through and the no-input run
+game.health.p1|0x1fc9d0:l:float|0 30|Player 1's life, an IEEE single: 30.0 at the start, the three balls of the HUD's LIFE 10.0 each (20.0 with two, 10.0 with one, 29.0 after a graze), 0 at the loss of the last (5090 of the play-through). The cheat's p1-life word (crates/romset/src/games/pokes/model3/oceanhun.txt). 30 is the most seen, from a new cabinet's settings (UNCONFIRMED: whether DIFFICULTY gives another)
+game.health.p2|0x1fc9d4:l:float|0 30|Player 2's life, the next word: in the two-player run 30.0 at 2200, 10.0 at 3000 and 3690, 0 from 3700 while player 1's was 30.0
+event.hit.p1|derived|-|A hit: player 1's life falling (30 to 20 between 2800 and 3000, 20 to 10 by 3800, 10 to 0 at 5090 of the play-through, inside the gate)
+event.hit.p2|derived|-|The same for player 2 (the two-player run)
+lamp.start|0x14|0x04|Lamps port bit 2, 1P START LAMP in the OUTPUT TEST (0x04 from 1410 to 1500 of that run). Lit (blinking with the second's) with a credit to start: 0x0C at 1592 to 1688 of the play-through
+lamp.start2|0x14|0x08|Bit 3, 2P START LAMP in the OUTPUT TEST (0x08 at 1710 to 1800). Lit with player 1's at 1592 to 1688 of the play-through (two coins' credit)
+out.motor1|0x14|0x40|Bit 6, the pulsing half of 1P CONTROLLER REACTION: that line holds bit 4 (0x10) and pulses bit 6 (0x50, 0x10 by turns, a few frames each). In play bit 4 is held all through player 1's game (2084 to 5090 of the play-through, off at the life's 0) and bit 6 pulses for a frame or two at each burst while the gun is worked, and not in the scenes between (2960 to 3002, 3392 to 3650, 4304 to 4658). With GAME ASSIGNMENTS' CONTROLLER REACTION at OFF neither bit is lit in play; at STRONG they are as at NORMAL (2026-12-30). Which bit drives the gun's motor is UNCONFIRMED; this is the one that follows the shots, and the player's rumble plays it (docs/games/oceanhun.md, "Rumble")
+out.motor2|0x14|0x80|Bit 7, the pulsing half of 2P CONTROLLER REACTION (0x20 held, 0xA0 by turns), as player 1's. Confirmed in play (2026-12-30, the two-player run, both shooting every 8 frames): 0x30 held, 0xF0 at each burst
+# Bits 4 and 5 (0x10, 0x20), the held halves of the reactions, read as player 1's and 2's games in play
+# (UNCONFIRMED): no names for them in OUTPUTS, left out. Bit 0 is the coin meter.

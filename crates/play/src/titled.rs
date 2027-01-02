@@ -9,7 +9,7 @@ use std::sync::OnceLock;
 
 use crate::look::Look;
 use egui::{Color32, ColorImage};
-use romset::{Game, Kind};
+use romset::{catalogue::Entry, Kind};
 use skrifa::outline::{DrawSettings, OutlinePen};
 use skrifa::{instance::Size, MetadataProvider};
 use vello_cpu::{color, kurbo};
@@ -71,12 +71,12 @@ fn kind_name(kind: Kind) -> &'static str {
     }
 }
 
-fn setting(game: &Game) -> Setting {
+fn setting(game: &Entry) -> Setting {
     static READ: OnceLock<serde_json::Value> = OnceLock::new();
     let table = READ.get_or_init(|| serde_json::from_str(TABLE).unwrap_or_default());
     // A version of a title is that title.
-    let title = romset::games::find(romset::variants::title_of(game.id)).map_or(game.title, |g| g.title);
-    let of = [Some(game.id), game.parent, Some(romset::variants::title_of(game.id))]
+    let title = romset::catalogue::find(romset::catalogue::title_of(game.id)).map_or(game.title, |g| g.title);
+    let of = [Some(game.id), game.parent, Some(romset::catalogue::title_of(game.id))]
         .into_iter()
         .flatten()
         .find_map(|set| table["games"].get(set));
@@ -92,7 +92,7 @@ fn setting(game: &Game) -> Setting {
 }
 
 /// The game's own colour: the bar over its title.
-pub fn accent(game: &Game) -> egui::Color32 {
+pub fn accent(game: &Entry) -> egui::Color32 {
     let [r, g, b] = setting(game).accent;
     egui::Color32::from_rgb(r, g, b)
 }
@@ -165,17 +165,17 @@ fn blend(under: Color32, over: [u8; 3], a: f32) -> Color32 {
 const SCRIM: f32 = 0.65;
 
 /// `poster` with `game`'s title on it, as `look` sets it.
-pub fn bake(poster: &ColorImage, game: &Game, look: Look) -> ColorImage {
+pub fn bake(poster: &ColorImage, game: &Entry, look: Look) -> ColorImage {
     lettered_poster(poster, game, look, false)
 }
 
 /// The same on a picture that leaves no band for it: the foot is darkened
 /// from over the title down, fading in above.
-pub fn bake_on_scrim(picture: &ColorImage, game: &Game) -> ColorImage {
+pub fn bake_on_scrim(picture: &ColorImage, game: &Entry) -> ColorImage {
     lettered_poster(picture, game, Look::Default, true)
 }
 
-fn lettered_poster(poster: &ColorImage, game: &Game, look: Look, scrim: bool) -> ColorImage {
+fn lettered_poster(poster: &ColorImage, game: &Entry, look: Look, scrim: bool) -> ColorImage {
     let mut out = poster.clone();
     let [w, h] = out.size;
     if w < 16 || h < 16 {
@@ -279,8 +279,8 @@ pub struct InkTitle {
 }
 
 /// `game`'s line of `titles.txt`, its own or its title's.
-pub fn ink_title(game: &Game) -> Option<InkTitle> {
-    let sets = [Some(game.id), game.parent, Some(romset::variants::title_of(game.id))];
+pub fn ink_title(game: &Entry) -> Option<InkTitle> {
+    let sets = [Some(game.id), game.parent, Some(romset::catalogue::title_of(game.id))];
     sets.into_iter().flatten().find_map(|set| {
         let line = INK_TABLE.lines().find_map(|l| l.strip_prefix(set)?.strip_prefix(" = "))?;
         let field = |name: &str| line.split_whitespace().find_map(|f| f.strip_prefix(name));
@@ -296,7 +296,7 @@ pub fn ink_title(game: &Game) -> Option<InkTitle> {
 
 /// The Three inks look: upright capitals on the poster's own paper, at the
 /// top or the foot.
-fn ink(out: &mut ColorImage, game: &Game) {
+fn ink(out: &mut ColorImage, game: &Entry) {
     let [w, h] = out.size;
     let title = ink_title(game);
     let mut s = setting(game);
@@ -320,8 +320,14 @@ mod tests {
     /// The band a poster leaves at its foot, of its height.
     const BAND: f32 = 0.27;
 
-    fn game(id: &str) -> &'static Game {
-        romset::games::find(id).unwrap()
+    fn game(id: &str) -> Entry {
+        romset::catalogue::find(id).unwrap()
+    }
+
+    /// Every Model 2 game and every Model 3 set ready for release.
+    fn boards() -> impl Iterator<Item = Entry> {
+        let model3 = romset::games::model3::SETS.iter().filter(|e| e.ready).copied();
+        romset::games::ALL.iter().map(|g| Entry::model2(g)).chain(model3)
     }
 
     #[test]
@@ -333,10 +339,10 @@ mod tests {
 
     #[test]
     fn every_game_has_a_setting_and_the_listed_ones_their_own() {
-        assert_eq!(setting(game("hotd")).lines, ["The House", "of the Dead"]);
-        assert_eq!(setting(game("srallyc")).accent, [0xd9, 0xa0, 0x5c]);
-        for g in romset::games::ALL {
-            let s = setting(g);
+        assert_eq!(setting(&game("hotd")).lines, ["The House", "of the Dead"]);
+        assert_eq!(setting(&game("srallyc")).accent, [0xd9, 0xa0, 0x5c]);
+        for g in romset::games::ALL.iter().map(|g| romset::catalogue::Entry::model2(g)) {
+            let s = setting(&g);
             assert!(!s.lines.is_empty() && s.lines.len() <= 2, "{}: {s:?}", g.id);
         }
     }
@@ -358,8 +364,8 @@ mod tests {
         let ink = luminance(Color32::from_rgb(INK[0], INK[1], INK[2]));
         let (w, h) = (600, 900);
         let white = ColorImage::filled([w, h], Color32::WHITE);
-        for g in romset::games::ALL {
-            let out = bake_on_scrim(&white, g);
+        for g in romset::games::ALL.iter().map(|g| romset::catalogue::Entry::model2(g)) {
+            let out = bake_on_scrim(&white, &g);
             // Every row with a letter in it is as dark as that beside it.
             let lettered = (0..h)
                 .filter(|y| (0..w / 2).any(|x| out.pixels[y * w + x] == Color32::from_rgb(INK[0], INK[1], INK[2])));
@@ -380,8 +386,8 @@ mod tests {
         let red = Color32::from_rgb(200, 30, 30);
         for (w, h) in [(200, 300), (600, 900)] {
             let plain = ColorImage::filled([w, h], red);
-            for g in romset::games::ALL {
-                let out = bake(&plain, g, Look::Default);
+            for g in romset::games::ALL.iter().map(|g| romset::catalogue::Entry::model2(g)) {
+                let out = bake(&plain, &g, Look::Default);
                 let above = (h as f32 * (1.0 - BAND)) as usize * w;
                 assert_eq!(out.pixels[..above], plain.pixels[..above], "{}: above the band", g.id);
                 let inked = |p: &&Color32| p.g() > 150 && p.b() > 150;
@@ -395,8 +401,8 @@ mod tests {
     #[test]
     fn every_built_in_poster_has_its_lines_and_colour_listed() {
         let table: serde_json::Value = serde_json::from_str(TABLE).unwrap();
-        for g in romset::games::ALL.iter().filter(|g| crate::art::own_poster(g).is_some()) {
-            let listed = [Some(g.id), g.parent, Some(romset::variants::title_of(g.id))];
+        for g in boards().filter(|g| crate::art::own_poster(g).is_some()) {
+            let listed = [Some(g.id), g.parent, Some(romset::catalogue::title_of(g.id))];
             assert!(listed.into_iter().flatten().any(|s| table["games"].get(s).is_some()), "{}", g.id);
         }
     }
@@ -405,13 +411,13 @@ mod tests {
     fn every_ink_poster_has_its_line_and_is_lettered_where_it_says() {
         let navy = Color32::from_rgb(3, 20, 68);
         let plain = ColorImage::filled([200, 300], navy);
-        for g in romset::games::ALL {
-            let has = crate::art::poster_in(Look::ThreeInks, g).is_some_and(|p| p.1 == Look::ThreeInks);
+        for g in boards() {
+            let has = crate::art::poster_in(Look::ThreeInks, &g).is_some_and(|p| p.1 == Look::ThreeInks);
             if !has {
                 continue;
             }
-            let title = ink_title(g).unwrap_or_else(|| panic!("{}: no line in titles.txt", g.id));
-            let out = bake(&plain, g, Look::ThreeInks);
+            let title = ink_title(&g).unwrap_or_else(|| panic!("{}: no line in titles.txt", g.id));
+            let out = bake(&plain, &g, Look::ThreeInks);
             let rows: Vec<usize> =
                 (0..300).filter(|y| out.pixels[y * 200..(y + 1) * 200].iter().any(|p| *p != navy)).collect();
             let (first, last) = (rows[0], rows[rows.len() - 1]);

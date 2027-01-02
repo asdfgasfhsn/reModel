@@ -97,5 +97,5 @@ jobs:
         with:
           prefix-key: v1-nodebug
       - run: make lint LOCK_BUILD=
-      - run: make test LOCK_TEST= GPU_TESTS=0 TEST_ARGS=--no-fail-fast
+      - run: make test LOCK_TEST= GPU_TESTS=0 TEST_ARGS=--no-fail-fast PYTHON=python
         timeout-minutes: 45

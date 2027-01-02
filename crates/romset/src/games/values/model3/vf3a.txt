@@ -1,0 +1,6 @@
+# Virtua Fighter 3 (Model 3) named values: NAME|ADDR:b|w|l[:signed|:float]|note
+# Big-endian, as the PowerPC reads them (docs/cheats-model3.md). Frames are
+# counted from power-on with the play-through script (tools/m3-playthrough.sh).
+round-clock|0x106014:l|The round's time left in frames (60 a second): 0x780 (30 s) as a round starts, 0x6e4 at frame 2100 of the play-through script; stops at a K.O. The poke table's hold-clock holds it.
+p1-health|0x1087d6:w|Player 1's health: 0xb5 (181) as a round starts, 0 at a K.O. The poke table's p1-health holds it.
+p2-health|0x10a7d6:w|Player 2's health, as player 1's.

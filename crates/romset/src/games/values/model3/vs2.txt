@@ -1,0 +1,6 @@
+# Virtua Striker 2 (Model 3) named values: NAME|ADDR:b|w|l[:signed|:float]|note
+# Big-endian, as the PowerPC reads them (docs/cheats-model3.md). Frames are
+# counted from power-on with the play-through script (tools/m3-playthrough.sh).
+match-clock|0xff4e0:l|The match's time left in frames (60 a second): 0x1c20 (2:00) at the kick-off, -1 from TIME UP. The poke table's hold-clock holds it.
+left-goals|0x103f5b:b|The left-hand side's goals (player 1's in a one-player game), which decide the result.
+right-goals|0x103f6b:b|The right-hand side's goals (the computer's in a one-player game), which decide the result.

@@ -1358,7 +1358,7 @@ a slip made from it would chase that. So there are two readings: the verdict say
 once a held machine (held over 10%) is ahead by 2 ms or more, while the slip acts only once 15%
 of a window's boundaries waited; a machine held 10 to 15% reads "lining up" before any slip is
 made (said of another machine, the line says only that the machines are lining up; of this
-one, it gives the schedule moved only once a slip was made). Not yet compared on two real machines (the owner's races).
+one, it gives the schedule moved only once a slip was made). Not yet compared on two real machines.
 
 Only when the machine runs a frame changes, never what a frame holds, so
 the records and the D schedule are as before. Waits under 1 ms (`HELD_MIN`) are
@@ -1676,7 +1676,7 @@ machine.
 No player action pauses a network game: the menu is no pause (the game runs on under it),
 photo mode is refused ("not in a network game") and the launcher leaves the game. The pause
 is the simulator's and the player's test hook `REMODEL_TEST_NET_PAUSE=SECS@AT[,SECS@AT...]`
-(paused SECS seconds from AT seconds after the player started), which the owner's
+(paused SECS seconds from AT seconds after the player started), which the
 acceptance races use for their 20 s pauses. `make link-race-check` leaves out a freeze
 where a machine of the race logged a pause, within D + 1 frames of the frames it spans: in
 a real Sega Rally race over loopback (2026-12-20, `20@90` on the joiner and `20@140` on the
@@ -1791,14 +1791,14 @@ protocol 7, an unknown value refused):
 | lower by one | after 2 s at or below D - 1 (the newest 5 s must fit it: about 7 s from a spike's end) | after 30 s at or below D - 1 |
 | the lobby's D | at most 5 | at most 8 |
 
-Sharp is the owner's arcade choice (2026-12-19): spikes cost a frame or two while they
+Sharp is the arcade choice (2026-12-19): spikes cost a frame or two while they
 last and are gone seconds after; the 2 s of calm keep a percentile at the edge of a frame
 from moving D back and forth (`late-stall`, 100 ms stalls once a second one way: with no
 wait, D went 2 to 3 and back 16 times in a minute; with it, once to 3). The 2 s is at the
 edge on Wi-Fi-like faults: in `make link-net-test`'s `delay-adaptive-wifi` (2026-12-19, two
 runs) a lowering from 5 to 4 was undone 57 frames later on Sega Super GT, and in the second
 run 242 and 8 frames later on Sega Super GT and 24 frames later on Sega Touring Car (every
-hash matched); whether that is felt is for the owner's races (unconfirmed). Smooth is the
+hash matched); whether that is felt is for races on real machines to show (unconfirmed). Smooth is the
 review's rule: fewer holds through a spike, the extra frames kept longer.
 
 **The verdict's facts** (docs/play.md, "The network badge and panel"). The verdict reads
@@ -1913,13 +1913,13 @@ judged 65 to 68 s past it; speed 99 to 100%, lowest window 92 to 99%. Measured:
 | underruns (host, joiner) | 0 to 5, 1 to 7 | 0 to 5, 1 to 6 |
 
 Smooth keeps the extra frames longer and holds less through the spike; sharp is back in seconds
-and holds a little more. Which is felt as better is for the owner's races (`make
+and holds a little more. Which is felt as better is for races on real machines to show (`make
 link-race-check`). Until stage 6 the lateness rule ran in shadow beside the held-share rule;
 its measured comparison (the target above the old rule's D by up to 2 for 1 to 3 s in e, as
-the owner's restated criterion of 2026-12-19 allowed) is in the git history of this section.
+the restated criterion of 2026-12-19 allowed) is in the git history of this section.
 
-Not yet run: a logged session between two machines; the owner's own races will give it
-(deferred by the owner, 2026-12-19).
+Not yet run: a logged session between two machines; races between two real machines will give it
+(deferred, 2026-12-19).
 
 ## 13. Internet play, next (not built)
 

@@ -8,7 +8,7 @@ use crate::kit::{Event, Input, Kit, Source as Hands, Value};
 use crate::launcher::Nav;
 use crate::own_cover::{self, Choice, Source};
 use egui::{vec2, ColorImage, TextureHandle, TextureOptions};
-use romset::Game;
+use romset::catalogue::Entry as Set;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 
@@ -50,7 +50,7 @@ type Made = (Option<ColorImage>, Option<&'static str>);
 
 pub(super) struct CoverPage {
     /// The version the page is on, and the covers folder.
-    game: &'static Game,
+    game: Set,
     dir: PathBuf,
     /// Where photo mode keeps this title's pictures, and this version's.
     photos: Vec<PathBuf>,
@@ -79,7 +79,7 @@ pub(super) struct Done {
 }
 
 /// The folders photo mode writes this title's pictures to.
-pub(super) fn photo_dirs(game: &Game, over: Option<&Path>) -> Vec<PathBuf> {
+pub(super) fn photo_dirs(game: &Set, over: Option<&Path>) -> Vec<PathBuf> {
     let title = own_cover::key(game);
     let versions = romset::variants::all().iter().filter(|v| v.parent == title).map(|v| v.id);
     let mut out: Vec<PathBuf> =
@@ -135,12 +135,12 @@ pub(super) fn file_name(path: &Path) -> String {
 }
 
 impl CoverPage {
-    pub(super) fn new(game: &'static Game, dir: PathBuf, photo_dir: Option<&Path>) -> CoverPage {
+    pub(super) fn new(game: Set, dir: PathBuf, photo_dir: Option<&Path>) -> CoverPage {
         let mut page = CoverPage {
             game,
-            photos: photo_dirs(game, photo_dir),
+            photos: photo_dirs(&game, photo_dir),
             photo_home: crate::photo::dir(game.id, photo_dir),
-            choice: own_cover::choice(game, &dir),
+            choice: own_cover::choice(&game, &dir),
             dir,
             kit: Kit::default(),
             picker: None,
@@ -152,7 +152,7 @@ impl CoverPage {
             opener: crate::report::open_folder,
         };
         page.kit.focus("folder");
-        page.problem = own_cover::problem(game, &page.dir, &page.choice);
+        page.problem = own_cover::problem(&game, &page.dir, &page.choice);
         page.make_side();
         page
     }
@@ -181,11 +181,11 @@ impl CoverPage {
         let (game, dir) = (self.game, self.dir.clone());
         self.made_for = Some(choice.clone());
         let _ = std::thread::Builder::new().name("cover".into()).spawn(move || {
-            let image = own_cover::load_as(game, &dir, &choice).map(|(image, letter)| {
+            let image = own_cover::load_as(&game, &dir, &choice).map(|(image, letter)| {
                 let image = super::covers::shrink(image, 512);
-                own_cover::lettered(&image, game, letter).unwrap_or(image)
+                own_cover::lettered(&image, &game, letter).unwrap_or(image)
             });
-            let _ = tx.send((image, own_cover::problem(game, &dir, &choice)));
+            let _ = tx.send((image, own_cover::problem(&game, &dir, &choice)));
         });
         self.coming = Some(rx);
     }
@@ -234,11 +234,11 @@ impl CoverPage {
 
     /// The picture showing, if it is the player's.
     fn theirs(&self) -> Option<PathBuf> {
-        own_cover::meant(self.game, &self.dir, &self.choice).filter(|_| self.problem.is_none())
+        own_cover::meant(&self.game, &self.dir, &self.choice).filter(|_| self.problem.is_none())
     }
 
     fn screen(&self) -> Screen {
-        let who = romset::games::find(own_cover::key(self.game)).map_or(self.game.title, |g| g.title).to_string();
+        let who = romset::catalogue::find(own_cover::key(&self.game)).map_or(self.game.title, |g| g.title).to_string();
         let mut page = Page { heading: "Cover".into(), who, ..Page::default() };
         match &self.picker {
             Some(p) => {
@@ -291,7 +291,7 @@ impl CoverPage {
                     None => "Our poster".to_string(),
                 };
                 // Under the cover: whose it is, and what is wrong.
-                let kept = own_cover::meant(self.game, &self.dir, &self.choice);
+                let kept = own_cover::meant(&self.game, &self.dir, &self.choice);
                 let caption = match (&self.failed, self.problem, &kept) {
                     (Some(e), ..) => format!("That could not be kept: {e}."),
                     (None, Some(problem), Some(p)) => format!("{problem}: {}", file_name(p)),
@@ -339,10 +339,10 @@ impl CoverPage {
     }
 
     fn keep(&mut self, choice: Choice) -> bool {
-        match own_cover::set(self.game, &self.dir, choice.clone()) {
+        match own_cover::set(&self.game, &self.dir, choice.clone()) {
             Ok(()) => {
                 (self.choice, self.failed, self.made_for) = (choice, None, None);
-                self.problem = own_cover::problem(self.game, &self.dir, &self.choice);
+                self.problem = own_cover::problem(&self.game, &self.dir, &self.choice);
                 true
             }
             Err(e) => {
@@ -381,7 +381,7 @@ impl CoverPage {
                 }
             }
         });
-        let chosen = own_cover::meant(self.game, &self.dir, &self.choice);
+        let chosen = own_cover::meant(&self.game, &self.dir, &self.choice);
         let at = entries.iter().position(|e| Some(&e.path) == chosen.as_ref()).unwrap_or(0);
         self.kit.focus(&match entries.is_empty() {
             true => "open".to_string(),
@@ -415,7 +415,7 @@ impl CoverPage {
                 "ours" => {
                     // (A picture named after the game would be taken again.)
                     let mut choice = Choice { source: Source::Named, ..self.choice.clone() };
-                    if own_cover::meant(self.game, &self.dir, &choice).is_some() {
+                    if own_cover::meant(&self.game, &self.dir, &choice).is_some() {
                         choice.source = Source::Ours;
                     }
                     done.changed |= self.keep(choice);
@@ -534,11 +534,11 @@ pub type Sample = (String, Screen, Vec<(u64, std::sync::Arc<ColorImage>, f32)>);
 /// its pictures.
 #[cfg(test)]
 pub fn samples() -> Vec<Sample> {
-    let game = romset::games::find("daytona").expect("in the list");
+    let game = romset::catalogue::find("daytona").expect("in the list");
     let (covers, photos) = drawn::folders("gallery");
     let file = |name: &str| Source::File(name.into());
     let state_in = |covers: &Path, photos: &Path, name: &str, choice: Choice, list: Option<From>| {
-        own_cover::set(game, covers, choice.clone()).unwrap();
+        own_cover::set(&game, covers, choice.clone()).unwrap();
         let mut page = CoverPage::new(game, covers.to_path_buf(), Some(photos));
         if let Some(from) = list {
             page.open(from);
@@ -556,9 +556,9 @@ pub fn samples() -> Vec<Sample> {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         let mut art = Vec::new();
-        let loaded = own_cover::load_as(game, covers, &as_lit).map(|(i, letter)| {
+        let loaded = own_cover::load_as(&game, covers, &as_lit).map(|(i, letter)| {
             let i = super::covers::shrink(i, 512);
-            own_cover::lettered(&i, game, letter).unwrap_or(i)
+            own_cover::lettered(&i, &game, letter).unwrap_or(i)
         });
         art.extend(loaded.map(|i| (SIDE, std::sync::Arc::new(i), 2.0 / 3.0)));
         for (i, e) in page.picker.iter().flat_map(|p| p.entries.iter()).enumerate() {
@@ -606,7 +606,7 @@ mod tests {
     impl Rig {
         fn new(name: &str) -> Rig {
             let (covers, photos) = drawn::folders(name);
-            let game = romset::games::find("daytona").unwrap();
+            let game = romset::catalogue::find("daytona").unwrap();
             let page = CoverPage::new(game, covers.clone(), Some(&photos));
             let ctx = crate::kit::gallery::context(vec2(1280.0, 720.0));
             let mut r = Rig { page, ctx, frames: 0, covers, changed: 0, closed: false };
@@ -651,7 +651,7 @@ mod tests {
         }
 
         fn choice(&self) -> Choice {
-            own_cover::choice(self.page.game, &self.covers)
+            own_cover::choice(&self.page.game, &self.covers)
         }
     }
 
@@ -669,7 +669,7 @@ mod tests {
         assert_eq!(name.parent(), Some(Path::new("")), "a name in the folder");
         assert_eq!(r.changed, 1);
         assert!(r.painted("Back to ours") && !r.painted("Needs a picture of yours"));
-        assert_eq!(own_cover::load(r.page.game, &r.covers).unwrap().1, own_cover::Letter::None);
+        assert_eq!(own_cover::load(&r.page.game, &r.covers).unwrap().1, own_cover::Letter::None);
         // Back to ours, past the two ways to choose.
         r.press(Nav::Down);
         r.press(Nav::Down);
@@ -679,7 +679,7 @@ mod tests {
         r.press(Nav::Down);
         r.press(Nav::Right);
         assert!(r.choice().whole);
-        assert_eq!(own_cover::load(r.page.game, &r.covers).unwrap().1, own_cover::Letter::Scrim);
+        assert_eq!(own_cover::load(&r.page.game, &r.covers).unwrap().1, own_cover::Letter::Scrim);
         r.press(Nav::Up);
         r.press(Nav::Up);
         r.press(Nav::Accept);
@@ -708,11 +708,11 @@ mod tests {
     #[test]
     fn a_missing_picture_is_said_and_a_named_one_can_be_put_aside() {
         let (covers, _) = drawn::folders("missing");
-        let game = romset::games::find("daytona").unwrap();
+        let game = romset::catalogue::find("daytona").unwrap();
         let gone = Choice { source: Source::File("gone.png".into()), ..Choice::default() };
-        own_cover::set(game, &covers, gone).unwrap();
+        own_cover::set(&game, &covers, gone).unwrap();
         let mut r = Rig::new("missing-page");
-        own_cover::set(game, &r.covers, Choice { source: Source::File("gone.png".into()), ..Choice::default() })
+        own_cover::set(&game, &r.covers, Choice { source: Source::File("gone.png".into()), ..Choice::default() })
             .unwrap();
         r.page = CoverPage::new(game, r.covers.clone(), None);
         r.settle();
@@ -726,7 +726,7 @@ mod tests {
         assert_eq!(r.choice(), Choice::default());
         assert!(!r.painted("Forget it") && r.painted("Our poster"));
         drawn::write(&r.covers.join("daytona.png"), 200, 300, [1, 2, 3], [4, 5, 6]);
-        own_cover::set(game, &r.covers, Choice::default()).unwrap();
+        own_cover::set(&game, &r.covers, Choice::default()).unwrap();
         r.page = CoverPage::new(game, r.covers.clone(), None);
         r.settle();
         assert!(r.painted("daytona.png"));

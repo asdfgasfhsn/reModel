@@ -10,6 +10,7 @@
 pub mod archive;
 pub mod bindings;
 pub mod bumps;
+pub mod catalogue;
 pub mod controls;
 pub mod datadir;
 pub mod feedback;
@@ -19,6 +20,7 @@ pub mod gun_cal;
 pub mod kept;
 pub mod link_port;
 pub mod locate;
+pub mod m3kept;
 pub mod operator;
 pub mod opsettings;
 pub mod pokes;
@@ -48,7 +50,7 @@ pub use controls::{
     AnalogInput, ButtonInput, Controls, Dir, Gun, GunSource, InputRole, KeyRamp, PadAxis, PadButton, Reload, RoleKind,
     Shifter, StickDirs, ViewCycle,
 };
-pub use feedback::{Feedback, FfProtocol, Kind as FfKind};
+pub use feedback::{Decoded, Feedback, FfProtocol, Kind as FfKind};
 pub use ground::{Ground, Kinds, Speed, Surface, Under};
 pub use kept::Kept;
 pub use sha1::sha1_hex;
@@ -157,7 +159,8 @@ pub enum MasterLeaves {
     RaceOn,
     /// The race and its results finish, but the next game waits for the master (`srallyc`).
     NextGameWaits,
-    /// The race itself never ends: its lap count and finish are the master's (`daytona`).
+    /// The race itself never ends: its lap count and finish are the master's (`daytona`,
+    /// `daytona2`).
     RaceStalls,
 }
 
@@ -308,6 +311,9 @@ impl LinkPlay {
             }
             SettingsStore::IoBoard => (crate::kept::IO_BYTES, 8),
             SettingsStore::BackupRam => (crate::kept::SRAM_BYTES, 16),
+            SettingsStore::Model3Kept | SettingsStore::Model3Backup => {
+                return Err("a Model 3 cabinet's settings are its kept file".into())
+            }
         };
         if file.len() != size {
             return Err(format!("{} bytes, not {size}", file.len()));
@@ -387,6 +393,22 @@ pub enum SettingsStore {
     /// The battery-backed SRAM at `0x1D00000` (`von`): the image is the start of it, the
     /// rest keeps its power-on ones.
     BackupRam,
+    /// A Model 3 cabinet's kept file (`model3::kept`: its EEPROM, backup memory and clock). The
+    /// role is the game's own setting, made in its test menu and kept there
+    /// (docs/model3-link.md, section 5): link play takes each cabinet's file as it is and
+    /// patches nothing, so the entry's record is empty.
+    Model3Kept,
+    /// A Model 3 cabinet's kept file's backup memory (its `backup` section, 128 KiB, as the
+    /// file holds it): a game that keeps its test menu's settings there and not in the
+    /// EEPROM (`vf3a`). Model 2's `BackupRam` beside `Eeprom`, for the second board.
+    Model3Backup,
+}
+
+impl SettingsStore {
+    /// A Model 3 cabinet's: kept in its kept file.
+    pub fn model3(self) -> bool {
+        matches!(self, SettingsStore::Model3Kept | SettingsStore::Model3Backup)
+    }
 }
 
 /// How a record's checksum is computed.
@@ -720,20 +742,25 @@ impl Board {
 }
 
 /// A family of boards sharing a name: the widest board scope. Revisions
-/// ([`Board`]) are its members.
+/// ([`Board`]) are its members. (A Model 3 set has the family scope only:
+/// its revision is not given yet, as a Model 2 game's [`Board::Unconfirmed`]:
+/// the board model tells a first board's program from a later one's,
+/// but each of those is more than one revision.)
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BoardFamily {
     Model2,
+    Model3,
 }
 
 impl BoardFamily {
     /// Every family a game list can hold, in menu order.
-    pub const ALL: [BoardFamily; 1] = [BoardFamily::Model2];
+    pub const ALL: [BoardFamily; 2] = [BoardFamily::Model2, BoardFamily::Model3];
 
     /// File-name slug.
     pub fn slug(self) -> &'static str {
         match self {
             BoardFamily::Model2 => "model2",
+            BoardFamily::Model3 => "model3",
         }
     }
 
@@ -741,6 +768,7 @@ impl BoardFamily {
     pub fn name(self) -> &'static str {
         match self {
             BoardFamily::Model2 => "Model 2",
+            BoardFamily::Model3 => "Model 3",
         }
     }
 }
@@ -1390,14 +1418,10 @@ impl Places {
         let mut list = Vec::new();
         for set in std::iter::once(game.id).chain(game.parent) {
             // `<set>.zip`, else `<set>.7z`.
-            let mut archive = None;
-            for ext in archive::EXTENSIONS {
-                let path = root.join(format!("{set}.{ext}"));
-                if path.is_file() {
-                    archive = Some(Arc::new(archive::Archive::open(&path).map_err(Error::Zip)?));
-                    break;
-                }
-            }
+            let archive = match archive::find(root, set) {
+                Some(path) => Some(Arc::new(archive::Archive::open(&path).map_err(Error::Zip)?)),
+                None => None,
+            };
             list.push((root.join(set), archive));
         }
         Ok(Places { root: root.to_path_buf(), list })

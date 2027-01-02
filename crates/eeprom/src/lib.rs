@@ -33,6 +33,11 @@ pub struct Eeprom {
     dout: bool,
     /// Set whenever stored contents change, so callers can persist them.
     pub dirty: bool,
+    /// How many writes and erases it has done (not kept in a save
+    /// state, so to be compared before and after a change of the lines,
+    /// not with a count kept): for a caller that shows the part busy for
+    /// a while after one, which this model does not.
+    pub writes: u64,
 }
 
 impl Default for Eeprom {
@@ -52,6 +57,7 @@ impl Eeprom {
             clk: false,
             dout: true,
             dirty: false,
+            writes: 0,
         }
     }
 
@@ -110,6 +116,7 @@ impl Eeprom {
                             Op::WriteAll => self.data = [v; 64],
                         }
                         self.dirty = true;
+                        self.writes += 1;
                     }
                     State::Done
                 }
@@ -144,6 +151,7 @@ impl Eeprom {
                 if self.write_enabled {
                     self.data[addr as usize] = 0xffff;
                     self.dirty = true;
+                    self.writes += 1;
                 }
                 State::Done
             }
@@ -160,6 +168,7 @@ impl Eeprom {
                     if self.write_enabled {
                         self.data = [0xffff; 64];
                         self.dirty = true;
+                        self.writes += 1;
                     }
                     State::Done
                 }
@@ -200,13 +209,13 @@ impl state::State for State {
                 all.load(r)?;
                 addr.load(r)?;
                 v.load(r)?;
-                State::Data { op: if all { Op::WriteAll } else { Op::Write }, addr, bits: v.0, n: v.1 }
+                State::Data { op: if all { Op::WriteAll } else { Op::Write }, addr: addr & 63, bits: v.0, n: v.1 }
             }
             3 => {
                 let (mut addr, mut v) = (0u8, (0u32, 0u32));
                 addr.load(r)?;
                 v.load(r)?;
-                State::Read { addr, word: v.0, n: v.1 }
+                State::Read { addr: addr & 63, word: v.0, n: v.1 }
             }
             4 => State::Done,
             t => return Err(state::Error(format!("bad EEPROM state {t}"))),

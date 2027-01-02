@@ -99,7 +99,7 @@ pub struct Saved {
     /// The places in between that the game's own lines were kept against.
     pub kept_for: Vec<Scope>,
     /// The parent whose file a version goes on reading.
-    pub follows: Option<&'static str>,
+    pub follows: Option<String>,
     /// Games whose In-between frames or Run-ahead a style saved wider
     /// changed.
     pub speed_changed: usize,
@@ -113,8 +113,21 @@ fn every_game() -> &'static [&'static Game] {
     })
 }
 
-fn game(set: Option<&str>) -> Result<Option<&'static Game>, String> {
-    set.map(|s| romset::games::find(s).map_err(|e| e.to_string())).transpose()
+/// A set the settings are about, either board's.
+#[derive(Clone, Copy)]
+struct Who {
+    /// Its place in them: a Model 2 game's set, or `model3/SET`.
+    id: &'static str,
+    /// Its game on a Model 2 board: a style's rows can differ with it.
+    game: Option<&'static Game>,
+}
+
+fn who(set: Option<&str>) -> Result<Option<Who>, String> {
+    let Some(set) = set else { return Ok(None) };
+    match super::own_scope(set) {
+        Some(Scope::Game(id)) => Ok(Some(Who { id, game: romset::games::find(id).ok() })),
+        _ => Err(romset::games::find(set).err().map_or_else(|| format!("no game {set}"), |e| e.to_string())),
+    }
 }
 
 fn source(scope: Scope) -> Source {
@@ -131,10 +144,11 @@ fn takes(scope: Scope, key: &str) -> bool {
     scope_takes(source(scope), key)
 }
 
-/// The scopes `game` is in, or with none every one but a game's.
-fn all_scopes(game: Option<&'static Game>) -> Vec<Scope> {
-    if let Some(g) = game {
-        return scopes::chain(g);
+/// The scopes `who` is in, or with none every one of the Model 2 games' but
+/// a game's.
+fn all_scopes(who: Option<Who>) -> Vec<Scope> {
+    if let Some(w) = who {
+        return super::scope_chain(w.id);
     }
     let mut v: Vec<Scope> = Vec::new();
     let chains: Vec<_> = every_game().iter().map(|g| scopes::chain(g)).collect();
@@ -213,12 +227,23 @@ fn drop_keys(layer: &mut Layer, keys: &[&'static str], rows: bool) {
     layer.retain(|k, _| !keys.contains(&k.as_str()) && !(style && PICTURE_KEYS.contains(&k.as_str())));
 }
 
+/// The kind of cabinet `set` is played on, by its catalogue entry
+/// (`romset::catalogue::Entry::cabinet`): a Model 2 game's or variant's, or
+/// a Model 3 set's place (`model3/SET`). None for a set it does not know.
+pub fn cabinet_of(set: &str) -> Option<romset::Cabinet> {
+    match set.strip_prefix("model3/") {
+        Some(m3) => romset::catalogue::model3(m3).map(|e| e.cabinet),
+        None => romset::games::find(set).ok().map(|g| romset::catalogue::Entry::model2(g).cabinet),
+    }
+}
+
 impl Settings {
     /// Where `key` is set for a game, and which of them it plays with. None
     /// if it is not a game setting (or there is no such game).
     pub fn chain(&mut self, set: Option<&str>, key: &str) -> Option<Chain> {
         let key = *KEYS.iter().find(|k| **k == key)?;
-        let game = game(set).ok()?;
+        let who = who(set).ok()?;
+        let game = who.and_then(|w| w.game);
         // ("" is in no scope but the default one.)
         let (value, sources) = self.resolve(set.unwrap_or(""));
         let source_now = sources[KEYS.iter().position(|k| *k == key)?];
@@ -232,7 +257,7 @@ impl Settings {
                 wins: source(scope) == source_now,
             }
         };
-        let steps = all_scopes(game).into_iter().map(|s| step(self, s)).collect();
+        let steps = all_scopes(who).into_iter().map(|s| step(self, s)).collect();
         let command_line = says(&self.cli, key, game).map(|v| v.0);
         let built_in = GameSettings::default().get(key);
         Some(Chain { key, steps, built_in, command_line, value: value.get(key), source: source_now })
@@ -240,8 +265,8 @@ impl Settings {
 
     /// The scopes that take at least one of `keys`, the most specific first.
     pub fn places(&mut self, set: Option<&str>, keys: &[&str]) -> Vec<Place> {
-        let Ok(game) = game(set) else { return Vec::new() };
-        let scopes = all_scopes(game).into_iter().filter(|s| keys.iter().any(|k| takes(*s, k)));
+        let Ok(who) = who(set) else { return Vec::new() };
+        let scopes = all_scopes(who).into_iter().filter(|s| keys.iter().any(|k| takes(*s, k)));
         scopes.map(|s| self.place(s, keys)).collect()
     }
 
@@ -293,6 +318,30 @@ impl Settings {
         self.change(set, scope, keys, Some(from), clear_narrower)
     }
 
+    /// What Controls changed (`keys`: the wheel's tuning and the like) is
+    /// for every game of `set`'s kind of cabinet ([`cabinet_of`]), as its
+    /// bindings are: kept in the kind's scope, the same from the launcher
+    /// and in a game, on either board. A key `set` has its own line for
+    /// (`from`: where each of its values comes from) stays its own and is
+    /// taken out of `keys`, which are left as those meant for the kind.
+    /// None: nothing to keep there (no key left, or no kind known). An
+    /// error means nothing was saved.
+    pub fn keep_for_kind(
+        &mut self,
+        set: &str,
+        keys: &mut Vec<&'static str>,
+        from: &[Source; KEYS.len()],
+        values: &GameSettings,
+    ) -> Option<Result<(), String>> {
+        let own = |k: &str| KEYS.iter().position(|x| *x == k).is_some_and(|i| from[i] == Source::Game);
+        keys.retain(|k| !own(k));
+        let kind = cabinet_of(set).filter(|_| !keys.is_empty())?;
+        let scope = Scope::Cabinet(kind);
+        Some(self.save_at(Some(set), scope, keys, values, false).map(|saved| {
+            println!("settings      {}: {} (saved for the kind)", scope.name(), saved.written.join(", "));
+        }))
+    }
+
     /// Say nothing of `keys` at `scope` any more: what lies under it counts,
     /// unless a more specific place says otherwise ([`Saved::hidden`]).
     pub fn inherit_at(&mut self, set: Option<&str>, scope: Scope, keys: &[&str]) -> Result<Saved, String> {
@@ -307,14 +356,15 @@ impl Settings {
         from: Option<&GameSettings>,
         clear_narrower: bool,
     ) -> Result<Saved, String> {
-        let game = game(set)?;
-        let (keys, refused) = keys_for(game, scope, keys)?;
+        let who = who(set)?;
+        let game = who.and_then(|w| w.game);
+        let (keys, refused) = keys_for(who, scope, keys)?;
         let mut out = Saved { refused, set: set.unwrap_or("").to_string(), ..Saved::default() };
         if keys.is_empty() {
             return Ok(out);
         }
         self.refresh(scope).map_err(|e| e.to_string())?;
-        let own_scope = game.map(|g| Scope::Game(g.id)).filter(|s| *s != scope);
+        let own_scope = who.map(|w| Scope::Game(w.id)).filter(|s| *s != scope);
         let own_read = own_scope.map_or(Ok(()), |s| self.refresh(s));
         let touched: Vec<Scope> = std::iter::once(scope).chain(own_scope.filter(|_| clear_narrower)).collect();
         let before: Vec<_> = touched.iter().map(|s| self.file_text(*s)).collect();
@@ -350,9 +400,9 @@ impl Settings {
             .into_iter()
             .filter(|k| (named || custom) && !PICTURE_KEYS.contains(k) && !about.contains(k) && takes(scope, k))
             .collect();
-        let play_was = game.map(|g| {
-            let own = self.game_layer(g.id).clone();
-            self.values(g.id, Source::Game, &own)
+        let play_was = who.map(|w| {
+            let own = self.game_layer(w.id).clone();
+            self.values(w.id, Source::Game, &own)
         });
         if named {
             for k in &speed {
@@ -377,7 +427,7 @@ impl Settings {
         self.put_noted(scope, now, &about, &mut out)?;
         if let Some(s) = own_scope.filter(|_| clear_narrower) {
             let own = self.layer_at(s);
-            let mut rest = self.cleared(&out.set.clone(), game, scope, &keys, &about, &own, from, &mut out);
+            let mut rest = self.cleared(&out.set.clone(), who, scope, &keys, &about, &own, from, &mut out);
             if let Some(was) = play_was.as_ref().filter(|_| custom && out.follows.is_none()) {
                 let then = self.values(&out.set.clone(), Source::Game, &rest);
                 for k in speed.iter().filter(|k| was.get(k) != then.get(k)) {
@@ -405,7 +455,7 @@ impl Settings {
             let plays = self.resolve(&out.set).0;
             out.cli = ended.into_iter().map(|(k, v)| (k.clone(), v, plays.get(&k))).collect();
         }
-        if game.is_some() {
+        if who.is_some() {
             // (A Speed row kept for the game is not a closer setting's doing.)
             let asked: Vec<&'static str> = about.iter().copied().filter(|k| !speed.contains(k)).collect();
             out.hidden = self.hidden(&out.set.clone(), scope, &asked);
@@ -432,7 +482,7 @@ impl Settings {
     fn cleared(
         &mut self,
         set: &str,
-        game: Option<&'static Game>,
+        who: Option<Who>,
         scope: Scope,
         keys: &[&'static str],
         about: &[&'static str],
@@ -459,7 +509,7 @@ impl Settings {
             return rest;
         }
         let by: Vec<Source> = keep.iter().map(|k| by[KEYS.iter().position(|x| x == k).expect("one of them")]).collect();
-        out.kept_for = all_scopes(game)
+        out.kept_for = all_scopes(who)
             .into_iter()
             .filter(|s| *s != scope && !matches!(s, Scope::Game(_)) && by.contains(&source(*s)))
             .collect();
@@ -682,13 +732,9 @@ impl Settings {
 
 /// `keys` as game settings: those `scope` takes, and the others.
 #[allow(clippy::type_complexity)]
-fn keys_for(
-    game: Option<&'static Game>,
-    scope: Scope,
-    keys: &[&str],
-) -> Result<(Vec<&'static str>, Vec<&'static str>), String> {
-    if !all_scopes(game).contains(&scope) {
-        return Err(format!("{} is not a place {} has", scope.name(), game.map_or("no game", |g| g.id)));
+fn keys_for(who: Option<Who>, scope: Scope, keys: &[&str]) -> Result<(Vec<&'static str>, Vec<&'static str>), String> {
+    if !all_scopes(who).contains(&scope) {
+        return Err(format!("{} is not a place {} has", scope.name(), who.map_or("no game", |w| w.id)));
     }
     if let Some(k) = keys.iter().find(|k| key_class(k).is_none()) {
         return Err(format!("{k} is not a game setting"));
@@ -874,7 +920,11 @@ mod tests {
         assert_eq!(text(&d, "daytona/settings.txt"), "# mine\naa = 0\nsfx_db = 4\n");
         assert_eq!(text(&d, "play-settings.txt"), "rom = x\naa = 4\n");
         // A variant that reads its parent's file does so again.
-        let set = romset::variants::all().iter().find(|v| super::super::parent_of(v.id) == Some("daytona")).unwrap().id;
+        let set = romset::variants::all()
+            .iter()
+            .find(|v| super::super::parent_of(v.id).as_deref() == Some("daytona"))
+            .unwrap()
+            .id;
         let was = s.resolve(set);
         for scope in [Scope::Game(set), Scope::Default] {
             let r = s.save_at(Some(set), scope, &["aa"], &with(&[("aa", "8")]), true).unwrap();
@@ -883,12 +933,39 @@ mod tests {
                 assert!(text(&d, &format!("{set}/settings.txt")).contains("sfx_db = 4"), "from now its own");
             } else {
                 assert!(!d.join(set).join("settings.txt").exists());
-                assert_eq!(r.follows, Some("daytona"));
+                assert_eq!(r.follows.as_deref(), Some("daytona"));
             }
             assert!(s.undo(&r).unwrap().is_empty());
             assert!(!d.join(set).join("settings.txt").exists());
             assert_eq!(s.resolve(set), was);
         }
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    /// A Model 3 set's settings are kept, handed back and undone as a Model 2
+    /// game's, in the file its player reads.
+    #[test]
+    fn a_model_3_sets_settings_are_kept_and_handed_back() {
+        let d = folder("scoped-model3");
+        let mut s = kept_in(&d);
+        let (set, own) = (Some("model3/scud"), Scope::Game("model3/scud"));
+        assert_eq!(super::super::own_scope("model3/scud"), Some(own));
+        s.save_at(set, own, &["sfx_db"], &with(&[("sfx_db", "4")]), false).unwrap();
+        s.save_at(set, DRIVING, &["wheel_dead"], &with(&[("wheel_dead", "5")]), false).unwrap();
+        assert!(text(&d, "model3/scud/settings.txt").contains("sfx_db = 4"));
+        let board = Scope::BoardFamily(BoardFamily::Model3);
+        let c = s.chain(set, "sfx_db").unwrap();
+        let steps: Vec<_> = c.steps.iter().map(|x| (x.place.scope, x.wins)).collect();
+        assert_eq!(steps, [(own, true), (DRIVING, false), (board, false), (Scope::Default, false)]);
+        assert_eq!(s.winner(set, Cabinet::Driving, "sfx_db").unwrap().label, "This game");
+        assert_eq!(s.winner(set, Cabinet::Driving, "wheel_dead").unwrap().scope, DRIVING);
+        let r = s.inherit_at(set, own, &["sfx_db"]).unwrap();
+        assert!(!text(&d, "model3/scud/settings.txt").contains("sfx_db"));
+        assert!(s.undo(&r).unwrap().is_empty());
+        assert_eq!(s.resolve("model3/scud").0.sfx_db, 4.0);
+        // A version reads its title's until it has its own.
+        assert_eq!(s.resolve("model3/scuda").0.sfx_db, 4.0);
+        assert!(s.save_at(Some("model3/nope"), Scope::Default, &["sfx_db"], &with(&[]), false).is_err());
         std::fs::remove_dir_all(d).unwrap();
     }
 
@@ -965,7 +1042,11 @@ mod tests {
         std::fs::create_dir_all(d.join("daytona")).unwrap();
         std::fs::write(d.join("daytona/settings.txt"), "aa = 4\n").unwrap();
         let mut s = kept_in(&d);
-        let set = romset::variants::all().iter().find(|v| super::super::parent_of(v.id) == Some("daytona")).unwrap().id;
+        let set = romset::variants::all()
+            .iter()
+            .find(|v| super::super::parent_of(v.id).as_deref() == Some("daytona"))
+            .unwrap()
+            .id;
         let (own, file) = (Scope::Game(set), d.join(set).join("settings.txt"));
         // Its parent's value: no key changes, and a file is there.
         let r = s.save_at(Some(set), own, &["aa"], &with(&[("aa", "4")]), true).unwrap();
@@ -1024,7 +1105,11 @@ mod tests {
             v.into_iter().map(|p| (std::fs::read_to_string(&p).ok(), p)).collect::<Vec<_>>()
         };
         let mut s = Settings { no_write: true, ..kept_in(&d) };
-        let set = romset::variants::all().iter().find(|v| super::super::parent_of(v.id) == Some("daytona")).unwrap().id;
+        let set = romset::variants::all()
+            .iter()
+            .find(|v| super::super::parent_of(v.id).as_deref() == Some("daytona"))
+            .unwrap()
+            .id;
         let (was, before) = (files(), (s.resolve("daytona"), s.resolve(set)));
         let mut done = Vec::new();
         for (set, scope) in [("daytona", Scope::Default), ("daytona", DRIVING), (set, Scope::Game(set)), (set, FAMILY)]
@@ -1046,9 +1131,13 @@ mod tests {
         let d = folder("scoped-follows");
         let mut s = kept_in(&d);
         s.save_at(DAYTONA, Scope::Game("daytona"), &["sfx_db"], &with(&[("sfx_db", "4")]), true).unwrap();
-        let set = romset::variants::all().iter().find(|v| super::super::parent_of(v.id) == Some("daytona")).unwrap().id;
+        let set = romset::variants::all()
+            .iter()
+            .find(|v| super::super::parent_of(v.id).as_deref() == Some("daytona"))
+            .unwrap()
+            .id;
         let r = s.save_at(Some(set), DRIVING, &["sfx_db"], &with(&[("sfx_db", "4")]), true).unwrap();
-        assert_eq!(r.follows, Some("daytona"));
+        assert_eq!(r.follows.as_deref(), Some("daytona"));
         assert!(!d.join(set).join("settings.txt").exists());
         assert_eq!(s.resolve(set).0.sfx_db, 4.0);
     }

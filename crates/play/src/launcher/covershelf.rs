@@ -9,7 +9,7 @@ use crate::kit::spec::{Entry, Shelf, Slot};
 use crate::kit::Kit;
 use crate::own_cover::{self, Choice, Source};
 use egui::{ColorImage, TextureHandle, TextureOptions};
-use romset::Game;
+use romset::catalogue::Entry as Set;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
@@ -36,7 +36,7 @@ struct Card {
 }
 
 pub(super) struct CoverShelf {
-    pub(super) game: &'static Game,
+    pub(super) game: Set,
     dir: PathBuf,
     /// The folders as read: each picture, and whether it is a photo.
     listing: Option<mpsc::Receiver<Vec<(PathBuf, bool)>>>,
@@ -51,11 +51,11 @@ pub(super) struct CoverShelf {
 }
 
 impl CoverShelf {
-    pub(super) fn new(game: &'static Game, dir: PathBuf, photo_dir: Option<&Path>) -> CoverShelf {
-        let choice = own_cover::choice(game, &dir);
-        let photos = photo_dirs(game, photo_dir);
+    pub(super) fn new(game: Set, dir: PathBuf, photo_dir: Option<&Path>) -> CoverShelf {
+        let choice = own_cover::choice(&game, &dir);
+        let photos = photo_dirs(&game, photo_dir);
         let (tx, rx) = mpsc::channel();
-        let (folder, chosen) = (dir.clone(), own_cover::meant(game, &dir, &choice));
+        let (folder, chosen) = (dir.clone(), own_cover::meant(&game, &dir, &choice));
         let _ = std::thread::Builder::new().name("cover shelf".into()).spawn(move || {
             let found = |dirs: &[PathBuf], photo| pictures(dirs, usize::MAX).into_iter().map(move |f| (f.0, photo));
             let mut all: Vec<(PathBuf, bool)> = found(std::slice::from_ref(&folder), false).collect();
@@ -77,14 +77,14 @@ impl CoverShelf {
 
     /// The card of the picture the choice means to show, if it is listed.
     fn meant(&self) -> Option<usize> {
-        let meant = own_cover::meant(self.game, &self.dir, &self.choice)?;
+        let meant = own_cover::meant(&self.game, &self.dir, &self.choice)?;
         self.cards.iter().position(|c| c.path.as_ref() == Some(&meant))
     }
 
     /// The card whose picture is the game's cover now: ours where the chosen
     /// one can't be shown.
     fn in_use(&self) -> usize {
-        match own_cover::problem(self.game, &self.dir, &self.choice) {
+        match own_cover::problem(&self.game, &self.dir, &self.choice) {
             Some(_) => 0,
             None => self.meant().unwrap_or(0),
         }
@@ -134,7 +134,7 @@ impl CoverShelf {
             let (tx, rx) = mpsc::channel();
             let (game, path, choice) = (self.game, self.cards[i].path.clone(), self.choice.clone());
             let _ = std::thread::Builder::new().name("cover card".into()).spawn(move || {
-                let _ = tx.send(own_cover::card(game, path.as_deref(), choice.title, choice.whole));
+                let _ = tx.send(own_cover::card(&game, path.as_deref(), choice.title, choice.whole));
             });
             self.coming = Some((i, rx));
         }
@@ -166,8 +166,8 @@ impl CoverShelf {
     /// The row, and the line for what is missing or to be said.
     pub(super) fn shelf(&self) -> Shelf {
         let in_use = self.in_use();
-        let problem = own_cover::problem(self.game, &self.dir, &self.choice);
-        let meant = own_cover::meant(self.game, &self.dir, &self.choice);
+        let problem = own_cover::problem(&self.game, &self.dir, &self.choice);
+        let meant = own_cover::meant(&self.game, &self.dir, &self.choice);
         let note = match (&self.failed, problem, &meant) {
             (Some(e), ..) => format!("That could not be kept: {e}."),
             // (Every game shows as unchosen then: say why.)
@@ -224,7 +224,7 @@ impl CoverShelf {
         }
         let source = match &card.path {
             // (A picture named after the game would be taken again.)
-            None => match own_cover::meant(self.game, &self.dir, &Choice::default()) {
+            None => match own_cover::meant(&self.game, &self.dir, &Choice::default()) {
                 Some(_) => Source::Ours,
                 None => Source::Named,
             },
@@ -235,7 +235,7 @@ impl CoverShelf {
         if choice == self.choice {
             return false;
         }
-        match own_cover::set(self.game, &self.dir, choice.clone()) {
+        match own_cover::set(&self.game, &self.dir, choice.clone()) {
             Ok(()) => {
                 (self.choice, self.failed) = (choice, None);
                 true
@@ -263,7 +263,7 @@ impl CoverShelf {
     pub(super) fn art(&self) -> Vec<(u64, std::sync::Arc<ColorImage>, f32)> {
         let read = self.cards.iter().enumerate().filter(|(_, c)| matches!(c.thumb, Thumb::Small(_)));
         read.filter_map(|(i, c)| {
-            let image = own_cover::card(self.game, c.path.as_deref(), self.choice.title, self.choice.whole).ok()?;
+            let image = own_cover::card(&self.game, c.path.as_deref(), self.choice.title, self.choice.whole).ok()?;
             Some((PICTURES + i as u64, std::sync::Arc::new(image), 2.0 / 3.0))
         })
         .collect()

@@ -59,7 +59,9 @@ pub fn classify(stem: &str) -> NameKind {
     }
     match romset::games::find(stem) {
         Ok(g) => NameKind::Set(g.id),
-        Err(_) => NameKind::Unknown,
+        // A Model 3 set is looked up by its own name too (its settings are
+        // under `model3/SET`, its frame is plain `SET`: no set name is both).
+        Err(_) => romset::catalogue::find(stem).map_or(NameKind::Unknown, |e| NameKind::Set(e.id)),
     }
 }
 
@@ -77,6 +79,9 @@ mod tests {
         assert_eq!(classify("board-nosuch"), NameKind::BadBoard("nosuch".into()));
         assert_eq!(classify("kind-boat"), NameKind::BadKind("boat".into()));
         assert_eq!(classify("frame-deck"), NameKind::Unknown);
+        assert_eq!(classify("scud"), NameKind::Set("scud"));
+        assert_eq!(classify("vf3"), NameKind::Set("vf3"));
+        assert_eq!(classify("board-model3"), NameKind::Board("model3".into()));
     }
 
     #[test]

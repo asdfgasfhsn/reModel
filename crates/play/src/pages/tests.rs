@@ -37,7 +37,21 @@ pub(super) fn with_view<R>(scene: &Scene, f: impl FnOnce(&View) -> R) -> R {
     with_saves(scene, &[], f)
 }
 
+/// [`with_view`] for a player that offers `offers`.
+fn with_view_offering<R>(scene: &Scene, offers: crate::menu::Offers, f: impl FnOnce(&View) -> R) -> R {
+    with_saves_offering(scene, &[], offers, f)
+}
+
 fn with_saves<R>(scene: &Scene, saves: &[Option<crate::saves::SlotInfo>], f: impl FnOnce(&View) -> R) -> R {
+    with_saves_offering(scene, saves, crate::menu::Offers::ALL, f)
+}
+
+fn with_saves_offering<R>(
+    scene: &Scene,
+    saves: &[Option<crate::saves::SlotInfo>],
+    offers: crate::menu::Offers,
+    f: impl FnOnce(&View) -> R,
+) -> R {
     let (from, game) = (scene.from, scene.game);
     let playing = matches!(from, From::Game | From::Link(_) | From::Network);
     let look = model2::look::Look::default();
@@ -56,7 +70,11 @@ fn with_saves<R>(scene: &Scene, saves: &[Option<crate::saves::SlotInfo>], f: imp
     let files = ["mine.png".to_string()];
     let view = View {
         playing: playing.then_some(game.title),
-        game: (from != From::Launcher).then_some(game),
+        // (A Model 3 set has no Model 2 game behind it.)
+        game: (from != From::Launcher && !offers.model3).then_some(game),
+        // (Its entry instead, as the launcher gives it.)
+        set: (from != From::Launcher && offers.model3).then(|| *romset::catalogue::model3("scud").expect("a set")),
+        offers,
         saves,
         max_anisotropy: 16,
         temporal_supported: true,
@@ -139,6 +157,80 @@ fn build(pages: &mut Pages, scene: &Scene, place: (Section, Option<usize>)) -> (
         }
         pages.build(&scene.s, &prefs, view)
     })
+}
+
+/// The Model 3 player's pages (`m3::menu::offers`): the rows of the Model 2
+/// renderer and geometrizer and the HUD row left out, the bezel rows kept, its own Render resolution and
+/// no texture pack tab, Back to games only from the launcher.
+#[test]
+fn a_model_3_set_has_its_players_rows_only() {
+    let game = romset::games::playable("daytona").unwrap();
+    let scene = Scene { from: From::Game, game, s: GameSettings::default(), own: [false; KEYS.len()], inherit: None };
+    let mut offers = crate::m3::menu::offers(true, false);
+    // (As its session has it.)
+    offers.photo = true;
+    let mut pages = Pages::default();
+    let (mut fullscreen, mut vrr, mut overlay) = (false, false, crate::overlay::Setting::default());
+    let mut ids = BTreeSet::new();
+    // (Its game's settings, and Settings as it opens from there.)
+    let settings = Scene { from: From::Launcher, s: GameSettings::default(), inherit: None, ..scene };
+    for (scene, place) in [&scene, &settings].into_iter().flat_map(|s| places().into_iter().map(move |p| (s, p))) {
+        (pages.section, pages.fine) = place;
+        let prefs = Prefs { fullscreen: &mut fullscreen, overlay: Some(&mut overlay), vrr: Some(&mut vrr) };
+        let screen = with_view_offering(scene, offers, |view| pages.build(&scene.s, &prefs, view).0);
+        if let Layout::Page(page) = &screen.layout {
+            if place == (Section::Picture, Some(2)) {
+                // (A running game has the look's values as well.)
+                let comic = if scene.from == From::Game { "Comic lines" } else { "Comic look" };
+                assert_eq!(page.sub_tabs.iter().map(|t| t.label.as_str()).collect::<Vec<_>>()[2], comic);
+            }
+            for e in page.groups.iter().flat_map(|g| &g.entries) {
+                if let Entry::Row(r) = e {
+                    ids.insert(r.id.clone());
+                }
+            }
+        }
+    }
+    // The bezel rows are both boards' (the shared surround); the HUD's is Model 2's 2D HUD.
+    for gone in ["temporal", "shading", "pack", "materials", "geo", "hud_edges"] {
+        assert!(!ids.contains(gone), "{gone}: {ids:?}");
+    }
+    for kept in [
+        "preset",
+        "render",
+        "aa",
+        "shader",
+        "bloom",
+        "wide",
+        "run_ahead",
+        "smooth",
+        "exact",
+        "factory",
+        // (Start the game over: Cabinet's last row, as a Model 2 game's.)
+        "reset",
+        "frame",
+        "edge_glow",
+        "lighting",
+        "bezel_fill",
+        "bezel_wide",
+    ] {
+        assert!(ids.contains(kept), "{kept}: {ids:?}");
+    }
+    // Over the game: no Back to games when it was started from the command line.
+    pages.panel = Some(esc::Panel::Esc);
+    let prefs = Prefs { fullscreen: &mut fullscreen, overlay: Some(&mut overlay), vrr: Some(&mut vrr) };
+    let screen = with_view_offering(&scene, offers, |view| pages.build(&scene.s, &prefs, view).0);
+    let Layout::Side(side) = &screen.layout else { panic!("the Esc panel") };
+    let rows: Vec<&str> = side
+        .blocks
+        .iter()
+        .flatten()
+        .filter_map(|e| match e {
+            Entry::Row(r) => Some(r.id.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert!(!rows.contains(&"games") && rows.contains(&"photo"), "{rows:?}");
 }
 
 #[test]
@@ -283,6 +375,75 @@ fn every_setting_has_exactly_one_home() {
     }
 }
 
+/// The settings with a row for one board's games only, and why. A new setting
+/// that reaches one board and not the other fails
+/// [`both_boards_have_every_setting`] until it is wired there too or listed
+/// here with its reason (docs/design/board-interface.md).
+const MODEL2_SETTINGS: &[(&str, &str)] = &[
+    ("crease", "the Model 2 renderer's: the Model 3 renderer has no such pass"),
+    ("depth", "the Model 2 renderer's: the Model 3 renderer has no such pass"),
+    ("link_pack", "texture packs are made for Model 2 games"),
+    ("materials", "texture packs are made for Model 2 games"),
+    ("materials_relief", "texture packs are made for Model 2 games"),
+    ("shading", "the Model 2 renderer's: the Model 3 renderer has no such pass"),
+    ("shading_balance", "the Model 2 renderer's: the Model 3 renderer has no such pass"),
+    ("shading_fine", "the Model 2 renderer's: the Model 3 renderer has no such pass"),
+    ("side_panels", "Behind Enemy Lines' own border art"),
+    ("stipple", "the Model 2 renderer's: the Model 3 renderer has no such pass"),
+    ("temporal", "the Model 2 renderer's: the Model 3 renderer has no such pass"),
+    ("tex_filter", "texture packs are made for Model 2 games"),
+    ("trigger_flash", "the Model 3 gun games have no flash (docs/play.md, \"Trigger flash\")"),
+];
+const MODEL3_SETTINGS: &[(&str, &str)] = &[];
+
+/// The settings `scene`'s pages have a row for, as `view` makes them.
+fn rows_for(
+    scene: &Scene,
+    offers: crate::menu::Offers,
+    set: Option<romset::catalogue::Entry>,
+) -> BTreeSet<&'static str> {
+    let mut keys = BTreeSet::new();
+    let mut pages = Pages::default();
+    for place in places() {
+        (pages.section, pages.fine) = place;
+        let (mut full, mut vrr, mut overlay) = (false, false, crate::overlay::Setting::default());
+        let prefs = Prefs { fullscreen: &mut full, overlay: Some(&mut overlay), vrr: Some(&mut vrr) };
+        let wired = with_view_offering(scene, offers, |view| {
+            let set = set.or(view.set);
+            pages.build(&scene.s, &prefs, &View { set, rumble: Default::default(), ..*view }).1
+        });
+        // (A style stands for every picture row, and "Light" for three.)
+        for w in wired.iter().filter(|w| w.id != "light") {
+            keys.extend(if w.id == "preset" { &w.keys[..1] } else { w.keys });
+        }
+    }
+    keys
+}
+
+#[test]
+fn both_boards_have_every_setting() {
+    let (mut model2, mut model3) = (BTreeSet::new(), BTreeSet::new());
+    for from in [From::Game, From::GamePage, From::Link(2), From::Network] {
+        for s in settings() {
+            let s = GameSettings { gun_border: true, ..s };
+            let scene = |game| Scene { from, game, s: s.clone(), own: [true; KEYS.len()], inherit: None };
+            for game in romset::games::ALL.iter().filter(|g| romset::games::playable(g.id).is_some()) {
+                model2.extend(rows_for(&scene(game), crate::menu::Offers::ALL, None));
+            }
+            let stand_in = romset::games::playable("daytona").unwrap();
+            for e in romset::games::model3::SETS {
+                let offers = crate::m3::menu::offers_for(e.id, true, true);
+                model3.extend(rows_for(&scene(stand_in), offers, Some(*e)));
+            }
+        }
+    }
+    let listed = |l: &[(&'static str, &str)]| l.iter().map(|e| e.0).collect::<BTreeSet<_>>();
+    let only2: BTreeSet<_> = model2.difference(&model3).copied().collect();
+    let only3: BTreeSet<_> = model3.difference(&model2).copied().collect();
+    assert_eq!(only2, listed(MODEL2_SETTINGS), "rows only Model 2 games have");
+    assert_eq!(only3, listed(MODEL3_SETTINGS), "rows only Model 3 games have");
+}
+
 /// The real pages for `make kit-gallery`, by name: the launcher's, and a
 /// driving game's with everything on.
 pub fn stopped_panel() -> Screen {
@@ -421,18 +582,8 @@ fn all_of_its_own() -> Settings {
 }
 
 pub(super) fn inherit_of(s: &mut Settings, set: &str) -> Inherit {
-    let system = s.system_for(set);
-    let plain = s.system_for("");
     let origins = s.resolve(set).1;
-    let own = std::array::from_fn(|i| origins[i] == crate::settings::Source::Game && s.removal_changes(set, KEYS[i]));
-    let scopes = romset::scopes::chain(romset::games::find(set).unwrap());
-    let wider = std::array::from_fn(|i| {
-        use crate::settings::Source;
-        use romset::scopes::Scope;
-        let at = *scopes.iter().find(|x| matches!(x, Scope::Cabinet(_)) && origins[i] == Source::Cabinet)?;
-        s.says_at(at, KEYS[i]).then_some(at)
-    });
-    Inherit { system, plain, own, origins, wider }
+    crate::inherit_for(s, set, &origins)
 }
 
 /// `key` pressed and let go (egui takes a second press for a repeat else).
@@ -616,6 +767,22 @@ fn a_sections_note_names_its_own_keepers() {
             assert_eq!(said.contains(&format!("Keeper{other} keeps")), theirs.contains(&other), "{section:?} {other}");
         }
     }
+}
+
+/// A game's settings say where their values come from for either board's
+/// set (a Model 3 set's pages had no such line, its `View::game` being None).
+#[test]
+fn a_game_s_settings_say_what_they_follow_on_both_boards() {
+    let game = romset::games::playable("daytona").unwrap();
+    let scene = Scene { from: From::Game, game, s: GameSettings::default(), own: [false; KEYS.len()], inherit: None };
+    let model3 = *romset::games::model3::SETS.iter().find(|e| e.id == "daytona2").unwrap();
+    with_view_offering(&scene, Default::default(), |view| {
+        let model3 = View { set: Some(model3), game: None, rumble: Default::default(), ..*view };
+        for view in [view, &model3] {
+            assert_eq!(sheet_note(Section::Picture, view, false), "Everything here follows Settings.");
+            assert_eq!(sheet_note(Section::Controls, view, false), "For every driving game: Settings > Controls");
+        }
+    });
 }
 
 /// With nothing pressed no section of the launcher's settings asks to be
@@ -1161,12 +1328,12 @@ fn w8_enter_at_the_direction_step_raises_no_strength() {
 /// chapter has it). Controls' own pages are as they were.
 #[test]
 fn every_old_row_is_in_one_of_the_two_places() {
-    const SETTINGS: &str = "aa bezel_fill bezel_wide bloom catalogue corner crease depth edge_glow exact fine \
+    const SETTINGS: &str = "aa bezel_fill bezel_wide bloom catalogue corner crease depth edge_glow fine \
         fullscreen geo halftone halftone_angle halftone_pitch halftone_ramp horizon hud_edges look \
         look_reset materials materials_relief menu_sounds motion music_db overlay packs photos render report \
-        roms run_ahead shading shading_balance shading_fine smooth speed_lines startup stipple temporal \
-        tex_filter toon_cut toon_floor toon_gain toon_steps version vrr";
-    const BOTH: &str = "black_level brightness frame gamma lighting preset sfx_db shader wide";
+        roms run_ahead shading shading_balance shading_fine speed_lines startup stipple temporal \
+        tex_filter toon_cut toon_floor toon_gain toon_steps version";
+    const BOTH: &str = "black_level brightness exact frame gamma lighting preset sfx_db shader smooth vrr wide";
     const GAME: &str = "factory free_play link_audio link_layout link_pack net_delay light operator pack tune-over";
     let mut pages = Pages::default();
     let (mut settings, mut game) = (BTreeSet::new(), BTreeSet::new());
@@ -1196,7 +1363,7 @@ fn every_old_row_is_in_one_of_the_two_places() {
 /// Every row of every page a game's settings have, as built.
 fn game_rows(scene: &Scene) -> Vec<Row> {
     let mut all = Vec::new();
-    for section in [Section::Cabinet, Section::Picture, Section::Players] {
+    for section in [Section::Cabinet, Section::Picture, Section::Display, Section::Players] {
         let screen = build(&mut Pages::default(), scene, (section, None)).0;
         let Layout::Page(page) = screen.layout else { continue };
         for entry in page.groups.into_iter().flat_map(|g| g.entries) {
@@ -1357,6 +1524,37 @@ fn from_the_games_page_the_settings_are_a_page_of_their_own() {
     with_view(&over, |view| assert!(!beside::applies(view)));
 }
 
+/// A Model 3 set's settings opened from its page are the same page, its
+/// picture beside Picture and sound as a Model 2 game's is: either board's
+/// set, by its entry (it has no Model 2 game).
+#[test]
+fn a_model_3_sets_settings_from_its_page_are_the_same_page() {
+    let game = romset::games::playable("daytona").unwrap();
+    let scene =
+        Scene { from: From::GamePage, game, s: GameSettings::default(), own: [false; KEYS.len()], inherit: None };
+    let offers = crate::m3::menu::offers(true, false);
+    let pages = Pages { section: Section::Picture, ..Pages::default() };
+    let (mut fullscreen, mut vrr, mut overlay) = (false, false, crate::overlay::Setting::default());
+    let prefs = Prefs { fullscreen: &mut fullscreen, overlay: Some(&mut overlay), vrr: Some(&mut vrr) };
+    let screen = with_view_offering(&scene, offers, |view| pages.build(&scene.s, &prefs, view).0);
+    let Layout::Page(mut page) = screen.layout else { panic!("a page") };
+    let opened = beside::Opened {
+        home: "Games",
+        logo: None,
+        window: 16.0 / 9.0,
+        seats: Vec::new(),
+        drawing: None,
+        screen: None,
+    };
+    with_view_offering(&scene, offers, |view| {
+        assert!(view.game.is_none() && view.set.is_some(), "a Model 3 set's");
+        assert!(beside::applies(view));
+        assert!(beside::dress(Section::Picture, &mut page, view, &opened, None, "note".into()).is_some());
+    });
+    let from = page.from_game.expect("the set's header");
+    assert_eq!((from.game.as_str(), from.stage), ("Scud Race", true));
+}
+
 /// Side panels are in the Game settings of the game that has them only, and
 /// can be turned on again from the 4:3 picture that Off leaves.
 #[test]
@@ -1390,6 +1588,20 @@ fn the_gun_border_rows_are_only_for_light_gun_games() {
     }
     assert_eq!(shown("daytona", From::Game, true), [false; 3]);
     assert_eq!(shown("hotd", From::Launcher, true), [false; 3]);
+    // A Model 3 set by its entry.
+    for (id, there) in [("lostwsga", true), ("oceanhuna", true), ("lamachin", true), ("scud", false)] {
+        let game = romset::games::playable("daytona").unwrap();
+        let s = GameSettings { gun_border: true, ..GameSettings::default() };
+        let scene = Scene { from: From::Game, game, s, own: [false; KEYS.len()], inherit: None };
+        let (mut full, mut pages) = (false, Pages::default());
+        (pages.section, pages.fine) = (Section::Picture, None);
+        let prefs = Prefs { fullscreen: &mut full, overlay: None, vrr: None };
+        let wired = with_view_offering(&scene, crate::m3::menu::offers(true, false), |view| {
+            let set = romset::catalogue::model3(id).copied();
+            pages.build(&scene.s, &prefs, &View { set, rumble: Default::default(), ..*view }).1
+        });
+        assert_eq!(wired.iter().any(|w| w.id == "gun_border_light"), there, "{id}");
+    }
 }
 
 /// The trigger flash's row is in the Game settings of the games that have a
@@ -1439,6 +1651,27 @@ fn the_crosshairs_row_is_only_for_games_they_are_in() {
         _ => String::new(),
     };
     assert_eq!((value(false).as_str(), value(true).as_str()), ("100%", "The game's own"));
+    // A Model 3 set has them by its entry, in and out of the game.
+    let offers = crate::m3::menu::offers(true, false);
+    for (id, there) in [("lostwsga", true), ("oceanhuna", true), ("lamachin", true), ("scud", false)] {
+        for (from, section) in [From::Game, From::GamePage].into_iter().zip([Section::Cabinet, Section::Picture]) {
+            let game = romset::games::playable("daytona").unwrap();
+            let scene = Scene { from, game, s: GameSettings::default(), own: [false; KEYS.len()], inherit: None };
+            let (mut full, mut pages) = (false, Pages::default());
+            (pages.section, pages.fine) = (section, None);
+            let prefs = Prefs { fullscreen: &mut full, overlay: None, vrr: None };
+            let wired = with_view_offering(&scene, offers, |view| {
+                let set = romset::catalogue::model3(id).copied();
+                let view = View { set, rumble: Default::default(), ..*view };
+                assert_eq!(super::tune::tab_count(&view), if there { 6 } else { 5 }, "{id}");
+                // (With players set, the game's own.)
+                let set = View { players_set: true, rumble: Default::default(), ..view };
+                assert_eq!(sight::sample(&scene.s, &set).is_some(), !there, "{id}");
+                pages.build(&scene.s, &prefs, &view).1
+            });
+            assert_eq!(wired.iter().any(|w| w.id == sight::LINK), there, "{id} {from:?}");
+        }
+    }
     for (id, set, own) in [("bel", true, true), ("bel", false, false), ("hotd", true, false)] {
         let game = romset::games::playable(id).unwrap();
         let s = GameSettings::default();

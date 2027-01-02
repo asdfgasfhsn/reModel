@@ -64,6 +64,27 @@ fn deliberate(v: f32) -> bool {
 /// How far an axis goes to take the controls (a stick or trigger half way).
 const TAKE_OVER_DEFLECTION: f32 = 0.5;
 
+/// The triggers as the tuning dock reads them, to tell a tap from a hold:
+/// whether LT and RT are down on the pad in use, or by a script (`--nav`).
+#[derive(Default)]
+pub struct Triggers([bool; 2]);
+
+impl Triggers {
+    const BOTH: [Button; 2] = [Button::LeftTrigger2, Button::RightTrigger2];
+
+    /// A script's event.
+    pub fn scripted(&mut self, ev: Event) {
+        let (Event::Pressed(b) | Event::Released(b)) = ev else { return };
+        if let Some(i) = Self::BOTH.iter().position(|t| *t == b) {
+            self.0[i] = matches!(ev, Event::Pressed(_));
+        }
+    }
+
+    pub fn held(&self, pad: Option<gilrs::Gamepad>) -> [bool; 2] {
+        std::array::from_fn(|i| self.0[i] || pad.is_some_and(|p| p.is_pressed(Self::BOTH[i])))
+    }
+}
+
 /// The gamepad as `Nav`s: buttons, and the d-pad and left stick repeating
 /// while held.
 #[derive(Default)]
@@ -665,5 +686,28 @@ mod tests {
         assert_eq!(p.event(Event::Pressed(Button::DPadUp), t), Some(Nav::Up));
         p.release_stick();
         assert_eq!(p.repeat(t + Duration::from_secs(1)), Some(Nav::Up), "the d-pad's stays");
+    }
+
+    /// On the settings screen View is Undo, as it is let go; on the other
+    /// pages of the menu it is a press like the rest. A script's triggers are
+    /// down until it lets them go.
+    #[test]
+    fn view_is_undo_on_the_settings_screen() {
+        let t = Instant::now();
+        let (mut p, mut view) = (PadNav::default(), crate::pages::ViewTap::default());
+        let (down, up) = (Event::Pressed(Button::Select), Event::Released(Button::Select));
+        assert_eq!(view.nav(&mut p, down, t, true), None);
+        assert_eq!(view.nav(&mut p, up, t, true), Some(Nav::View));
+        // With Start it is the menu's chord.
+        view.nav(&mut p, down, t, true);
+        view.nav(&mut p, Event::Pressed(Button::Start), t, true);
+        assert_eq!(view.nav(&mut p, up, t, true), None);
+        assert_eq!(view.nav(&mut p, down, t, false), Some(Nav::View));
+        let mut lt = Triggers::default();
+        lt.scripted(Event::Pressed(Button::LeftTrigger2));
+        lt.scripted(Event::Pressed(Button::South));
+        assert_eq!(lt.held(None), [true, false]);
+        lt.scripted(Event::Released(Button::LeftTrigger2));
+        assert_eq!(lt.held(None), [false, false]);
     }
 }

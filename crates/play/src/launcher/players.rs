@@ -9,7 +9,8 @@
 //! or Play together on one screen), from the game's settings over a running
 //! game and from the pause menu. Who plays is `players::Players`', which the
 //! page only asks and tells; opening it moves nobody. It is drawn by the kit
-//! (`kit::seats`).
+//! (`kit::seats`). It is the same for a Model 3 set (`m3`, whose menu opens
+//! it too): it is made over a catalogue entry, either board's.
 
 use super::*;
 use crate::controls::{self, pad_style, PadStyle};
@@ -73,7 +74,8 @@ fn style_of(name: &str, uuid: &str) -> PadStyle {
 }
 
 pub struct PlayersScreen {
-    pub game: &'static romset::Game,
+    /// The set, of either board.
+    pub game: romset::catalogue::Entry,
     kit: Kit,
     /// How many seats: a cabinet's players, or the machines on the screen.
     pub n: usize,
@@ -106,7 +108,7 @@ enum State {
 }
 
 impl PlayersScreen {
-    pub fn new(game: &'static romset::Game, n: usize, link: bool, goes: Goes, pad_used: bool) -> PlayersScreen {
+    pub fn new(game: romset::catalogue::Entry, n: usize, link: bool, goes: Goes, pad_used: bool) -> PlayersScreen {
         let mut kit = Kit::on_top();
         kit.set_source(if pad_used { Source::Pad } else { Source::Keys });
         // One press starts.
@@ -300,9 +302,14 @@ impl PlayersScreen {
         match who {
             Who::Desk => {
                 let key = |name| of(name).iter().find(|i| matches!(i, Bound::Key(_))).map(Bound::text);
-                let play = if gun { "Mouse aims and fires".to_string() } else { crate::cabinet::keys_summary(b) };
+                // (A Model 3 set's bindings say whose each input is: its own few words.)
+                let keys = match self.game.system {
+                    romset::catalogue::System::Model3 => crate::m3::binds::keys_summary(b),
+                    romset::catalogue::System::Model2 => crate::cabinet::keys_summary(b),
+                };
+                let play = if gun { "Mouse aims and fires".to_string() } else { keys };
                 let start = key("start").map(|k| format!("{k} starts"));
-                let coin = key("coin1").map(|k| format!("{k} adds a coin"));
+                let coin = key("coin1").or_else(|| key("coin")).map(|k| format!("{k} adds a coin"));
                 let system: Vec<String> = start.into_iter().chain(coin).collect();
                 [play, system.join(", ")].into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join("; ") + "."
             }
@@ -784,8 +791,8 @@ pub fn samples() -> Vec<(&'static str, Screen)> {
         ("players-ps-set", "vf2", 0, "s01d"),
     ];
     let build = |(name, game, machines, does): (&'static str, &str, usize, &str)| {
-        let game = romset::games::find(game).unwrap();
-        let n = if machines > 0 { machines } else { crate::cabinet::cabinet_players(&game.controls) };
+        let game = romset::catalogue::find(game).unwrap();
+        let n = if machines > 0 { machines } else { crate::cabinet::cabinet_players(game.controls()) };
         let goes = match machines {
             0 => Goes::Play(game.id.into()),
             m => Goes::Link(game.id.into(), m),
@@ -820,7 +827,7 @@ pub fn samples() -> Vec<(&'static str, Screen)> {
                 }
             }
         }
-        let bindings = Bindings::defaults(&game.controls);
+        let bindings = Bindings::defaults(game.controls());
         let view = PlayersView { ctx, bindings: Some(&bindings), stacked: false };
         let before = controls::pad_in_use();
         if let Some(style) = sample_pad(name) {
@@ -857,15 +864,15 @@ mod tests {
         }
 
         fn at(game: &str, machines: usize, size: egui::Vec2) -> Rig {
-            let game = romset::games::find(game).unwrap();
-            let n = if machines > 0 { machines } else { crate::cabinet::cabinet_players(&game.controls) };
+            let game = romset::catalogue::find(game).unwrap();
+            let n = if machines > 0 { machines } else { crate::library::offers(&game).players };
             let goes = match machines {
                 0 => Goes::Play(game.id.into()),
                 m => Goes::Link(game.id.into(), m),
             };
             let s = PlayersScreen::new(game, n, machines > 0, goes, true);
             let ctx = crate::kit::gallery::context(size);
-            let bindings = Bindings::defaults(&game.controls);
+            let bindings = Bindings::defaults(game.controls());
             let mut r = Rig { s, seats: Players::default(), ctx, size, frames: 0, now: Instant::now(), bindings };
             r.settle();
             r
@@ -1005,6 +1012,14 @@ mod tests {
         assert_eq!(r.hold(1), Some(1));
         assert_eq!(r.seated(&[P1, P2]), [Some(1), Some(0)]);
         assert!(r.says("Everyone is in."));
+    }
+
+    /// A Model 3 set's page is the same page: two places for a set of two
+    /// players, as a Model 2 game's.
+    #[test]
+    fn a_model_3_set_has_the_same_page() {
+        let r = Rig::new("vf3a", 0);
+        assert_eq!((r.s.n, r.s.game.system), (2, romset::catalogue::System::Model3));
     }
 
     /// Back leaves only from the setting the page was opened in.

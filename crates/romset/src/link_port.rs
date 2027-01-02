@@ -1,7 +1,8 @@
 //! The link hub's view of one machine's link board (`model2::link::LinkHub`):
 //! what it reads of the board at each frame boundary and what it writes
-//! back. The hub works through this trait, not a machine's bus, so it
-//! is written once for whatever implements it.
+//! back. A trait here, in a crate every board's crate already uses, so one
+//! hub serves any board that implements it, with no board's crate
+//! depending on another's.
 
 /// A machine's link board as the hub sees it.
 pub trait LinkPort {

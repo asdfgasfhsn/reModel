@@ -105,6 +105,28 @@ pub fn open_file(path: &std::path::Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Start a game's log: its file (`file`, else a new one of the game's in
+/// `<data>/perf/`), and the report's header: what the machine and settings
+/// are, with no names, paths or other personal data.
+pub fn start(set: &str, file: Option<std::path::PathBuf>, v: &crate::settings::GameSettings) {
+    let path = file.unwrap_or_else(|| default_path(&crate::settings::data_dir().join("perf"), set, 20));
+    match open_file(&path) {
+        Ok(()) => println!("perf log      {}", path.display()),
+        Err(e) => eprintln!("perf log      {}: {e}; printing only", path.display()),
+    }
+    let keys = ["preset", "exact", "run_ahead", "smooth", "aa", "temporal", "render", "depth", "shading"];
+    emit(&format!(
+        "machine       reModel {}; {}; {}; settings: {}",
+        remodel_version::VERSION,
+        crate::log::os_details(),
+        crate::log::host(),
+        keys.iter().map(|k| format!("{k} {}", v.get(k))).collect::<Vec<_>>().join(", "),
+    ));
+    if let Some(c) = crate::log::physical_cores() {
+        emit(&format!("machine       {c} physical cores"));
+    }
+}
+
 /// The `pipelines` line: the GPU pipelines built since the player started
 /// (the last 128), and how many of them a draw had to wait for.
 pub fn pipelines_text() -> String {
@@ -202,6 +224,31 @@ struct Snapshot {
     copro_discarded: u64,
 }
 
+/// What a board has counted so far, as [`PerfLog`] reads it: a Model 2
+/// machine's (`From`), or only the frames run by a board on threads of its own.
+#[derive(Clone, Copy, Default)]
+pub struct Counts {
+    /// The board's frame now.
+    pub frames: u64,
+    /// The geometrizer's waits in emulation.
+    geo_waited: Duration,
+    jit: Snapshot,
+    /// Whether the JIT is on (None: the board counts nothing of it here).
+    jit_on: Option<bool>,
+}
+
+impl Counts {
+    pub fn frames(frames: u64) -> Self {
+        Counts { frames, ..Counts::default() }
+    }
+}
+
+impl From<&model2::Machine> for Counts {
+    fn from(m: &model2::Machine) -> Self {
+        Counts { frames: m.frames, geo_waited: m.bus.geo.waited, jit: Snapshot::of(m), jit_on: Some(m.jit_on()) }
+    }
+}
+
 impl Snapshot {
     fn of(m: &model2::Machine) -> Self {
         let mut s = Snapshot::default();
@@ -237,6 +284,8 @@ pub struct PerfLog {
     /// Blocks translated and the time installing them since the last
     /// hand-over, for the gap it may be.
     installed: (u64, Duration),
+    /// The board's frames a second, which a frame's due time is from.
+    fps: f64,
 }
 
 /// How many of the worst redraws and of the slowest frames are kept.
@@ -255,18 +304,20 @@ struct SlowFrame {
 impl PerfLog {
     /// `log`: `--perf-log`, print; otherwise only keep what
     /// [`PerfLog::late_text`] says.
-    pub fn new(set: &'static str, m: &model2::Machine, log: bool) -> Self {
+    pub fn new(set: &'static str, board: impl Into<Counts>, fps: f64, log: bool) -> Self {
         spans::start();
-        let gaps = Gaps { geo_waited: m.bus.geo.waited, ..Gaps::default() };
+        let m = board.into();
+        let gaps = Gaps { geo_waited: m.geo_waited, ..Gaps::default() };
         PerfLog {
             set,
-            last: Snapshot::of(m),
+            last: m.jit,
             frames: Vec::new(),
             slow: 0,
             gaps,
             log,
             slow_worst: Vec::new(),
             installed: Default::default(),
+            fps,
         }
     }
 
@@ -277,21 +328,22 @@ impl PerfLog {
 
     /// One redraw: `ran` frames emulated in `emulate`, `queued` the audio
     /// waiting to play (seconds) if there is sound.
-    pub fn redraw(&mut self, m: &model2::Machine, ran: u32, emulate: Duration, queued: Option<f64>) {
+    pub fn redraw(&mut self, board: impl Into<Counts>, ran: u32, emulate: Duration, queued: Option<f64>) {
+        let m = board.into();
         // The geometrizer's waits in it (for its worker, from the frames'
         // ends): the geometrizer's time, not emulation's.
-        self.gaps.geo_emulating += m.bus.geo.waited.saturating_sub(self.gaps.geo_waited);
-        self.gaps.geo_waited = m.bus.geo.waited;
+        self.gaps.geo_emulating += m.geo_waited.saturating_sub(self.gaps.geo_waited);
+        self.gaps.geo_waited = m.geo_waited;
         if ran == 0 {
             return;
         }
-        let now = Snapshot::of(m);
+        let now = m.jit;
         let ms = emulate.as_secs_f64() * 1000.0;
         let per = ms / ran as f64;
         if self.log {
             self.frames.extend(std::iter::repeat_n(per as f32, ran as usize));
         }
-        let budget = 1000.0 / model2::pacing::FPS;
+        let budget = 1000.0 / self.fps;
         let d = |a: u64, b: u64| a.saturating_sub(b);
         let (l, n) = (self.last, now);
         let blocks = d(n.blocks, l.blocks) + d(n.copro_blocks, l.copro_blocks);
@@ -312,8 +364,10 @@ impl PerfLog {
             self.slow_worst.truncate(KEPT);
         }
         if per > budget && self.log {
-            let jit = if m.jit_on() {
-                format!(
+            let jit = match m.jit_on {
+                None => String::new(),
+                Some(false) => "; no JIT".to_string(),
+                Some(true) => format!(
                     "; i960 JIT: +{} blocks ({:.2} ms installing), {} instructions interpreted, {} dropped, {} thrown away; \
                      copro JITs: +{} blocks, {} words interpreted, {} thrown away; {} jobs on the workers",
                     d(n.blocks, l.blocks),
@@ -325,9 +379,7 @@ impl PerfLog {
                     d(n.copro_interpreted, l.copro_interpreted),
                     d(n.copro_discarded, l.copro_discarded),
                     model2::jit::busy(),
-                )
-            } else {
-                "; no JIT".to_string()
+                ),
             };
             let audio = queued.map_or(String::new(), |q| format!("; audio {:.0} ms queued", q * 1000.0));
             emit(&format!(
@@ -349,13 +401,14 @@ impl PerfLog {
     /// counted in game frames.
     pub fn submitted(
         &mut self,
-        m: &model2::Machine,
+        board: impl Into<Counts>,
         refresh: Duration,
         frame: Duration,
         vrr: bool,
         inline: bool,
         context: &str,
     ) {
+        let m = board.into();
         let now = Instant::now();
         spans::set_refresh(refresh);
         let spans = spans::take();
@@ -585,6 +638,19 @@ impl PerfLog {
         s
     }
 
+    /// The end of a game's log: its summaries, and where the file is.
+    pub fn finish(&self) {
+        if !self.log {
+            return;
+        }
+        emit(&self.summary());
+        emit(&self.gaps_summary());
+        emit(&pipelines_text());
+        if let Some(path) = file_path() {
+            println!("perf log      {}", path.display());
+        }
+    }
+
     /// The `frame times` line: host milliseconds of emulation per frame.
     pub fn summary(&self) -> String {
         let mut v = self.frames.clone();
@@ -758,6 +824,7 @@ fn attribute(spans: &[spans::Span], from: Instant, to: Instant, inline: bool, ge
         |k: Kind| -> Vec<(Instant, Instant)> { spans.iter().filter(|s| s.kind == k).map(|s| (s.a, s.b)).collect() };
     let (emulate, geometry, finish, surface, present) =
         (of(Kind::Emulate), of(Kind::Geometry), of(Kind::Finish), of(Kind::Surface), of(Kind::Present));
+    let draw = of(Kind::Draw);
     let mut cuts: Vec<Instant> = vec![from, to];
     for &(a, b) in busy
         .iter()
@@ -768,6 +835,7 @@ fn attribute(spans: &[spans::Span], from: Instant, to: Instant, inline: bool, ge
         .chain(&finish)
         .chain(&surface)
         .chain(&present)
+        .chain(&draw)
     {
         cuts.extend([a, b].into_iter().filter(|t| (from..=to).contains(t)));
     }
@@ -797,7 +865,7 @@ fn attribute(spans: &[spans::Span], from: Instant, to: Instant, inline: bool, ge
             on_draw(&mut out);
         } else if !within(&busy, a) {
             out[EVENT_LOOP] += d;
-        } else if inline && (within(&surface, a) || within(&present, a)) {
+        } else if inline && (within(&surface, a) || within(&present, a) || within(&draw, a)) {
             on_draw(&mut out);
         } else {
             out[OTHER] += d;
@@ -850,7 +918,7 @@ fn qos_name(q: u32) -> Option<&'static str> {
 /// The redraws' timing, from the game's thread and the draw thread: on
 /// while a game runs (a dozen short spans a redraw), else a check of a flag.
 pub mod spans {
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Mutex;
     use std::time::Instant;
 
@@ -874,6 +942,8 @@ pub mod spans {
         /// the present.
         Surface,
         Present,
+        /// Drawing on the game's thread (a Model 3 set's redraw).
+        Draw,
     }
 
     #[derive(Clone, Copy)]
@@ -892,7 +962,9 @@ pub mod spans {
         pub line: String,
     }
 
-    static ON: AtomicBool = AtomicBool::new(false);
+    /// The games timing (one that starts before the one it follows has gone
+    /// keeps it on).
+    static ON: AtomicUsize = AtomicUsize::new(0);
     static LONG: Mutex<Vec<Long>> = Mutex::new(Vec::new());
     /// The display's refresh period in nanoseconds (0: not known yet).
     static REFRESH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -930,11 +1002,11 @@ pub mod spans {
     pub(super) fn start() {
         LONG.lock().unwrap().clear();
         LOG.lock().unwrap().clear();
-        ON.store(true, Ordering::Relaxed);
+        ON.fetch_add(1, Ordering::Relaxed);
     }
 
     pub(super) fn stop() {
-        ON.store(false, Ordering::Relaxed);
+        ON.fetch_sub(1, Ordering::Relaxed);
         LOG.lock().unwrap().clear();
     }
 
@@ -944,7 +1016,7 @@ pub mod spans {
 
     /// The start of a span, when timing.
     pub fn begin() -> Option<Instant> {
-        ON.load(Ordering::Relaxed).then(Instant::now)
+        (ON.load(Ordering::Relaxed) > 0).then(Instant::now)
     }
 
     /// The span from `begin` until now.
@@ -1021,7 +1093,7 @@ mod tests {
         let chips = vec![Vec::new(); game.files.len()];
         let roms = romset::RomSet { game, program: vec![0; 0x1000], chips, sources: Vec::new() };
         let mut m = model2::Machine::new(&roms);
-        let mut p = PerfLog::new("vf2", &m, false);
+        let mut p = PerfLog::new("vf2", &m, model2::pacing::FPS, false);
         assert!(p.late_text().starts_with("Late         0 of 0 redraws"));
         let ms = Duration::from_millis;
         for i in 0..40u64 {

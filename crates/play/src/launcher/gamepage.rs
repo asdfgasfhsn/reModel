@@ -3,6 +3,7 @@
 //! and the way back are [`page`]'s: playing together lies over the page, the
 //! rest is on it.
 
+// (A set of either board: `kit::spec::Entry` is a row of the kit.)
 use super::channels::CHANNEL_SHAPE;
 use super::covershelf::{self, CoverShelf};
 use super::page::{GamePage, Info, Level};
@@ -14,6 +15,7 @@ use crate::kit::marquee;
 use crate::kit::motion::Pace;
 use crate::kit::spec::{Entry, GameAction, GameView, Row, Screen, Shelf, SidePanel, Slot, Tab};
 use crate::kit::{Event, Input, Layout as Screens, Source, Value};
+use romset::catalogue::Entry as Set;
 use romset::{PadButton, VariantKind};
 
 /// The kit's picture handles for the slots' thumbnails start here.
@@ -90,7 +92,7 @@ fn actions(info: &Info, now: &Now) -> (Vec<GameAction>, String) {
 }
 
 /// The version's name, with what sets it apart.
-fn version_name(g: &romset::Game) -> String {
+fn version_name(g: &Set) -> String {
     let mut name = library::version_label(g);
     match romset::variants::get(g.id).map(|v| v.kind) {
         Some(VariantKind::Hack) => name += " · Hack",
@@ -104,10 +106,10 @@ fn version_name(g: &romset::Game) -> String {
 fn version(info: &Info) -> (Option<Row>, String) {
     let n = info.versions.len();
     if n < 2 {
-        return (None, version_name(info.game));
+        return (None, version_name(&info.game));
     }
     let at = info.versions.iter().position(|g| g.id == info.game.id).unwrap_or(0);
-    let names: Vec<String> = info.versions.iter().map(|g| version_name(g)).collect();
+    let names: Vec<String> = info.versions.iter().map(version_name).collect();
     let names: Vec<&str> = names.iter().map(String::as_str).collect();
     let mut row = Row::stepper("version", "Version", &names, at);
     row.accept_hint = Some("Next version".to_string());
@@ -165,8 +167,8 @@ fn played_with(cabinet: romset::Cabinet) -> Option<&'static str> {
 }
 
 /// What a pad's inputs do in the game, the first player's.
-fn pad_controls(game: &romset::Game, style: PadStyle) -> Vec<(String, String)> {
-    let c = &game.controls;
+fn pad_controls(game: &Set, style: PadStyle) -> Vec<(String, String)> {
+    let c = &game.controls();
     let first = |name: &str| c.role_of(name).is_none_or(|r| r.player == 1);
     let mut out: Vec<(String, String)> = Vec::new();
     if !c.guns.is_empty() {
@@ -192,8 +194,8 @@ fn pad_controls(game: &romset::Game, style: PadStyle) -> Vec<(String, String)> {
 }
 
 /// The same, on a drawing of a pad of this style.
-fn pad_figure(game: &romset::Game, style: PadStyle) -> Figure {
-    let c = &game.controls;
+fn pad_figure(game: &Set, style: PadStyle) -> Figure {
+    let c = &game.controls();
     let first = |name: &str| c.role_of(name).is_none_or(|r| r.player == 1);
     let mut marks: Vec<Mark> = Vec::new();
     let mut add = |part: PadButton, text: String| match marks.iter_mut().find(|m| m.part == Part::Pad(part)) {
@@ -258,7 +260,7 @@ fn shelf(tab: usize, info: &Info, now: &Now, saves: &[SaveItem]) -> Shelf {
         }
         Some("Controls") => Shelf {
             lead: "On a gamepad, as the game comes.".into(),
-            binds: pad_controls(info.game, crate::controls::pad_in_use()),
+            binds: pad_controls(&info.game, crate::controls::pad_in_use()),
             drawn: true,
             entries: vec![row("controls", "Change controls")],
             ..Shelf::default()
@@ -267,8 +269,14 @@ fn shelf(tab: usize, info: &Info, now: &Now, saves: &[SaveItem]) -> Shelf {
             let g = info.game;
             let with = played_with(g.cabinet).map_or_else(String::new, |w| format!(", played with {w}"));
             let kind = g.genre.to_lowercase();
-            let board = g.board.name();
-            let mut lines = vec![format!("A {} {kind} game on the {board} board{with}.", g.year)];
+            let board = g.board_name();
+            // (Few Model 3 sets have their year noted yet.)
+            let year = g.year.map_or_else(String::new, |y| format!("{y} "));
+            let article = if year.is_empty() && kind.starts_with(['a', 'e', 'i', 'o', 'u']) { "An" } else { "A" };
+            let mut lines = vec![format!("{article} {year}{kind} game on the {board} board{with}.")];
+            if !g.ready {
+                lines.push(super::EXPERIMENTAL_ABOUT.to_string());
+            }
             lines.push(players(info));
             lines.extend(differs(info));
             let record = now.played.filter(|r| r.seconds >= 60.0);
@@ -329,7 +337,7 @@ fn together(info: &Info, name: &str) -> Screen {
     let row = Row::text("name", "Your name", &name).keyboard(linknet::MAX_NAME);
     let blocks = vec![here, net, vec![named(row)]];
     let panel = SidePanel {
-        game: super::wall::facts(info.game),
+        game: super::wall::facts(&info.game),
         heading: "Play together".into(),
         blocks: blocks.into_iter().filter(|b| !b.is_empty()).collect(),
         ..SidePanel::default()
@@ -487,7 +495,7 @@ impl Launcher {
         let poster = poster.or_else(|| self.covers.tile(card.id).flatten()).map(|t| t.id());
         let look = Look { logo, poster };
         let mut screen = screen(page.tab, &info, &now, &page.saves, hero, look, page.from);
-        let pad = (page.tab == CONTROLS).then(|| pad_figure(info.game, self.pad_style));
+        let pad = (page.tab == CONTROLS).then(|| pad_figure(&info.game, self.pad_style));
         self.panel.pad_drawing(ctx, pad.clone());
         self.backing.pad_drawing(ctx, pad);
         // Playing together lies over the page, which stays as it was.
@@ -571,7 +579,7 @@ impl Launcher {
 
     /// The Cover tab's row for this frame: its pictures read and given to the
     /// kit, and the focus put where it belongs. Empty on another tab.
-    fn cover_row(&mut self, ctx: &egui::Context, page: &mut GamePage, game: &'static romset::Game) -> Shelf {
+    fn cover_row(&mut self, ctx: &egui::Context, page: &mut GamePage, game: Set) -> Shelf {
         if page.tab != COVER {
             page.covers = None;
             return Shelf::default();
@@ -591,7 +599,7 @@ impl Launcher {
     }
 
     /// Title and fit, and the lists: the Cover page over this one.
-    fn open_cover(&mut self, page: &mut GamePage, game: &'static romset::Game) {
+    fn open_cover(&mut self, page: &mut GamePage, game: Set) {
         let photos = self.photo_dir.as_deref();
         page.cover = Some(Box::new(super::coverpage::CoverPage::new(game, self.covers_dir(), photos)));
     }
@@ -677,7 +685,7 @@ mod tests {
 
     #[test]
     fn the_drawn_pad_is_the_one_in_use() {
-        let game = romset::games::playable("daytona").unwrap();
+        let game = &romset::catalogue::find("daytona").unwrap();
         for style in [PadStyle::Offset, PadStyle::SideBySide, PadStyle::Offset] {
             assert_eq!(pad_figure(game, style).art, Some(Art::pad(style)));
         }
@@ -1112,7 +1120,7 @@ mod tests {
         let name = "W".repeat(linknet::MAX_NAME);
         info.hosted = Some(super::super::page::Hosted { name, players: 1, max: 8, open: true });
         (info.links, info.link_ok, info.cabinet, info.on_screen) = (true, true, 2, 4);
-        info.versions = SET.iter().map(|id| romset::games::find(id).unwrap()).collect();
+        info.versions = SET.iter().map(|id| romset::catalogue::find(id).unwrap()).collect();
         let now = Now {
             covers: CoverShelf::new(game, std::env::temp_dir().join("remodel-no-covers"), None).shelf(),
             place: Some(saved_place(Start::Resume, None)),
@@ -1493,7 +1501,7 @@ mod cover_tests {
     }
 
     fn choice(covers: &std::path::Path) -> Choice {
-        own_cover::choice(romset::games::find("stcc").unwrap(), covers)
+        own_cover::choice(&romset::catalogue::find("stcc").unwrap(), covers)
     }
 
     /// The focus starts on the cover in use; A puts the lit one on at once
@@ -1577,14 +1585,14 @@ mod cover_tests {
 
     #[test]
     fn a_missing_and_a_broken_picture_are_said_and_ours_shows() {
-        let game = romset::games::find("stcc").unwrap();
+        let game = romset::catalogue::find("stcc").unwrap();
         let (covers, photos) = drawn::folders("gone");
         let chosen = |name: &str| Choice { source: Source::File(name.into()), ..Choice::default() };
-        own_cover::set(game, &covers, chosen("gone.png")).unwrap();
+        own_cover::set(&game, &covers, chosen("gone.png")).unwrap();
         let r = on_the_tab("gone", &covers, &photos);
         assert!(r.l.panel.painted("Your picture is missing: gone.png"), "{:?}", r.texts());
         std::fs::write(covers.join("broken.png"), b"not a picture").unwrap();
-        own_cover::set(game, &covers, chosen("broken.png")).unwrap();
+        own_cover::set(&game, &covers, chosen("broken.png")).unwrap();
         let mut r = on_the_tab("broken", &covers, &photos);
         assert!(r.l.panel.painted("Your picture can't be read: broken.png"), "{:?}", r.texts());
         assert!(r.l.panel.painted("Can't be"));
@@ -1636,7 +1644,7 @@ mod cover_tests {
 pub fn samples() -> Vec<super::coverpage::Sample> {
     use super::coverpage::drawn;
     use crate::own_cover::{self, Choice, Source};
-    let game = romset::games::find("daytona").expect("in the list");
+    let game = romset::catalogue::find("daytona").expect("in the list");
     let mut r = super::tests::Rig::new(&[], &[]);
     r.l.set_games(&super::tests::games(&super::tests::SET), &["daytona".to_string()]);
     r.frame(&[], Vec::new());
@@ -1655,7 +1663,7 @@ pub fn samples() -> Vec<super::coverpage::Sample> {
                  photos: &std::path::Path,
                  choice: Choice,
                  read: bool| {
-        own_cover::set(game, covers, choice).expect("kept");
+        own_cover::set(&game, covers, choice).expect("kept");
         let mut shelf = CoverShelf::new(game, covers.to_path_buf(), Some(photos));
         if read {
             shelf.settle(&ctx, 0..12);

@@ -19,6 +19,15 @@ mod lighting_check;
 mod link_net;
 mod link_run;
 mod look_render;
+mod m3;
+mod m3_between;
+mod m3_link_net;
+mod m3_link_run;
+mod m3_manifest;
+mod m3_ram;
+mod m3_replay;
+mod m3_run_ahead;
+mod m3_sound;
 #[cfg(all(feature = "serve", unix))]
 mod moves;
 mod music;
@@ -128,7 +137,8 @@ options:
                        at once on the thread that runs them (the game waits);
                        --jit-cache DIR keeps the hot-block list in DIR/hot.txt
                        (read at the start, its blocks translated at boot;
-                       written at the end of a `run`: docs/jit.md)
+                       written at the end of a `run`, and of an `m3-boot`
+                       with --ppc-jit: docs/jit.md)
   --no-idle-skip       run the game's idle loops instruction by instruction
                        instead of skipping through them (same results;
                        docs/idle-skip.md)
@@ -301,6 +311,188 @@ commands:
   sharc-check FILE...  for each SHARC image: undefined encodings, code
                        discovery from the vectors, loop sanity, and a host
                        boot and run to the first external access
+  m3-sound SET [PARENT...] [--seconds S] [--sent-log FILE] [--wav FILE]
+                       Model 3: run the set's sound program on its sound
+                       board model (a 68000 and two SCSPs), replay the bytes
+                       a m3-boot run sent (m3-boot --sent-log FILE) and
+                       write a WAV (out/scratch/m3-sound.wav)
+  m3-manifest          Model 3: list the chips each set of the launcher's
+                       table is loaded from (name, size, the CRC-32 its zip
+                       records, the zip it is in), as Rust for
+                       crates/romset/src/games/model3_files.rs
+  m3-ram SET search|show|trace|values|pokes|run [--at F1,F2,..] [--rule R1,..] [--keys SCRIPT]
+          [--poke NAME@F-T]... [--shots F,.. --shot-dir DIR] ...
+                       Model 3: find the game's RAM variables by running it
+                       a frame at a time and comparing the RAM at frames, as
+                       `ram search` does; read them at frames, hold a poke
+                       over frames and draw the pictures, to find and confirm
+                       a cheat (docs/cheats-model3.md)
+  m3-link-run SET [PARENT...] [--nodes N] [--frames F] [--delay D] [--keysN SCRIPT] [--keptN FILE]
+          [--at F,.. --watch ADDR[:b|:w|:l],..] [--shots F,.. --shot-dir DIR] [--save-kept DIR] [--dump DIR] [--no-jit]
+                       Model 3 link play, experimental: N machines of SET
+                       (2), each with a network board, joined by the link
+                       hub in lockstep (docs/model3-link.md, step 3); logs
+                       the handshake and each board's status, prints the
+                       watched values at frames and draws the screens side
+                       by side
+  m3-link-net SET [PARENT...] (--host [PORT] --nodes N --delay D | --join HOST:PORT) [--frames F] [--keys SCRIPT]
+          [--kept FILE] [--dials HEX,..] [--no-jit] [--leave-at F] [--hash-every K] [--loss PCT --jitter MS ..]
+                       Model 3 link play over the network, experimental: one
+                       machine of SET here, the others in other processes or
+                       on other hosts, its network board's blocks over UDP in
+                       lockstep (link-net's session); prints its state hash
+                       as m3-link-run does for the node
+  m3-run-ahead SET [PARENT...] [--warmup FRAMES] [--frames N] [--ahead N] [--keys SCRIPT]
+          [--dials HEX,...] [--kept FILE] [--load-state FILE] [--check] [--lag SWITCH] [--no-jit]
+          [--cheats NAME,..]
+                       Model 3 run-ahead (docs/play.md, \"Run-ahead\"): run SET
+                       to frame --warmup (600) with the --keys script, then N
+                       frames (1200) with run-ahead --ahead (1) and say what
+                       the game's frame, the copy and the frames ahead cost
+                       and the memory the second machine takes; --check: each
+                       frame shown is a plain run's that many on (where the
+                       script holds the controls alike over them); --lag:
+                       the frames from a switch held to the first picture
+                       that shows it; --kept: the cabinet's kept file (a
+                       linked racer set to stand alone); --cheats: the set's
+                       cheats held from the start
+  m3-boot SET [PARENT...] [--steps N] [--events N] [--trace FIRST-LAST]
+          [--trace-from N] [--dis ADDR[,COUNT]] [--scans N] [--chain 6|9] [--pvr HEX]
+          [--wait N] [--until ADDR] [--code] [--ppc-jit] [--ppc-jit-check] [--gpu FILE] [--gpu-scale N] [--gpu-wide N] [--kept FILE] [--eeprom FILE] [--keys SCRIPT] [--dips HEX] [--dials HEX,...]
+          [--sent N] [--blocks FILE] [--list-times N] [--list-each SCALES] [--between T] [--between-shots DIR]
+          [--styles LIST] [--load-state FILE] [--save-state FILE] [--save-at N]
+          [--dump13 DIR] [--ram FILE] [--moves N] [--points FILE]
+          [--polygons FILE] [--shown FILE]
+          [--picture FILE] [--view N] [--probe X,Y] [--sheets FILE]
+          [--screen FILE] [--layers FILE]
+          [--frames DIR] [--frames-from N] [--frames-every N]
+          [--frames-most N] [--frames-wide N,..] [--gpu-hud edges|center]
+          [--views]
+                       Model 3 (docs/hw/model3.md; the games are played
+                       in remodel-play-m3): run SET's PowerPC program from reset for N
+                       instructions (default 100000000) on the board model
+                       and report where it is, the game's own page tables
+                       and every access outside the known memory map by
+                       64 KB page. SET.zip is looked for in --rom and its
+                       model3/ folder; PARENTs supply chips it lacks.
+                       --events: list the first N unknown accesses;
+                       --trace: list accesses to an address range
+                       (--trace-from: from N instructions in);
+                       --dis: disassemble COUNT instructions at ADDR;
+                       --scans: list the first N values loaded into the
+                       chips over the scan chain (default 8);
+                       --pvr: the CPU's version register, if not the board's;
+                       --probe: with --picture, list the polygons over
+                       the picture's point X,Y, the nearest first;
+                       --shown: with --picture, list in FILE the polygons
+                       that show in it, a line each: its points, which way
+                       its normal is, view, model, index, seven words;
+                       --wait: the time an access outside the RAM takes,
+                       in instructions (default 16);
+                       --until: stop when the program reaches ADDR, to
+                       read the registers and the stack there (slower);
+                       --gpu FILE: the screen as the GPU draws it
+                       (--gpu-scale N pixels a point, 1 to 8; --gpu-wide N
+                       points more at each side: 83 for 16 to 9), and how
+                       it differs from --screen's;
+                       --gpu-hud edges: --gpu's and --frames-wide's HUD at
+                       the wide picture's edges, a racer's (docs/hw/
+                       model3.md, \"Wider pictures\"; default center);
+                       --frames-wide N,..: each --frames picture also
+                       drawn on the GPU N points wider at each side
+                       (83,186,413: 16:9, 21:9, 32:9) as FRAME-wN.png;
+                       --views: list the 2D layers (in front or behind,
+                       scroll) and each 3D view (its box, layer, models),
+                       and with --frames a line a picture (models by
+                       layer, the 2D layers' cover, and with --gpu-hud
+                       edges whether it is a race);
+                       --list-times N: make the last scene's polygon
+                       list once with no model kept and N times more, and
+                       say how long each took and the list's hash
+                       (with --gpu, also draw it N times and time that);
+                       --list-each SCALES: list every picture the game
+                       asks for as the player's lister does (the models
+                       kept), and say how long that took (median, p99,
+                       the longest and the slowest pictures) and the
+                       lists' hash; SCALES 0 for that alone, else (as
+                       2,4) each list is also drawn on the GPU at those
+                       pixels a point, and the draw's own time, the
+                       GPU's and the sheets' sending are said, with a
+                       hash of every 60th picture;
+                       --between T: smooth motion's in-betweens (as
+                       --list-each, docs/hw/model3.md, \"Smooth motion\"):
+                       each picture's at T (0 to 1) from the one before,
+                       how many models were reached from the same node
+                       as before, what matched, the costs (with
+                       --list-each's GPU, the in-between's draw too) and
+                       a check that what moved is apart from both ends
+                       and between them (an error under 97% and 99%);
+                       --between-shots DIR, with the GPU: a few of them
+                       with their ends as PNGs (FRAME-0, -tTT, -1);
+                       --styles aa=4,bloom=50,look: --gpu's picture (at
+                       --gpu-scale, after the software comparison) and
+                       --list-each's drawings with the player's picture
+                       styles (edge smoothing's samples, 1, 4 or 8; the
+                       glow's strength; the built-in Comic look), and the
+                       GPU memory they hold;
+                       --code: keep what code runs and where its register
+                       branches go, and say how much a walk of it finds and
+                       where most of the instructions were run (counted
+                       from --trace-from, if given);
+                       --ppc-jit: run the program translated to machine
+                       code (docs/jit.md, \"The PowerPC\"; the state hash
+                       is the interpreter's); --ppc-jit-check: and run
+                       each block that reached only memory again on the
+                       interpreter, stopping where they differ (slow);
+                       --eeprom: start with the settings EEPROM as FILE has
+                       it (128 bytes, blank if FILE is not there) and
+                       write it there at the end;
+                       --keys: work the switches, FRAME:NAME[+NAME][*FRAMES]
+                       with commas between (coin1 coin2 test service
+                       start1 start2 btest bservice, or a byte's letter
+                       and a bit: a0-a7 cabinet, b0-b7 board, c0-c7 and
+                       d0-d7 the two further bytes, dip0-dip7; held 3
+                       frames unless *FRAMES), or FRAME:dialN=HEX;
+                       --dips: the DIP switches that are on; --dials: the
+                       dials' values from the start; --sent: list the last
+                       N bytes sent to the serial port; --sent-log: write
+                       them all to FILE with their frames, for m3-sound;
+                       --ff-log: write the bytes sent to the drive board
+                       to FILE, a line each: frame, port, byte (the
+                       player's rumble reads the same, docs/force-feedback.md);
+                       --blocks: write the blocks given the block device
+                       at 0xFE18_0000 to FILE, a line each (game data:
+                       keep it under out/);
+                       --chain: the chain with 6 chip IDs (default) or 9;
+                       --dump13: write PCI device 13's memories to DIR
+                       (and the 2D device's memory and registers),
+                       --ram: the RAM to FILE (game data: keep both
+                       under out/); --moves: list the SCSI chip's last N
+                       memory moves; --points: draw the corners of the
+                       models in PCI device 13's scene as dots, a row of
+                       three side-on panels for each view, in FILE (a PNG);
+                       --polygons: list the scene's polygons in FILE, a
+                       line each: view, model, number, seven words and
+                       its corners (place, normal bytes, texture word);
+                       --picture: draw the scene as its views see it,
+                       polygons in their colours and textures (a stand-in
+                       to check the scene by, not the hardware's picture;
+                       --view N: only its view N);
+                       --sheets: draw the two sheets its pictures are on
+                       (FILE.raw: their points as they are, 16 bits each);
+                       --screen: the same picture with the 2D device's
+                       layers behind and in front of it; --layers: that
+                       device's four layers, two by two; --frames: draw
+                       the screen in DIR each time the scene's trigger is
+                       written (from frame --frames-from, one in
+                       --frames-every, at most --frames-most: 120);
+                       --load-state: start from the save state in FILE
+                       (one of this set's, from --save-state or
+                       remodel-play-m3's F5) in place of reset, after
+                       --kept and --eeprom; --save-state: write the
+                       machine's save state to FILE at the end of the run,
+                       or with --save-at after N instructions' time, the
+                       run going on (docs/hw/model3.md, \"Save states\")
   recomp               recompile the i960 program (code found by `analyze`
                        plus everything `run` executed) and the copro and
                        geometrizer programs `run` captured (MB86235, or
@@ -923,6 +1115,9 @@ fn parse_opts() -> Result<Opts, ExitCode> {
         }
     }
     let moves = args.iter().any(|a| a == "moves") || bezel_at.is_some();
+    let m3_boot = args
+        .iter()
+        .any(|a| a == "m3-boot" || a == "m3-run-ahead" || a == "m3-ram" || a == "m3-link-run" || a == "m3-link-net");
     let mut opt = |flag: &str| -> Result<Option<String>, ()> {
         let Some(i) = args.iter().position(|a| a == flag) else { return Ok(None) };
         if i + 1 >= args.len() {
@@ -1172,7 +1367,9 @@ fn parse_opts() -> Result<Opts, ExitCode> {
     if let Some(a) = audio {
         let _ = AUDIO.set(PathBuf::from(a));
     }
-    let (Ok(save_state), Ok(load_state)) = (opt("--save-state"), opt("--load-state")) else {
+    // `m3-boot --save-state FILE` and `--load-state FILE` are its own.
+    let states = if m3_boot { (Ok(None), Ok(None)) } else { (opt("--save-state"), opt("--load-state")) };
+    let (Ok(save_state), Ok(load_state)) = states else {
         eprint!("{USAGE}");
         return Err(ExitCode::FAILURE);
     };
@@ -1436,6 +1633,55 @@ fn dispatch_no_roms(o: &Opts) -> Option<ExitCode> {
         }
         "coverage" => coverage::main(o),
         "sharc-disasm" | "sharc-check" => cmd_sharc(o),
+        "m3-sound" => match m3_sound::main(&o.rom_dir, &o.args[1..]) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("error: {e}");
+                ExitCode::FAILURE
+            }
+        },
+        "m3-manifest" => match m3_manifest::main(&o.rom_dir, &o.args[1..]) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("error: {e}");
+                ExitCode::FAILURE
+            }
+        },
+        "m3-ram" => match m3_ram::main(&o.rom_dir, &o.args[1..]) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("error: {e}");
+                ExitCode::FAILURE
+            }
+        },
+        "m3-link-net" => m3_link_net::main(&o.rom_dir, &o.args[1..]),
+        "m3-link-run" => match m3_link_run::main(&o.rom_dir, &o.args[1..]) {
+            Ok(()) => {
+                jit_list_save();
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("error: {e}");
+                ExitCode::FAILURE
+            }
+        },
+        "m3-run-ahead" => match m3_run_ahead::main(&o.rom_dir, &o.args[1..]) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("error: {e}");
+                ExitCode::FAILURE
+            }
+        },
+        "m3-boot" => match m3::boot(&o.rom_dir, &o.args[1..]) {
+            Ok(()) => {
+                jit_list_save();
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("error: {e}");
+                ExitCode::FAILURE
+            }
+        },
         "temporal-check" => cmd_temporal_check(o),
         "tgp-disasm" => cmd_tgp_disasm(o),
         "scan" => cmd_scan(o),

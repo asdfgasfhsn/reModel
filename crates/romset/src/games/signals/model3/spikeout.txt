@@ -1,0 +1,17 @@
+# SpikeOut (Model 3, `spikeout`) bezel signals (docs/games/spikeout.md, "Bezel signals"), in the format
+# of crates/romset/src/games/signals.rs.
+# Wired: `games::m3_signals_text`, read through the Model 3 board's signal port (`model3::signals`).
+# BYTE ORDER: big-endian. Every ADDR is as the PowerPC sees it and every word is read most significant
+# byte first; the port says so
+# (`SignalPort::big_endian`) and the reader turns each word.
+# Found 2026-12-28 with `make m3-ram-search` and `m3-ram-show` (pictures with `--shots`), frames from
+# power-on: the play-through keys (tools/m3-playthrough.sh spikeout: a coin, start, Spike, the buttons
+# worked to frame 10000) and an idle run (the same coin and starts, then nothing, so the thugs wear
+# Spike down). One player a cabinet: the second player's byte lights nothing (docs/games/spikeout.md).
+# `spikeofe` (its own set) not checked.
+gate|0x140628:w|gt 0|The stage clock, derived, not a flag the game keeps: 0 in attract and while the stage starts (the HUD's TIME held at 99 to about 3400), then counting down from the fight's start, 0 at TIME OVER (the continue). Evidence (2026-12-28): a 20000-frame run from power-on with no input, read every 100 frames, read it 0 at all 200 samples, while the health word below read 450, 1000 and 10000 at 191 of them (the attract demo's fighters)
+game.time_left|0x140628:w|0 6336|The stage clock in 64ths of a second: the HUD's TIME is v/64. Confirmed against the HUD: 0x17A2 (94.5) at 3700 with 94, 0x1676 (89.8) at 4000 with 89, and after BREAK THE GATE!! IN 30 SECONDS!! (which sets it to 30 s) 0x730 (28.8) with 28, 0x668 (25.6) with 25, 0x474 (17.8) with 17, 0 at 6200 with 0. 6336 is 99 s, where the first stage's starts (0x18B4 at 3500 of the idle run); the copies at 0x141228 to 0x141828 (the link's four players, UNCONFIRMED) read the same or a frame off
+game.health.p1|0x1a3f02:w|over 0x1a3f04:w|Spike's health, 600 (0x258) full, against 0x1a3f04 beside it, which held 600 all through (the fighter's full health, UNCONFIRMED for the other fighters, so the scale reads it). Confirmed against the green bar (167 points long full) in the idle run: 0x243 (0.965) with 161 points (0.964) at 3600 and 3900, 0x1E8 (0.81) with 135 (0.81) at 4500, 0x1C9 (0.76) with 126 (0.75) at 4800 and 5100, 0xA5 (0.28) with 45 (0.27) at 7500 to 8100, the only word to hold still and fall with the bar at those nine frames. A copy at 0x1a3f06
+event.hit.p1|derived|-|A hit: Spike's health falling, 600 to 70 in about thirty steps over frames 3500 to 9500 of the idle run (inside the gate)
+# No lamps: the lamps port read 0 at all 120 samples (every 100 frames) of the play-through, attract
+# included, and the test menu has no OUTPUT TEST. Not found: the K.O. count, the SUPER ATTACK charges.

@@ -3503,7 +3503,7 @@ mod tests {
     /// refusals, and `session.moves` lists and filters.
     #[test]
     fn moves_are_steps_that_equal_their_raw_inputs() {
-        let Some((game, roms, out)) = rom_env("moves") else { return };
+        let Some((game, roms, out)) = rom_env("session-moves") else { return };
         let cs = out.join("cs.tours");
         std::fs::write(&cs, "cs|4000f|coin-start\n").unwrap();
         let table = out.join("moves.txt");

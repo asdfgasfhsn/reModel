@@ -1,0 +1,763 @@
+# The default controls of each Model 3 set, as the player plays by them
+# (crates/play/src/m3/binds.rs, every_sets_default_controls_are_as_they_were).
+
+[vf3a vf3 vf3c vf3d vf3tb]
+players 2
+keys summary "Arrows, X V Z A"
+button coin keys=["KeyC", "Digit5"] pad=[Select] label="Coin"
+button start keys=["Enter", "Digit1"] pad=[Start] label="Start"
+button start.p2 keys=["Digit2"] pad=[] label="Start (player 2)"
+button service keys=["F1"] pad=[] label="Service"
+button test keys=["F2"] pad=[] label="Test"
+button up keys=["ArrowUp"] pad=[DPadUp, LeftStickUp] label="Up"
+button down keys=["ArrowDown"] pad=[DPadDown, LeftStickDown] label="Down"
+button left keys=["ArrowLeft"] pad=[DPadLeft, LeftStickLeft] label="Left"
+button right keys=["ArrowRight"] pad=[DPadRight, LeftStickRight] label="Right"
+button punch keys=["KeyX"] pad=[South] label="Punch"
+button kick keys=["KeyV"] pad=[East] label="Kick"
+button guard keys=["KeyZ"] pad=[West] label="Guard"
+button escape keys=["KeyA"] pad=[North] label="Escape"
+bind (Key(ArrowDown), Hold("down", 1, 1.0))
+bind (Key(ArrowLeft), Hold("left", 1, 1.0))
+bind (Key(ArrowRight), Hold("right", 1, 1.0))
+bind (Key(ArrowUp), Hold("up", 1, 1.0))
+bind (Key(Digit1), Hold("start", 1, 1.0))
+bind (Key(Digit2), Hold("start", 2, 1.0))
+bind (Key(Digit5), Hold("coin", 1, 1.0))
+bind (Key(Enter), Hold("start", 1, 1.0))
+bind (Key(F1), Hold("service", 1, 1.0))
+bind (Key(F2), Hold("test", 1, 1.0))
+bind (Key(KeyA), Hold("escape", 1, 1.0))
+bind (Key(KeyC), Hold("coin", 1, 1.0))
+bind (Key(KeyV), Hold("kick", 1, 1.0))
+bind (Key(KeyX), Hold("punch", 1, 1.0))
+bind (Key(KeyZ), Hold("guard", 1, 1.0))
+bind (Pad(DPadDown), Hold("down", 0, 1.0))
+bind (Pad(DPadLeft), Hold("left", 0, 1.0))
+bind (Pad(DPadRight), Hold("right", 0, 1.0))
+bind (Pad(DPadUp), Hold("up", 0, 1.0))
+bind (Pad(East), Hold("kick", 0, 1.0))
+bind (Pad(North), Hold("escape", 0, 1.0))
+bind (Pad(Select), Hold("coin", 1, 1.0))
+bind (Pad(South), Hold("punch", 0, 1.0))
+bind (Pad(Start), Hold("start", 0, 1.0))
+bind (Pad(West), Hold("guard", 0, 1.0))
+bind (Stick(LeftStickX, false), Hold("right", 0, 1.0))
+bind (Stick(LeftStickX, true), Hold("left", 0, 1.0))
+bind (Stick(LeftStickY, false), Hold("up", 0, 1.0))
+bind (Stick(LeftStickY, true), Hold("down", 0, 1.0))
+
+[scud scuda scudj scudplus scudplusa daytona2 dayto2pe]
+players 1
+keys summary "Arrows, V B N M"
+button coin keys=["KeyC", "Digit5"] pad=[Select] label="Coin"
+button start keys=["Enter", "Digit1"] pad=[Start] label="Start"
+button start.p2 keys=["Digit2"] pad=[] label="Start (player 2)"
+button service keys=["F1"] pad=[] label="Service"
+button test keys=["F2"] pad=[] label="Test"
+button view1 keys=["KeyV"] pad=[South] label="View 1"
+button view2 keys=["KeyB"] pad=[East] label="View 2"
+button view3 keys=["KeyN"] pad=[West] label="View 3"
+button view4 keys=["KeyM"] pad=[North] label="View 4"
+button geardown keys=["KeyZ"] pad=[LeftShoulder] label="Gear down"
+button gearup keys=["KeyA"] pad=[RightShoulder] label="Gear up"
+button gear1 keys=["KeyQ"] pad=[] label="Gear 1"
+button gear2 keys=["KeyW"] pad=[] label="Gear 2"
+button gear3 keys=["KeyE"] pad=[] label="Gear 3"
+button gear4 keys=["KeyR"] pad=[] label="Gear 4"
+button neutral keys=["KeyX"] pad=[] label="Neutral"
+analog wheel axis=LeftStickX neg=["ArrowLeft"] pos=["ArrowRight"] pad_neg=[] pad_pos=[] steering=true label="Wheel"
+analog accelerator axis=RightTrigger neg=[] pos=["ArrowUp"] pad_neg=[] pad_pos=[] steering=false label="Gas"
+analog brake axis=LeftTrigger neg=[] pos=["ArrowDown"] pad_neg=[] pad_pos=[] steering=false label="Brake"
+bind (Key(ArrowDown), Hold("brake", 1, 1.0))
+bind (Key(ArrowLeft), Hold("wheel", 1, -1.0))
+bind (Key(ArrowRight), Hold("wheel", 1, 1.0))
+bind (Key(ArrowUp), Hold("accelerator", 1, 1.0))
+bind (Key(Digit1), Hold("start", 1, 1.0))
+bind (Key(Digit2), Hold("start", 2, 1.0))
+bind (Key(Digit5), Hold("coin", 1, 1.0))
+bind (Key(Enter), Hold("start", 1, 1.0))
+bind (Key(F1), Hold("service", 1, 1.0))
+bind (Key(F2), Hold("test", 1, 1.0))
+bind (Key(KeyA), Shift(true))
+bind (Key(KeyB), Hold("view2", 1, 1.0))
+bind (Key(KeyC), Hold("coin", 1, 1.0))
+bind (Key(KeyE), Gear(3))
+bind (Key(KeyM), Hold("view4", 1, 1.0))
+bind (Key(KeyN), Hold("view3", 1, 1.0))
+bind (Key(KeyQ), Gear(1))
+bind (Key(KeyR), Gear(4))
+bind (Key(KeyV), Hold("view1", 1, 1.0))
+bind (Key(KeyW), Gear(2))
+bind (Key(KeyX), Gear(0))
+bind (Key(KeyZ), Shift(false))
+bind (Pad(East), Hold("view2", 0, 1.0))
+bind (Pad(LeftTrigger), Shift(false))
+bind (Pad(LeftTrigger2), Hold("brake", 0, 1.0))
+bind (Pad(North), Hold("view4", 0, 1.0))
+bind (Pad(RightTrigger), Shift(true))
+bind (Pad(RightTrigger2), Hold("accelerator", 0, 1.0))
+bind (Pad(Select), Hold("coin", 1, 1.0))
+bind (Pad(South), Hold("view1", 0, 1.0))
+bind (Pad(Start), Hold("start", 0, 1.0))
+bind (Pad(West), Hold("view3", 0, 1.0))
+bind (Stick(LeftStickX, false), Hold("wheel", 0, 1.0))
+
+[srally2 srally2x srally2p srally2pa]
+players 1
+keys summary "Arrows, V Space"
+button coin keys=["KeyC", "Digit5"] pad=[Select] label="Coin"
+button start keys=["Enter", "Digit1"] pad=[Start] label="Start"
+button start.p2 keys=["Digit2"] pad=[] label="Start (player 2)"
+button service keys=["F1"] pad=[] label="Service"
+button test keys=["F2"] pad=[] label="Test"
+button view1 keys=["KeyV"] pad=[South] label="View 1"
+button geardown keys=["KeyZ"] pad=[LeftShoulder] label="Gear down"
+button gearup keys=["KeyA"] pad=[RightShoulder] label="Gear up"
+button handbrake keys=["Space"] pad=[East] label="Handbrake"
+button gear1 keys=["KeyQ"] pad=[] label="Gear 1"
+button gear2 keys=["KeyW"] pad=[] label="Gear 2"
+button gear3 keys=["KeyE"] pad=[] label="Gear 3"
+button gear4 keys=["KeyR"] pad=[] label="Gear 4"
+button neutral keys=["KeyX"] pad=[] label="Neutral"
+analog wheel axis=LeftStickX neg=["ArrowLeft"] pos=["ArrowRight"] pad_neg=[] pad_pos=[] steering=true label="Wheel"
+analog accelerator axis=RightTrigger neg=[] pos=["ArrowUp"] pad_neg=[] pad_pos=[] steering=false label="Gas"
+analog brake axis=LeftTrigger neg=[] pos=["ArrowDown"] pad_neg=[] pad_pos=[] steering=false label="Brake"
+bind (Key(ArrowDown), Hold("brake", 1, 1.0))
+bind (Key(ArrowLeft), Hold("wheel", 1, -1.0))
+bind (Key(ArrowRight), Hold("wheel", 1, 1.0))
+bind (Key(ArrowUp), Hold("accelerator", 1, 1.0))
+bind (Key(Digit1), Hold("start", 1, 1.0))
+bind (Key(Digit2), Hold("start", 2, 1.0))
+bind (Key(Digit5), Hold("coin", 1, 1.0))
+bind (Key(Enter), Hold("start", 1, 1.0))
+bind (Key(F1), Hold("service", 1, 1.0))
+bind (Key(F2), Hold("test", 1, 1.0))
+bind (Key(KeyA), Shift(true))
+bind (Key(KeyC), Hold("coin", 1, 1.0))
+bind (Key(KeyE), Gear(3))
+bind (Key(KeyQ), Gear(1))
+bind (Key(KeyR), Gear(4))
+bind (Key(KeyV), Hold("view1", 1, 1.0))
+bind (Key(KeyW), Gear(2))
+bind (Key(KeyX), Gear(0))
+bind (Key(KeyZ), Shift(false))
+bind (Key(Space), Hold("handbrake", 1, 1.0))
+bind (Pad(East), Hold("handbrake", 0, 1.0))
+bind (Pad(LeftTrigger), Shift(false))
+bind (Pad(LeftTrigger2), Hold("brake", 0, 1.0))
+bind (Pad(RightTrigger), Shift(true))
+bind (Pad(RightTrigger2), Hold("accelerator", 0, 1.0))
+bind (Pad(Select), Hold("coin", 1, 1.0))
+bind (Pad(South), Hold("view1", 0, 1.0))
+bind (Pad(Start), Hold("start", 0, 1.0))
+bind (Stick(LeftStickX, false), Hold("wheel", 0, 1.0))
+
+[lostwsga lostwsgo]
+players 2
+keys summary "Space R"
+button coin keys=["KeyC", "Digit5"] pad=[Select] label="Coin"
+button start keys=["Enter", "Digit1"] pad=[Start] label="Start"
+button start.p2 keys=["Digit2"] pad=[] label="Start (player 2)"
+button service keys=["F1"] pad=[] label="Service"
+button test keys=["F2"] pad=[] label="Test"
+button trigger keys=["Space"] pad=[RightTrigger, South] label="Trigger"
+button reload keys=["KeyR"] pad=[LeftTrigger, East] label="Reload"
+analog aimx axis=LeftStickX neg=[] pos=[] pad_neg=[] pad_pos=[] steering=false label="Aimx"
+analog aimy axis=LeftStickY neg=[] pos=[] pad_neg=[] pad_pos=[] steering=false label="Aimy"
+bind (Key(Digit1), Hold("start", 1, 1.0))
+bind (Key(Digit2), Hold("start", 2, 1.0))
+bind (Key(Digit5), Hold("coin", 1, 1.0))
+bind (Key(Enter), Hold("start", 1, 1.0))
+bind (Key(F1), Hold("service", 1, 1.0))
+bind (Key(F2), Hold("test", 1, 1.0))
+bind (Key(KeyC), Hold("coin", 1, 1.0))
+bind (Key(KeyR), Hold("reload", 1, 1.0))
+bind (Key(Space), Hold("trigger", 1, 1.0))
+bind (Mouse(Left), Hold("trigger", 1, 1.0))
+bind (Mouse(Right), Hold("reload", 1, 1.0))
+bind (Pad(East), Hold("reload", 0, 1.0))
+bind (Pad(LeftTrigger2), Hold("reload", 0, 1.0))
+bind (Pad(RightTrigger2), Hold("trigger", 0, 1.0))
+bind (Pad(Select), Hold("coin", 1, 1.0))
+bind (Pad(South), Hold("trigger", 0, 1.0))
+bind (Pad(Start), Hold("start", 0, 1.0))
+bind (Point(false), Hold("aimx", 1, 1.0))
+bind (Point(true), Hold("aimy", 1, 1.0))
+bind (Stick(LeftStickX, false), Hold("aimx", 0, 1.0))
+bind (Stick(LeftStickY, true), Hold("aimy", 0, 1.0))
+
+[vs2 vs215 vs215o vs298 vs29815 vs299 vs299a vs299b vs29915 vs2v991]
+players 2
+keys summary "Arrows, Z X V"
+button coin keys=["KeyC", "Digit5"] pad=[Select] label="Coin"
+button start keys=["Enter", "Digit1"] pad=[Start] label="Start"
+button start.p2 keys=["Digit2"] pad=[] label="Start (player 2)"
+button service keys=["F1"] pad=[] label="Service"
+button test keys=["F2"] pad=[] label="Test"
+button up keys=["ArrowUp"] pad=[DPadUp, LeftStickUp] label="Up"
+button down keys=["ArrowDown"] pad=[DPadDown, LeftStickDown] label="Down"
+button left keys=["ArrowLeft"] pad=[DPadLeft, LeftStickLeft] label="Left"
+button right keys=["ArrowRight"] pad=[DPadRight, LeftStickRight] label="Right"
+button shortpass keys=["KeyZ"] pad=[South] label="Short pass"
+button longpass keys=["KeyX"] pad=[West] label="Long pass"
+button shoot keys=["KeyV"] pad=[East] label="Shoot"
+bind (Key(ArrowDown), Hold("down", 1, 1.0))
+bind (Key(ArrowLeft), Hold("left", 1, 1.0))
+bind (Key(ArrowRight), Hold("right", 1, 1.0))
+bind (Key(ArrowUp), Hold("up", 1, 1.0))
+bind (Key(Digit1), Hold("start", 1, 1.0))
+bind (Key(Digit2), Hold("start", 2, 1.0))
+bind (Key(Digit5), Hold("coin", 1, 1.0))
+bind (Key(Enter), Hold("start", 1, 1.0))
+bind (Key(F1), Hold("service", 1, 1.0))
+bind (Key(F2), Hold("test", 1, 1.0))
+bind (Key(KeyC), Hold("coin", 1, 1.0))
+bind (Key(KeyV), Hold("shoot", 1, 1.0))
+bind (Key(KeyX), Hold("longpass", 1, 1.0))
+bind (Key(KeyZ), Hold("shortpass", 1, 1.0))
+bind (Pad(DPadDown), Hold("down", 0, 1.0))
+bind (Pad(DPadLeft), Hold("left", 0, 1.0))
+bind (Pad(DPadRight), Hold("right", 0, 1.0))
+bind (Pad(DPadUp), Hold("up", 0, 1.0))
+bind (Pad(East), Hold("shoot", 0, 1.0))
+bind (Pad(Select), Hold("coin", 1, 1.0))
+bind (Pad(South), Hold("shortpass", 0, 1.0))
+bind (Pad(Start), Hold("start", 0, 1.0))
+bind (Pad(West), Hold("longpass", 0, 1.0))
+bind (Stick(LeftStickX, false), Hold("right", 0, 1.0))
+bind (Stick(LeftStickX, true), Hold("left", 0, 1.0))
+bind (Stick(LeftStickY, false), Hold("up", 0, 1.0))
+bind (Stick(LeftStickY, true), Hold("down", 0, 1.0))
+
+[harley harleya harleyb]
+players 1
+keys summary "Arrows, V Z A Space"
+button coin keys=["KeyC", "Digit5"] pad=[Select] label="Coin"
+button start keys=["Enter", "Digit1"] pad=[Start] label="Start"
+button start.p2 keys=["Digit2"] pad=[] label="Start (player 2)"
+button service keys=["F1"] pad=[] label="Service"
+button test keys=["F2"] pad=[] label="Test"
+button view1 keys=["KeyV"] pad=[South] label="View 1"
+button shiftdown keys=["KeyZ"] pad=[LeftShoulder] label="Gear down"
+button shiftup keys=["KeyA"] pad=[RightShoulder] label="Gear up"
+button rearbrake keys=["Space"] pad=[East] label="Rear brake"
+button music keys=["KeyM"] pad=[West] label="Music"
+analog wheel axis=LeftStickX neg=["ArrowLeft"] pos=["ArrowRight"] pad_neg=[] pad_pos=[] steering=true label="Wheel"
+analog accelerator axis=RightTrigger neg=[] pos=["ArrowUp"] pad_neg=[] pad_pos=[] steering=false label="Gas"
+analog brake axis=LeftTrigger neg=[] pos=["ArrowDown"] pad_neg=[] pad_pos=[] steering=false label="Brake"
+bind (Key(ArrowDown), Hold("brake", 1, 1.0))
+bind (Key(ArrowLeft), Hold("wheel", 1, -1.0))
+bind (Key(ArrowRight), Hold("wheel", 1, 1.0))
+bind (Key(ArrowUp), Hold("accelerator", 1, 1.0))
+bind (Key(Digit1), Hold("start", 1, 1.0))
+bind (Key(Digit2), Hold("start", 2, 1.0))
+bind (Key(Digit5), Hold("coin", 1, 1.0))
+bind (Key(Enter), Hold("start", 1, 1.0))
+bind (Key(F1), Hold("service", 1, 1.0))
+bind (Key(F2), Hold("test", 1, 1.0))
+bind (Key(KeyA), Hold("shiftup", 1, 1.0))
+bind (Key(KeyC), Hold("coin", 1, 1.0))
+bind (Key(KeyM), Hold("music", 1, 1.0))
+bind (Key(KeyV), Hold("view1", 1, 1.0))
+bind (Key(KeyZ), Hold("shiftdown", 1, 1.0))
+bind (Key(Space), Hold("rearbrake", 1, 1.0))
+bind (Pad(East), Hold("rearbrake", 0, 1.0))
+bind (Pad(LeftTrigger), Hold("shiftdown", 0, 1.0))
+bind (Pad(LeftTrigger2), Hold("brake", 0, 1.0))
+bind (Pad(RightTrigger), Hold("shiftup", 0, 1.0))
+bind (Pad(RightTrigger2), Hold("accelerator", 0, 1.0))
+bind (Pad(Select), Hold("coin", 1, 1.0))
+bind (Pad(South), Hold("view1", 0, 1.0))
+bind (Pad(Start), Hold("start", 0, 1.0))
+bind (Pad(West), Hold("music", 0, 1.0))
+bind (Stick(LeftStickX, false), Hold("wheel", 0, 1.0))
+
+[fvipers2 fvipers2o]
+players 2
+keys summary "Arrows, X V Z"
+button coin keys=["KeyC", "Digit5"] pad=[Select] label="Coin"
+button start keys=["Enter", "Digit1"] pad=[Start] label="Start"
+button start.p2 keys=["Digit2"] pad=[] label="Start (player 2)"
+button service keys=["F1"] pad=[] label="Service"
+button test keys=["F2"] pad=[] label="Test"
+button up keys=["ArrowUp"] pad=[DPadUp, LeftStickUp] label="Up"
+button down keys=["ArrowDown"] pad=[DPadDown, LeftStickDown] label="Down"
+button left keys=["ArrowLeft"] pad=[DPadLeft, LeftStickLeft] label="Left"
+button right keys=["ArrowRight"] pad=[DPadRight, LeftStickRight] label="Right"
+button punch keys=["KeyX"] pad=[South] label="Punch"
+button kick keys=["KeyV"] pad=[East] label="Kick"
+button guard keys=["KeyZ"] pad=[West] label="Guard"
+bind (Key(ArrowDown), Hold("down", 1, 1.0))
+bind (Key(ArrowLeft), Hold("left", 1, 1.0))
+bind (Key(ArrowRight), Hold("right", 1, 1.0))
+bind (Key(ArrowUp), Hold("up", 1, 1.0))
+bind (Key(Digit1), Hold("start", 1, 1.0))
+bind (Key(Digit2), Hold("start", 2, 1.0))
+bind (Key(Digit5), Hold("coin", 1, 1.0))
+bind (Key(Enter), Hold("start", 1, 1.0))
+bind (Key(F1), Hold("service", 1, 1.0))
+bind (Key(F2), Hold("test", 1, 1.0))
+bind (Key(KeyC), Hold("coin", 1, 1.0))
+bind (Key(KeyV), Hold("kick", 1, 1.0))
+bind (Key(KeyX), Hold("punch", 1, 1.0))
+bind (Key(KeyZ), Hold("guard", 1, 1.0))
+bind (Pad(DPadDown), Hold("down", 0, 1.0))
+bind (Pad(DPadLeft), Hold("left", 0, 1.0))
+bind (Pad(DPadRight), Hold("right", 0, 1.0))
+bind (Pad(DPadUp), Hold("up", 0, 1.0))
+bind (Pad(East), Hold("kick", 0, 1.0))
+bind (Pad(Select), Hold("coin", 1, 1.0))
+bind (Pad(South), Hold("punch", 0, 1.0))
+bind (Pad(Start), Hold("start", 0, 1.0))
+bind (Pad(West), Hold("guard", 0, 1.0))
+bind (Stick(LeftStickX, false), Hold("right", 0, 1.0))
+bind (Stick(LeftStickX, true), Hold("left", 0, 1.0))
+bind (Stick(LeftStickY, false), Hold("up", 0, 1.0))
+bind (Stick(LeftStickY, true), Hold("down", 0, 1.0))
+
+[lemans24]
+players 1
+keys summary "Arrows, V B N M"
+button coin keys=["KeyC", "Digit5"] pad=[Select] label="Coin"
+button start keys=["Enter", "Digit1"] pad=[Start] label="Start"
+button start.p2 keys=["Digit2"] pad=[] label="Start (player 2)"
+button service keys=["F1"] pad=[] label="Service"
+button test keys=["F2"] pad=[] label="Test"
+button view1 keys=["KeyV"] pad=[South] label="View 1"
+button view2 keys=["KeyB"] pad=[East] label="View 2"
+button view3 keys=["KeyN"] pad=[West] label="View 3"
+button view4 keys=["KeyM"] pad=[North] label="View 4"
+button shiftdown keys=["KeyZ"] pad=[LeftShoulder] label="Gear down"
+button shiftup keys=["KeyA"] pad=[RightShoulder] label="Gear up"
+analog wheel axis=LeftStickX neg=["ArrowLeft"] pos=["ArrowRight"] pad_neg=[] pad_pos=[] steering=true label="Wheel"
+analog accelerator axis=RightTrigger neg=[] pos=["ArrowUp"] pad_neg=[] pad_pos=[] steering=false label="Gas"
+analog brake axis=LeftTrigger neg=[] pos=["ArrowDown"] pad_neg=[] pad_pos=[] steering=false label="Brake"
+bind (Key(ArrowDown), Hold("brake", 1, 1.0))
+bind (Key(ArrowLeft), Hold("wheel", 1, -1.0))
+bind (Key(ArrowRight), Hold("wheel", 1, 1.0))
+bind (Key(ArrowUp), Hold("accelerator", 1, 1.0))
+bind (Key(Digit1), Hold("start", 1, 1.0))
+bind (Key(Digit2), Hold("start", 2, 1.0))
+bind (Key(Digit5), Hold("coin", 1, 1.0))
+bind (Key(Enter), Hold("start", 1, 1.0))
+bind (Key(F1), Hold("service", 1, 1.0))
+bind (Key(F2), Hold("test", 1, 1.0))
+bind (Key(KeyA), Hold("shiftup", 1, 1.0))
+bind (Key(KeyB), Hold("view2", 1, 1.0))
+bind (Key(KeyC), Hold("coin", 1, 1.0))
+bind (Key(KeyM), Hold("view4", 1, 1.0))
+bind (Key(KeyN), Hold("view3", 1, 1.0))
+bind (Key(KeyV), Hold("view1", 1, 1.0))
+bind (Key(KeyZ), Hold("shiftdown", 1, 1.0))
+bind (Pad(East), Hold("view2", 0, 1.0))
+bind (Pad(LeftTrigger), Hold("shiftdown", 0, 1.0))
+bind (Pad(LeftTrigger2), Hold("brake", 0, 1.0))
+bind (Pad(North), Hold("view4", 0, 1.0))
+bind (Pad(RightTrigger), Hold("shiftup", 0, 1.0))
+bind (Pad(RightTrigger2), Hold("accelerator", 0, 1.0))
+bind (Pad(Select), Hold("coin", 1, 1.0))
+bind (Pad(South), Hold("view1", 0, 1.0))
+bind (Pad(Start), Hold("start", 0, 1.0))
+bind (Pad(West), Hold("view3", 0, 1.0))
+bind (Stick(LeftStickX, false), Hold("wheel", 0, 1.0))
+
+[dirtdvls dirtdvlsa dirtdvlsg dirtdvlsj]
+players 1
+keys summary "Arrows, V Z A"
+button coin keys=["KeyC", "Digit5"] pad=[Select] label="Coin"
+button start keys=["Enter", "Digit1"] pad=[Start] label="Start"
+button start.p2 keys=["Digit2"] pad=[] label="Start (player 2)"
+button service keys=["F1"] pad=[] label="Service"
+button test keys=["F2"] pad=[] label="Test"
+button view1 keys=["KeyV"] pad=[South] label="View 1"
+button shiftdown keys=["KeyZ"] pad=[LeftShoulder] label="Gear down"
+button shiftup keys=["KeyA"] pad=[RightShoulder] label="Gear up"
+analog wheel axis=LeftStickX neg=["ArrowLeft"] pos=["ArrowRight"] pad_neg=[] pad_pos=[] steering=true label="Wheel"
+analog accelerator axis=RightTrigger neg=[] pos=["ArrowUp"] pad_neg=[] pad_pos=[] steering=false label="Gas"
+analog brake axis=LeftTrigger neg=[] pos=["ArrowDown"] pad_neg=[] pad_pos=[] steering=false label="Brake"
+bind (Key(ArrowDown), Hold("brake", 1, 1.0))
+bind (Key(ArrowLeft), Hold("wheel", 1, -1.0))
+bind (Key(ArrowRight), Hold("wheel", 1, 1.0))
+bind (Key(ArrowUp), Hold("accelerator", 1, 1.0))
+bind (Key(Digit1), Hold("start", 1, 1.0))
+bind (Key(Digit2), Hold("start", 2, 1.0))
+bind (Key(Digit5), Hold("coin", 1, 1.0))
+bind (Key(Enter), Hold("start", 1, 1.0))
+bind (Key(F1), Hold("service", 1, 1.0))
+bind (Key(F2), Hold("test", 1, 1.0))
+bind (Key(KeyA), Hold("shiftup", 1, 1.0))
+bind (Key(KeyC), Hold("coin", 1, 1.0))
+bind (Key(KeyV), Hold("view1", 1, 1.0))
+bind (Key(KeyZ), Hold("shiftdown", 1, 1.0))
+bind (Pad(LeftTrigger), Hold("shiftdown", 0, 1.0))
+bind (Pad(LeftTrigger2), Hold("brake", 0, 1.0))
+bind (Pad(RightTrigger), Hold("shiftup", 0, 1.0))
+bind (Pad(RightTrigger2), Hold("accelerator", 0, 1.0))
+bind (Pad(Select), Hold("coin", 1, 1.0))
+bind (Pad(South), Hold("view1", 0, 1.0))
+bind (Pad(Start), Hold("start", 0, 1.0))
+bind (Stick(LeftStickX, false), Hold("wheel", 0, 1.0))
+
+[eca ecau ecaj ecap]
+players 1
+keys summary "Arrows, V Z A"
+button coin keys=["KeyC", "Digit5"] pad=[Select] label="Coin"
+button start keys=["Enter", "Digit1"] pad=[Start] label="Start"
+button start.p2 keys=["Digit2"] pad=[] label="Start (player 2)"
+button service keys=["F1"] pad=[] label="Service"
+button test keys=["F2"] pad=[] label="Test"
+button view1 keys=["KeyV"] pad=[South] label="View 1"
+button shiftdown keys=["KeyZ"] pad=[LeftShoulder] label="Gear down"
+button shiftup keys=["KeyA"] pad=[RightShoulder] label="Gear up"
+button gear1 keys=[] pad=[] label="Gear 1"
+button gear2 keys=[] pad=[] label="Gear 2"
+button gear3 keys=[] pad=[] label="Gear 3"
+button gear4 keys=[] pad=[] label="Gear 4"
+button neutral keys=[] pad=[] label="Neutral"
+analog wheel axis=LeftStickX neg=["ArrowLeft"] pos=["ArrowRight"] pad_neg=[] pad_pos=[] steering=true label="Wheel"
+analog accelerator axis=RightTrigger neg=[] pos=["ArrowUp"] pad_neg=[] pad_pos=[] steering=false label="Gas"
+analog brake axis=LeftTrigger neg=[] pos=["ArrowDown"] pad_neg=[] pad_pos=[] steering=false label="Brake"
+bind (Key(ArrowDown), Hold("brake", 1, 1.0))
+bind (Key(ArrowLeft), Hold("wheel", 1, -1.0))
+bind (Key(ArrowRight), Hold("wheel", 1, 1.0))
+bind (Key(ArrowUp), Hold("accelerator", 1, 1.0))
+bind (Key(Digit1), Hold("start", 1, 1.0))
+bind (Key(Digit2), Hold("start", 2, 1.0))
+bind (Key(Digit5), Hold("coin", 1, 1.0))
+bind (Key(Enter), Hold("start", 1, 1.0))
+bind (Key(F1), Hold("service", 1, 1.0))
+bind (Key(F2), Hold("test", 1, 1.0))
+bind (Key(KeyA), Hold("shiftup", 1, 1.0))
+bind (Key(KeyC), Hold("coin", 1, 1.0))
+bind (Key(KeyV), Hold("view1", 1, 1.0))
+bind (Key(KeyZ), Hold("shiftdown", 1, 1.0))
+bind (Pad(LeftTrigger), Hold("shiftdown", 0, 1.0))
+bind (Pad(LeftTrigger2), Hold("brake", 0, 1.0))
+bind (Pad(RightTrigger), Hold("shiftup", 0, 1.0))
+bind (Pad(RightTrigger2), Hold("accelerator", 0, 1.0))
+bind (Pad(Select), Hold("coin", 1, 1.0))
+bind (Pad(South), Hold("view1", 0, 1.0))
+bind (Pad(Start), Hold("start", 0, 1.0))
+bind (Stick(LeftStickX, false), Hold("wheel", 0, 1.0))
+
+[swtrilgy swtrilgya swtrilgyp]
+players 1
+keys summary "Arrows, X Space Z A"
+button coin keys=["KeyC", "Digit5"] pad=[Select] label="Coin"
+button start keys=["Enter", "Digit1"] pad=[Start] label="Start"
+button service keys=["F1"] pad=[] label="Service"
+button test keys=["F2"] pad=[] label="Test"
+button fire0 keys=["KeyX", "Space"] pad=[South, RightTrigger] label="Fire 0"
+button fire1 keys=["KeyZ"] pad=[East, LeftTrigger] label="Fire 1"
+button event0 keys=["KeyA"] pad=[West] label="Event 0"
+button event1 keys=["KeyS"] pad=[North] label="Event 1"
+analog stickx axis=LeftStickX neg=["ArrowLeft"] pos=["ArrowRight"] pad_neg=[DPadLeft] pad_pos=[DPadRight] steering=false label="Stickx"
+analog sticky axis=LeftStickY neg=["ArrowUp"] pos=["ArrowDown"] pad_neg=[DPadUp] pad_pos=[DPadDown] steering=false label="Sticky"
+bind (Key(ArrowDown), Hold("sticky", 1, 1.0))
+bind (Key(ArrowLeft), Hold("stickx", 1, -1.0))
+bind (Key(ArrowRight), Hold("stickx", 1, 1.0))
+bind (Key(ArrowUp), Hold("sticky", 1, -1.0))
+bind (Key(Digit1), Hold("start", 1, 1.0))
+bind (Key(Digit5), Hold("coin", 1, 1.0))
+bind (Key(Enter), Hold("start", 1, 1.0))
+bind (Key(F1), Hold("service", 1, 1.0))
+bind (Key(F2), Hold("test", 1, 1.0))
+bind (Key(KeyA), Hold("event0", 1, 1.0))
+bind (Key(KeyC), Hold("coin", 1, 1.0))
+bind (Key(KeyS), Hold("event1", 1, 1.0))
+bind (Key(KeyX), Hold("fire0", 1, 1.0))
+bind (Key(KeyZ), Hold("fire1", 1, 1.0))
+bind (Key(Space), Hold("fire0", 1, 1.0))
+bind (Mouse(Left), Hold("fire0", 1, 1.0))
+bind (Mouse(Middle), Hold("event0", 1, 1.0))
+bind (Mouse(Right), Hold("fire1", 1, 1.0))
+bind (Pad(DPadDown), Hold("sticky", 0, 1.0))
+bind (Pad(DPadLeft), Hold("stickx", 0, -1.0))
+bind (Pad(DPadRight), Hold("stickx", 0, 1.0))
+bind (Pad(DPadUp), Hold("sticky", 0, -1.0))
+bind (Pad(East), Hold("fire1", 0, 1.0))
+bind (Pad(LeftTrigger2), Hold("fire1", 0, 1.0))
+bind (Pad(North), Hold("event1", 0, 1.0))
+bind (Pad(RightTrigger2), Hold("fire0", 0, 1.0))
+bind (Pad(Select), Hold("coin", 1, 1.0))
+bind (Pad(South), Hold("fire0", 0, 1.0))
+bind (Pad(Start), Hold("start", 0, 1.0))
+bind (Pad(West), Hold("event0", 0, 1.0))
+bind (Stick(LeftStickX, false), Hold("stickx", 0, 1.0))
+bind (Stick(LeftStickY, true), Hold("sticky", 0, 1.0))
+
+[oceanhun oceanhuna]
+players 2
+keys summary "Z X"
+button coin keys=["KeyC", "Digit5"] pad=[Select] label="Coin"
+button start keys=["Enter", "Digit1"] pad=[Start] label="Start"
+button start.p2 keys=["Digit2"] pad=[] label="Start (player 2)"
+button service keys=["F1"] pad=[] label="Service"
+button test keys=["F2"] pad=[] label="Test"
+button leftshot keys=["KeyZ"] pad=[LeftTrigger, West] label="Left shot"
+button rightshot keys=["KeyX"] pad=[RightTrigger, East] label="Right shot"
+analog aimx axis=LeftStickX neg=[] pos=[] pad_neg=[] pad_pos=[] steering=false label="Aimx"
+analog aimy axis=LeftStickY neg=[] pos=[] pad_neg=[] pad_pos=[] steering=false label="Aimy"
+bind (Key(Digit1), Hold("start", 1, 1.0))
+bind (Key(Digit2), Hold("start", 2, 1.0))
+bind (Key(Digit5), Hold("coin", 1, 1.0))
+bind (Key(Enter), Hold("start", 1, 1.0))
+bind (Key(F1), Hold("service", 1, 1.0))
+bind (Key(F2), Hold("test", 1, 1.0))
+bind (Key(KeyC), Hold("coin", 1, 1.0))
+bind (Key(KeyX), Hold("rightshot", 1, 1.0))
+bind (Key(KeyZ), Hold("leftshot", 1, 1.0))
+bind (Mouse(Left), Hold("leftshot", 1, 1.0))
+bind (Mouse(Right), Hold("rightshot", 1, 1.0))
+bind (Pad(East), Hold("rightshot", 0, 1.0))
+bind (Pad(LeftTrigger2), Hold("leftshot", 0, 1.0))
+bind (Pad(RightTrigger2), Hold("rightshot", 0, 1.0))
+bind (Pad(Select), Hold("coin", 1, 1.0))
+bind (Pad(Start), Hold("start", 0, 1.0))
+bind (Pad(West), Hold("leftshot", 0, 1.0))
+bind (Point(false), Hold("aimx", 1, 1.0))
+bind (Point(true), Hold("aimy", 1, 1.0))
+bind (Stick(LeftStickX, false), Hold("aimx", 0, 1.0))
+bind (Stick(LeftStickY, true), Hold("aimy", 0, 1.0))
+
+[lamachin]
+players 2
+keys summary ""
+button coin keys=["KeyC", "Digit5"] pad=[Select] label="Coin"
+button start keys=["Enter", "Digit1"] pad=[Start] label="Start"
+button start.p2 keys=["Digit2"] pad=[] label="Start (player 2)"
+button service keys=["F1"] pad=[] label="Service"
+button test keys=["F2"] pad=[] label="Test"
+button trigger keys=[] pad=[South] label="Trigger"
+analog aimx axis=LeftStickX neg=[] pos=[] pad_neg=[] pad_pos=[] steering=false label="Aimx"
+analog aimy axis=LeftStickY neg=[] pos=[] pad_neg=[] pad_pos=[] steering=false label="Aimy"
+bind (Key(Digit1), Hold("start", 1, 1.0))
+bind (Key(Digit2), Hold("start", 2, 1.0))
+bind (Key(Digit5), Hold("coin", 1, 1.0))
+bind (Key(Enter), Hold("start", 1, 1.0))
+bind (Key(F1), Hold("service", 1, 1.0))
+bind (Key(F2), Hold("test", 1, 1.0))
+bind (Key(KeyC), Hold("coin", 1, 1.0))
+bind (Mouse(Left), Hold("trigger", 1, 1.0))
+bind (Pad(Select), Hold("coin", 1, 1.0))
+bind (Pad(South), Hold("trigger", 0, 1.0))
+bind (Pad(Start), Hold("start", 0, 1.0))
+bind (Point(false), Hold("aimx", 1, 1.0))
+bind (Point(true), Hold("aimy", 1, 1.0))
+bind (Stick(LeftStickX, false), Hold("aimx", 0, 1.0))
+bind (Stick(LeftStickY, true), Hold("aimy", 0, 1.0))
+
+[spikeout spikeofe]
+players 1
+keys summary "Arrows, X V Z A"
+button coin keys=["KeyC", "Digit5"] pad=[Select] label="Coin"
+button start keys=["Enter", "Digit1"] pad=[Start] label="Start"
+button start.p2 keys=["Digit2"] pad=[] label="Start (player 2)"
+button service keys=["F1"] pad=[] label="Service"
+button test keys=["F2"] pad=[] label="Test"
+button up keys=["ArrowUp"] pad=[DPadUp, LeftStickUp] label="Up"
+button down keys=["ArrowDown"] pad=[DPadDown, LeftStickDown] label="Down"
+button left keys=["ArrowLeft"] pad=[DPadLeft, LeftStickLeft] label="Left"
+button right keys=["ArrowRight"] pad=[DPadRight, LeftStickRight] label="Right"
+button beat keys=["KeyX"] pad=[South] label="Beat"
+button charge keys=["KeyV"] pad=[East] label="Charge"
+button jump keys=["KeyZ"] pad=[West] label="Jump"
+button shift keys=["KeyA"] pad=[North] label="Shift"
+bind (Key(ArrowDown), Hold("down", 1, 1.0))
+bind (Key(ArrowLeft), Hold("left", 1, 1.0))
+bind (Key(ArrowRight), Hold("right", 1, 1.0))
+bind (Key(ArrowUp), Hold("up", 1, 1.0))
+bind (Key(Digit1), Hold("start", 1, 1.0))
+bind (Key(Digit2), Hold("start", 2, 1.0))
+bind (Key(Digit5), Hold("coin", 1, 1.0))
+bind (Key(Enter), Hold("start", 1, 1.0))
+bind (Key(F1), Hold("service", 1, 1.0))
+bind (Key(F2), Hold("test", 1, 1.0))
+bind (Key(KeyA), Hold("shift", 1, 1.0))
+bind (Key(KeyC), Hold("coin", 1, 1.0))
+bind (Key(KeyV), Hold("charge", 1, 1.0))
+bind (Key(KeyX), Hold("beat", 1, 1.0))
+bind (Key(KeyZ), Hold("jump", 1, 1.0))
+bind (Pad(DPadDown), Hold("down", 0, 1.0))
+bind (Pad(DPadLeft), Hold("left", 0, 1.0))
+bind (Pad(DPadRight), Hold("right", 0, 1.0))
+bind (Pad(DPadUp), Hold("up", 0, 1.0))
+bind (Pad(East), Hold("charge", 0, 1.0))
+bind (Pad(North), Hold("shift", 0, 1.0))
+bind (Pad(Select), Hold("coin", 1, 1.0))
+bind (Pad(South), Hold("beat", 0, 1.0))
+bind (Pad(Start), Hold("start", 0, 1.0))
+bind (Pad(West), Hold("jump", 0, 1.0))
+bind (Stick(LeftStickX, false), Hold("right", 0, 1.0))
+bind (Stick(LeftStickX, true), Hold("left", 0, 1.0))
+bind (Stick(LeftStickY, false), Hold("up", 0, 1.0))
+bind (Stick(LeftStickY, true), Hold("down", 0, 1.0))
+
+[von2 von2a von2o von254g]
+players 1
+keys summary "Arrows, W S A D"
+button coin keys=["KeyC", "Digit5"] pad=[Select] label="Coin"
+button start keys=["Enter", "Digit1"] pad=[Start] label="Start"
+button start.p2 keys=["Digit2"] pad=[] label="Start (player 2)"
+button service keys=["F1"] pad=[] label="Service"
+button test keys=["F2"] pad=[] label="Test"
+button up keys=["KeyW"] pad=[DPadUp, LeftStickUp] label="Up"
+button down keys=["KeyS"] pad=[DPadDown, LeftStickDown] label="Down"
+button left keys=["KeyA"] pad=[DPadLeft, LeftStickLeft] label="Left"
+button right keys=["KeyD"] pad=[DPadRight, LeftStickRight] label="Right"
+button shot keys=["KeyQ"] pad=[LeftShoulder, West] label="Shot"
+button turbo keys=["KeyE"] pad=[LeftTrigger, South] label="Turbo"
+button rup keys=["ArrowUp"] pad=[RightStickUp] label="Right lever up"
+button rdown keys=["ArrowDown"] pad=[RightStickDown] label="Right lever down"
+button rleft keys=["ArrowLeft"] pad=[RightStickLeft] label="Right lever left"
+button rright keys=["ArrowRight"] pad=[RightStickRight] label="Right lever right"
+button rshot keys=["Period"] pad=[RightShoulder, East] label="Right lever shot"
+button rturbo keys=["Slash"] pad=[RightTrigger, North] label="Right lever turbo"
+bind (Key(ArrowDown), Hold("rdown", 1, 1.0))
+bind (Key(ArrowLeft), Hold("rleft", 1, 1.0))
+bind (Key(ArrowRight), Hold("rright", 1, 1.0))
+bind (Key(ArrowUp), Hold("rup", 1, 1.0))
+bind (Key(Digit1), Hold("start", 1, 1.0))
+bind (Key(Digit2), Hold("start", 2, 1.0))
+bind (Key(Digit5), Hold("coin", 1, 1.0))
+bind (Key(Enter), Hold("start", 1, 1.0))
+bind (Key(F1), Hold("service", 1, 1.0))
+bind (Key(F2), Hold("test", 1, 1.0))
+bind (Key(KeyA), Hold("left", 1, 1.0))
+bind (Key(KeyC), Hold("coin", 1, 1.0))
+bind (Key(KeyD), Hold("right", 1, 1.0))
+bind (Key(KeyE), Hold("turbo", 1, 1.0))
+bind (Key(KeyQ), Hold("shot", 1, 1.0))
+bind (Key(KeyS), Hold("down", 1, 1.0))
+bind (Key(KeyW), Hold("up", 1, 1.0))
+bind (Key(Period), Hold("rshot", 1, 1.0))
+bind (Key(Slash), Hold("rturbo", 1, 1.0))
+bind (Pad(DPadDown), Hold("down", 0, 1.0))
+bind (Pad(DPadLeft), Hold("left", 0, 1.0))
+bind (Pad(DPadRight), Hold("right", 0, 1.0))
+bind (Pad(DPadUp), Hold("up", 0, 1.0))
+bind (Pad(East), Hold("rshot", 0, 1.0))
+bind (Pad(LeftTrigger), Hold("shot", 0, 1.0))
+bind (Pad(LeftTrigger2), Hold("turbo", 0, 1.0))
+bind (Pad(North), Hold("rturbo", 0, 1.0))
+bind (Pad(RightTrigger), Hold("rshot", 0, 1.0))
+bind (Pad(RightTrigger2), Hold("rturbo", 0, 1.0))
+bind (Pad(Select), Hold("coin", 1, 1.0))
+bind (Pad(South), Hold("turbo", 0, 1.0))
+bind (Pad(Start), Hold("start", 0, 1.0))
+bind (Pad(West), Hold("shot", 0, 1.0))
+bind (Stick(LeftStickX, false), Hold("right", 0, 1.0))
+bind (Stick(LeftStickX, true), Hold("left", 0, 1.0))
+bind (Stick(LeftStickY, false), Hold("up", 0, 1.0))
+bind (Stick(LeftStickY, true), Hold("down", 0, 1.0))
+bind (Stick(RightStickX, false), Hold("rright", 0, 1.0))
+bind (Stick(RightStickX, true), Hold("rleft", 0, 1.0))
+bind (Stick(RightStickY, false), Hold("rup", 0, 1.0))
+bind (Stick(RightStickY, true), Hold("rdown", 0, 1.0))
+
+[magtruck]
+players 2
+keys summary "Arrows, Space"
+button coin keys=["KeyC", "Digit5"] pad=[Select] label="Coin"
+button start keys=["Enter", "Digit1"] pad=[Start] label="Start"
+button start.p2 keys=["Digit2"] pad=[] label="Start (player 2)"
+button service keys=["F1"] pad=[] label="Service"
+button test keys=["F2"] pad=[] label="Test"
+button lever keys=["ArrowUp"] pad=[RightTrigger, LeftStickUp] label="Lever"
+button pedal keys=["Space"] pad=[South] label="Pedal"
+bind (Key(ArrowUp), Hold("lever", 1, 1.0))
+bind (Key(Digit1), Hold("start", 1, 1.0))
+bind (Key(Digit2), Hold("start", 2, 1.0))
+bind (Key(Digit5), Hold("coin", 1, 1.0))
+bind (Key(Enter), Hold("start", 1, 1.0))
+bind (Key(F1), Hold("service", 1, 1.0))
+bind (Key(F2), Hold("test", 1, 1.0))
+bind (Key(KeyC), Hold("coin", 1, 1.0))
+bind (Key(Space), Hold("pedal", 1, 1.0))
+bind (Pad(RightTrigger2), Hold("lever", 0, 1.0))
+bind (Pad(Select), Hold("coin", 1, 1.0))
+bind (Pad(South), Hold("pedal", 0, 1.0))
+bind (Pad(Start), Hold("start", 0, 1.0))
+bind (Stick(LeftStickY, false), Hold("lever", 0, 1.0))
+
+[skichamp]
+players 1
+keys summary "Arrows, Z X Q W"
+button coin keys=["KeyC", "Digit5"] pad=[Select] label="Coin"
+button start keys=["Enter", "Digit1"] pad=[Start] label="Start"
+button service keys=["F1"] pad=[] label="Service"
+button test keys=["F2"] pad=[] label="Test"
+button poleleft keys=["KeyZ"] pad=[LeftTrigger, LeftShoulder] label="Left pole"
+button poleright keys=["KeyX"] pad=[RightTrigger, RightShoulder] label="Right pole"
+button select1 keys=["KeyQ"] pad=[West] label="Select 1"
+button select2 keys=["KeyW"] pad=[North] label="Select 2"
+analog incline axis=LeftStickX neg=["ArrowLeft"] pos=["ArrowRight"] pad_neg=[] pad_pos=[] steering=false label="Incline"
+analog swing axis=LeftStickX neg=["ArrowLeft"] pos=["ArrowRight"] pad_neg=[] pad_pos=[] steering=false label="Swing"
+bind (Key(ArrowLeft), Hold("incline", 1, -1.0))
+bind (Key(ArrowLeft), Hold("swing", 1, -1.0))
+bind (Key(ArrowRight), Hold("incline", 1, 1.0))
+bind (Key(ArrowRight), Hold("swing", 1, 1.0))
+bind (Key(Digit1), Hold("start", 1, 1.0))
+bind (Key(Digit5), Hold("coin", 1, 1.0))
+bind (Key(Enter), Hold("start", 1, 1.0))
+bind (Key(F1), Hold("service", 1, 1.0))
+bind (Key(F2), Hold("test", 1, 1.0))
+bind (Key(KeyC), Hold("coin", 1, 1.0))
+bind (Key(KeyQ), Hold("select1", 1, 1.0))
+bind (Key(KeyW), Hold("select2", 1, 1.0))
+bind (Key(KeyX), Hold("poleright", 1, 1.0))
+bind (Key(KeyZ), Hold("poleleft", 1, 1.0))
+bind (Pad(LeftTrigger), Hold("poleleft", 0, 1.0))
+bind (Pad(LeftTrigger2), Hold("poleleft", 0, 1.0))
+bind (Pad(North), Hold("select2", 0, 1.0))
+bind (Pad(RightTrigger), Hold("poleright", 0, 1.0))
+bind (Pad(RightTrigger2), Hold("poleright", 0, 1.0))
+bind (Pad(Select), Hold("coin", 1, 1.0))
+bind (Pad(Start), Hold("start", 0, 1.0))
+bind (Pad(West), Hold("select1", 0, 1.0))
+bind (Stick(LeftStickX, false), Hold("incline", 0, 1.0))
+bind (Stick(LeftStickX, false), Hold("swing", 0, 1.0))
+
+[bass getbass bassdx]
+players 1
+keys summary "Arrows, Space X Z"
+button coin keys=["KeyC", "Digit5"] pad=[Select] label="Coin"
+button start keys=["Enter", "Digit1"] pad=[Start] label="Start"
+button start.p2 keys=["Digit2"] pad=[] label="Start (player 2)"
+button service keys=["F1"] pad=[] label="Service"
+button test keys=["F2"] pad=[] label="Test"
+button reel keys=["Space"] pad=[RightTrigger] label="Reel"
+button cast keys=["KeyX"] pad=[South] label="Cast"
+button select keys=["KeyZ"] pad=[East] label="Select"
+analog rodx axis=LeftStickX neg=["ArrowLeft"] pos=["ArrowRight"] pad_neg=[] pad_pos=[] steering=false label="Rodx"
+analog rody axis=LeftStickY neg=["ArrowUp"] pos=["ArrowDown"] pad_neg=[] pad_pos=[] steering=false label="Rody"
+analog stickx axis=RightStickX neg=["KeyA"] pos=["KeyD"] pad_neg=[] pad_pos=[] steering=false label="Stickx"
+analog sticky axis=RightStickY neg=["KeyW"] pos=["KeyS"] pad_neg=[] pad_pos=[] steering=false label="Sticky"
+bind (Key(ArrowDown), Hold("rody", 1, 1.0))
+bind (Key(ArrowLeft), Hold("rodx", 1, -1.0))
+bind (Key(ArrowRight), Hold("rodx", 1, 1.0))
+bind (Key(ArrowUp), Hold("rody", 1, -1.0))
+bind (Key(Digit1), Hold("start", 1, 1.0))
+bind (Key(Digit2), Hold("start", 2, 1.0))
+bind (Key(Digit5), Hold("coin", 1, 1.0))
+bind (Key(Enter), Hold("start", 1, 1.0))
+bind (Key(F1), Hold("service", 1, 1.0))
+bind (Key(F2), Hold("test", 1, 1.0))
+bind (Key(KeyA), Hold("stickx", 1, -1.0))
+bind (Key(KeyC), Hold("coin", 1, 1.0))
+bind (Key(KeyD), Hold("stickx", 1, 1.0))
+bind (Key(KeyS), Hold("sticky", 1, 1.0))
+bind (Key(KeyW), Hold("sticky", 1, -1.0))
+bind (Key(KeyX), Hold("cast", 1, 1.0))
+bind (Key(KeyZ), Hold("select", 1, 1.0))
+bind (Key(Space), Hold("reel", 1, 1.0))
+bind (Pad(East), Hold("select", 0, 1.0))
+bind (Pad(RightTrigger2), Hold("reel", 0, 1.0))
+bind (Pad(Select), Hold("coin", 1, 1.0))
+bind (Pad(South), Hold("cast", 0, 1.0))
+bind (Pad(Start), Hold("start", 0, 1.0))
+bind (Stick(LeftStickX, false), Hold("rodx", 0, 1.0))
+bind (Stick(LeftStickY, true), Hold("rody", 0, 1.0))
+bind (Stick(RightStickX, false), Hold("stickx", 0, 1.0))
+bind (Stick(RightStickY, true), Hold("sticky", 0, 1.0))

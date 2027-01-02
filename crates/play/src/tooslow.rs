@@ -28,6 +28,13 @@ pub struct Slow {
     pub limit: f32,
 }
 
+impl Slow {
+    /// What the player is told, on both boards.
+    pub fn said(&self) -> String {
+        format!("{} made frames late ({:.1} ms a frame). It is off.", self.filter.label(), self.ms)
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct Watch {
     filter: gpu::Filter,

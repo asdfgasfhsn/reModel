@@ -1,0 +1,5 @@
+# Harley-Davidson & L.A. Riders, revision B (Model 3, `harleyb`) pokes: NAME|ADDR:VALUE[:b|:w|:l]|note|cheat: label. Its program keeps
+# `harley`'s words 8 bytes on (found by searching for the clock, 2027-01-01). Checked on it with
+# the play-through keys (tools/m3-playthrough.sh harleyb); harley.txt says what each is.
+# Big-endian, as the PowerPC reads them.
+hold-clock|0x20c62c:0x12c0:l|The ride's time left in frames, held at 0x12c0 (80 s, what the play-through's ride starts at). Held at 65 s from frame 3300 the HUD shows 65 at 7900 and the ride goes on, where the plain run is out of time|cheat: Time never runs out

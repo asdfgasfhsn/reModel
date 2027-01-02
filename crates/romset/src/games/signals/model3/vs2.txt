@@ -1,0 +1,7 @@
+# Virtua Striker 2 (Model 3, `vs2`) bezel signals (docs/games/vs2.md, "Bezel signals"), in the
+# format of crates/romset/src/games/signals.rs.
+# Wired: `games::m3_signals_text`, read through the Model 3 board's signal port (`model3::signals`).
+# BYTE ORDER: big-endian, as the PowerPC reads its RAM (`SignalPort::big_endian`).
+gate|0xff4e0:l|ge 1 le 0x1c1f|The match clock (the cheat's hold-clock word) has begun to fall: 0x1c20 from before the kick-off and in attract, 1 a frame down in play, -1 from TIME UP. Evidence (2027-01-02): a 20,000-frame run from power-on with no input, read every 50 frames, read 0 and 0x1c20 only; held by the cheat it reads 0x1c1f in play, so the gate stays open
+game.time_left|0xff4e0:l|0 7200|The match clock in frames, 7,200 (2:00) at the kick-off: the HUD's digits
+# No lamps: the lamps port read 0 throughout.

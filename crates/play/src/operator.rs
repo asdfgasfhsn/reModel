@@ -24,6 +24,17 @@ pub const CONFIRM: Duration = Duration::from_secs(3);
 /// The frames `test` is held when the mode starts (it opens the test menu).
 pub const OPEN_FRAMES: u32 = 5;
 
+/// What the first Select+X says, by the names on the pad in use, on both
+/// boards.
+pub fn again(pad: crate::controls::PadStyle) -> String {
+    use crate::controls::PadStyle;
+    let keys = match pad {
+        PadStyle::Offset => "Select+X",
+        PadStyle::SideBySide => "Share+Square",
+    };
+    format!("{keys} again: operator menu (ends the game in progress)")
+}
+
 /// The operator mode, while it is on.
 #[derive(Clone, Debug)]
 pub struct Mode {
@@ -157,9 +168,75 @@ pub fn waiting(first: Option<Instant>, now: Instant) -> bool {
     first.is_some_and(|t| now.saturating_duration_since(t) <= CONFIRM)
 }
 
+/// Where a board's player is when the operator menu is asked for.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Playing {
+    /// A game runs (not the launcher's preview).
+    pub game: bool,
+    pub network: bool,
+    pub link: bool,
+}
+
+/// Why the operator menu can't be started now, if it can't: both boards'
+/// rule. A network game or link play has no switch of its own to give the
+/// player: one cabinet in its test menu would stall the others. Players
+/// set are no reason: a cabinet has one test and service panel whoever
+/// plays, and [`set_gates`] remaps every pad, whoever's it is.
+pub fn allowed(p: Playing) -> Result<(), &'static str> {
+    if !p.game {
+        return Err("no game is running");
+    }
+    if p.network {
+        return Err("not in a network game");
+    }
+    if p.link {
+        return Err("not in link play");
+    }
+    Ok(())
+}
+
+/// Operator mode's pad remap on (`mode` remaps the pad) or off on every
+/// gate a board has: the player's and each of the hub's pads', so a pad
+/// that comes during the mode is no different.
+pub fn set_gates<'a>(mode: Option<&Mode>, gates: impl IntoIterator<Item = &'a mut crate::pad::Gate>) {
+    let on = mode.is_some_and(Mode::remaps_pad);
+    gates.into_iter().for_each(|g| g.operator = on);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The second press is asked for by the names on the pad in use.
+    #[test]
+    fn select_x_is_asked_for_again_by_the_pads_own_names() {
+        use crate::controls::PadStyle;
+        assert!(again(PadStyle::Offset).starts_with("Select+X again"));
+        assert!(again(PadStyle::SideBySide).starts_with("Share+Square again"));
+    }
+
+    /// One rule on both boards: not without a game, in a network game, in
+    /// link play; players set do not matter.
+    #[test]
+    fn the_operator_menu_is_refused_only_without_a_game_or_linked() {
+        let game = Playing { game: true, ..Default::default() };
+        assert_eq!(allowed(game), Ok(()));
+        assert!(allowed(Playing { link: true, ..game }).is_err());
+        assert!(allowed(Playing { network: true, ..game }).is_err());
+        assert!(allowed(Playing::default()).is_err());
+    }
+
+    /// Every gate is set and cleared, the player's with the hub's.
+    #[test]
+    fn operator_mode_takes_every_gate() {
+        let mut gates: [crate::pad::Gate; 4] = Default::default();
+        let mode = Mode::new("vf3a", true);
+        assert!(mode.remaps_pad());
+        set_gates(Some(&mode), &mut gates);
+        assert!(gates.iter().all(|g| g.operator));
+        set_gates(None, &mut gates);
+        assert!(gates.iter().all(|g| !g.operator));
+    }
 
     #[test]
     fn the_pad_hint_names_the_pads_buttons_and_the_keyboards_its_keys() {

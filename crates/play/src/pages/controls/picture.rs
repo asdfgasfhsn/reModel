@@ -101,7 +101,7 @@ fn pad(v: &View, rows: &[Bind], lit: impl Fn(&Bind) -> bool, listens: bool) -> F
     }
     // A pad aims a gun with either stick.
     let c = v.b.controls();
-    if !c.guns.is_empty() && !c.gun_has_stick(0) {
+    if c.aims_dials() || !c.guns.is_empty() && !c.gun_has_stick(0) {
         for p in [PadButton::LeftStick, PadButton::RightStick] {
             marks.add(Part::Pad(p), "Aim", "", false, true);
         }

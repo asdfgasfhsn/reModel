@@ -22,14 +22,16 @@ mod board;
 pub mod cost;
 pub mod filter;
 mod look;
+pub mod m3;
 mod materials;
 mod photo;
 pub mod pipes;
 mod scale;
-mod screen;
+pub mod screen;
 pub mod stamps;
 mod temporal;
 mod tiles;
+pub mod warm;
 
 pub use board::BoardFrame;
 use board::BoardRef;
@@ -41,7 +43,10 @@ pub use model2::light::{Shading, CREASE_AUTO};
 pub use model2::raster::Relief;
 use model2::raster::{tex_info, Placed, Poly, Sources, TexKeys};
 use model2::video::{Layers2d, View, HEIGHT, WIDTH};
-pub use photo::{catch, GpuFault, Look as PhotoLook, Request as PhotoRequest, Shot as PhotoShot};
+pub use photo::{
+    catch, panic_text, restoring, GpuFault, Look as PhotoLook, Photo as PhotoPasses, Request as PhotoRequest,
+    Shot as PhotoShot,
+};
 #[doc(hidden)]
 pub use screen::filtered_flat;
 use std::collections::HashMap;
@@ -205,7 +210,7 @@ impl Quality {
 
     /// The compose shader's `screen` uniform: black level (0 to 1), gamma,
     /// gain, and 1 when anything is adjusted.
-    fn screen_params(&self) -> [f32; 4] {
+    pub fn screen_params(&self) -> [f32; 4] {
         [
             self.black_level as f32 / 255.0,
             self.gamma as f32 / 100.0,
@@ -599,9 +604,10 @@ pub fn max_anisotropy(adapter: &wgpu::Adapter) -> u8 {
 }
 
 /// Device features to request: the adapter's per-format sample counts
-/// (8x multisampling), where it has them.
+/// (8x multisampling), where it has them, and what the Model 3
+/// picture uses (`m3::features`).
 pub fn features(adapter: &wgpu::Adapter) -> wgpu::Features {
-    adapter.features() & wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES
+    adapter.features() & wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES | m3::features(adapter)
 }
 
 /// `light::shade`'s result for a stream, side channel and options (a
@@ -1078,6 +1084,64 @@ fn raster_source() -> String {
     }
 }
 
+/// Submit `enc` after copying `texture` (`w`x`h`, `bpp` bytes a pixel) out,
+/// and return its pixels, or what went wrong instead of panicking: a
+/// buffer over the device's limit, or one that would not map. Blocks:
+/// native only. (Any board's renderer: Model 2's and Model 3's.)
+pub fn try_read_back(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    mut enc: wgpu::CommandEncoder,
+    texture: &wgpu::Texture,
+    w: u32,
+    h: u32,
+    bpp: u32,
+) -> Result<Vec<u8>, String> {
+    let size = Renderer::readback_bytes(w, h, bpp);
+    let limit = device.limits().max_buffer_size;
+    if size > limit {
+        return Err(format!(
+            "the readback of {w}x{h} needs a {} MB buffer; this GPU allows {} MB",
+            size >> 20,
+            limit >> 20
+        ));
+    }
+    let row = ((w * bpp).div_ceil(256) * 256) as usize;
+    let readback = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("readback"),
+        size,
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    enc.copy_texture_to_buffer(
+        wgpu::TexelCopyTextureInfo {
+            texture,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        wgpu::TexelCopyBufferInfo {
+            buffer: &readback,
+            layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row as u32), rows_per_image: None },
+        },
+        wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+    );
+    queue.submit([enc.finish()]);
+    let slice = readback.slice(..);
+    let mapped = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let m = mapped.clone();
+    slice.map_async(wgpu::MapMode::Read, move |r| *m.lock().unwrap() = Some(r.map_err(|e| e.to_string())));
+    let _ = device.poll(wgpu::PollType::Wait { submission_index: None, timeout: None });
+    match mapped.lock().unwrap().take() {
+        Some(Ok(())) => {}
+        Some(Err(e)) => return Err(format!("the readback buffer did not map: {e}")),
+        None => return Err("the readback buffer did not map".into()),
+    }
+    let data = slice.get_mapped_range().map_err(|e| format!("the readback buffer is not mapped: {e}"))?;
+    let n = (w * bpp) as usize;
+    Ok((0..h as usize).flat_map(|y| data[y * row..y * row + n].to_vec()).collect())
+}
+
 /// Limits to ask for: the portable defaults, with storage buffers (render
 /// RAM is 4+ MB) and textures (window and output size) as large as the
 /// adapter allows.
@@ -1092,6 +1156,29 @@ pub fn limits(adapter: &wgpu::Adapter) -> wgpu::Limits {
         max_buffer_size: a.max_buffer_size,
         ..wgpu::Limits::downlevel_defaults()
     }
+}
+
+/// The GPU for one test at a time. With every test making its own
+/// instance and device, 20 at once deadlocked inside the Vulkan driver
+/// (NVIDIA, 2026-12-14): 2 runs of 3 of this crate's tests hung in
+/// `temporal::tests` at 0% GPU, where 1 or 4 at a time never did. A test's
+/// thread takes the GPU at its first renderer and gives it back when the
+/// test ends (its thread's end; with `--test-threads=1` the one thread
+/// keeps it), so a test may make several.
+#[cfg(test)]
+fn one_test_at_a_time() {
+    use std::cell::RefCell;
+    use std::sync::{Mutex, MutexGuard};
+    static GPU: Mutex<()> = Mutex::new(());
+    thread_local! {
+        static HELD: RefCell<Option<MutexGuard<'static, ()>>> = const { RefCell::new(None) };
+    }
+    HELD.with(|held| {
+        let mut held = held.borrow_mut();
+        if held.is_none() {
+            *held = Some(GPU.lock().unwrap_or_else(|poisoned| poisoned.into_inner()));
+        }
+    });
 }
 
 #[cfg(test)]
@@ -1117,6 +1204,8 @@ impl Renderer {
     /// A headless renderer on the best GPU available (blocks; not for the
     /// web, where adapters arrive asynchronously: use `from_device`).
     pub fn new() -> Result<Self, String> {
+        #[cfg(test)]
+        one_test_at_a_time();
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::HighPerformance,
@@ -3157,63 +3246,17 @@ impl Renderer {
         ((w as u64 * bpp as u64).div_ceil(256) * 256) * h as u64
     }
 
-    /// `read_back_bpp` that says what went wrong instead of panicking: a
-    /// buffer over the device's limit, or one that would not map.
+    /// `read_back_bpp` that says what went wrong instead of panicking
+    /// ([`try_read_back`]).
     fn try_read_back_bpp(
         &self,
-        mut enc: wgpu::CommandEncoder,
+        enc: wgpu::CommandEncoder,
         texture: &wgpu::Texture,
         w: u32,
         h: u32,
         bpp: u32,
     ) -> Result<Vec<u8>, String> {
-        let size = Self::readback_bytes(w, h, bpp);
-        let limit = self.device.limits().max_buffer_size;
-        if size > limit {
-            return Err(format!(
-                "the readback of {w}x{h} needs a {} MB buffer; this GPU allows {} MB",
-                size >> 20,
-                limit >> 20
-            ));
-        }
-        let row = ((w * bpp).div_ceil(256) * 256) as usize;
-        let readback = self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("readback"),
-            size,
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-            mapped_at_creation: false,
-        });
-        enc.copy_texture_to_buffer(
-            wgpu::TexelCopyTextureInfo {
-                texture,
-                mip_level: 0,
-                origin: wgpu::Origin3d::ZERO,
-                aspect: wgpu::TextureAspect::All,
-            },
-            wgpu::TexelCopyBufferInfo {
-                buffer: &readback,
-                layout: wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(row as u32),
-                    rows_per_image: None,
-                },
-            },
-            wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
-        );
-        self.queue.submit([enc.finish()]);
-        let slice = readback.slice(..);
-        let mapped = std::sync::Arc::new(std::sync::Mutex::new(None));
-        let m = mapped.clone();
-        slice.map_async(wgpu::MapMode::Read, move |r| *m.lock().unwrap() = Some(r.map_err(|e| e.to_string())));
-        let _ = self.device.poll(wgpu::PollType::Wait { submission_index: None, timeout: None });
-        match mapped.lock().unwrap().take() {
-            Some(Ok(())) => {}
-            Some(Err(e)) => return Err(format!("the readback buffer did not map: {e}")),
-            None => return Err("the readback buffer did not map".into()),
-        }
-        let data = slice.get_mapped_range().map_err(|e| format!("the readback buffer is not mapped: {e}"))?;
-        let n = (w * bpp) as usize;
-        Ok((0..h as usize).flat_map(|y| data[y * row..y * row + n].to_vec()).collect())
+        try_read_back(&self.device, &self.queue, enc, texture, w, h, bpp)
     }
 
     /// [`Self::read_texture`] that returns what went wrong, for a caller

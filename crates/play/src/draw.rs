@@ -48,6 +48,9 @@ pub struct Core {
     /// first, which `renderer` and `frame` draw, each on the same device
     /// (`Core::ensure_views`).
     pub views: Vec<ViewCore>,
+    /// The work that keeps the GPU from its power saving (`gpu::warm`), and
+    /// how much of it a game frame gets; `None` where there is none to do.
+    pub warm: Option<(gpu::warm::Warm, u32)>,
 }
 
 /// One more machine's picture in link play.
@@ -505,6 +508,38 @@ pub struct OverlayPaint {
     pub clear: bool,
 }
 
+/// Lay egui out (`ui`) for a `size` pixel target at `ppp` pixels a point
+/// and tessellate it, to paint with [`paint_overlay`] or [`paint_egui`]
+/// (`clear`: over nothing): the paint, what `ui` returned, and when egui
+/// asks to be run again (zero for at once; long for never).
+#[allow(clippy::too_many_arguments)]
+pub fn lay_out<T: Default>(
+    ctx: &egui::Context,
+    state: &mut egui_winit::State,
+    window: &winit::window::Window,
+    clear: bool,
+    size: [u32; 2],
+    ppp: f32,
+    stage: bool,
+    mut ui: impl FnMut(&egui::Context) -> T,
+) -> (OverlayPaint, T, Duration) {
+    let mut raw = state.take_egui_input(window);
+    raw.viewports.entry(egui::ViewportId::ROOT).or_default().native_pixels_per_point = Some(ppp);
+    let points = egui::vec2(size[0] as f32, size[1] as f32) / ppp;
+    raw.screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, points));
+    // (`stage`: the launcher's shape, kept between 4:3 and 2.4 in the
+    // middle of a taller or wider window: `stage`.)
+    raw.safe_area_insets = Some(if stage { crate::stage::insets(points) } else { Default::default() });
+    let mut result = T::default();
+    crate::theme::sync(ctx, if stage { crate::stage::of(points).height() } else { points.y });
+    let out = ctx.run_ui(raw, |ui_root| result = ui(ui_root.ctx()));
+    let repaint = out.viewport_output.get(&egui::ViewportId::ROOT).map_or(Duration::MAX, |v| v.repaint_delay);
+    state.handle_platform_output(window, out.platform_output);
+    let jobs = ctx.tessellate(out.shapes, out.pixels_per_point);
+    let screen = egui_wgpu::ScreenDescriptor { size_in_pixels: size, pixels_per_point: out.pixels_per_point };
+    (OverlayPaint { jobs, textures: out.textures_delta, screen, clear }, result, repaint)
+}
+
 /// A paint dropped unpainted (a job still queued when the player exits)
 /// would trip egui's "Dropped TexturesDelta" panic in debug builds; the
 /// renderer is going away with it, so the deltas are cleared on purpose.
@@ -519,24 +554,34 @@ impl Drop for OverlayPaint {
 /// once, so a dropped one would leave a later update to a texture that
 /// was never made (egui-wgpu panics: "not been allocated yet").
 pub fn apply_overlay_textures(core: &mut Core, o: &OverlayPaint) {
-    set_overlay_textures(core, o);
-    for id in &o.textures.free {
-        core.egui.free_texture(id);
-    }
-}
-
-fn set_overlay_textures(core: &mut Core, o: &OverlayPaint) {
-    let (device, queue) = (core.renderer.device(), core.renderer.queue());
-    for (id, deltas) in &o.textures.set {
-        for delta in deltas {
-            core.egui.update_texture(device, queue, *id, delta);
-        }
-    }
+    apply_egui_textures(core.renderer.device(), core.renderer.queue(), &mut core.egui, o);
 }
 
 /// Paint `o` over `target` and submit.
 pub fn paint_overlay(core: &mut Core, o: &OverlayPaint, target: &wgpu::TextureView) {
     paint_overlay_after(core, o, target, None);
+}
+
+/// [`apply_overlay_textures`] with any device and egui renderer (the
+/// Model 3 player's).
+pub fn apply_egui_textures(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    egui: &mut egui_wgpu::Renderer,
+    o: &OverlayPaint,
+) {
+    set_egui_textures(device, queue, egui, o);
+    for id in &o.textures.free {
+        egui.free_texture(id);
+    }
+}
+
+fn set_egui_textures(device: &wgpu::Device, queue: &wgpu::Queue, egui: &mut egui_wgpu::Renderer, o: &OverlayPaint) {
+    for (id, deltas) in &o.textures.set {
+        for delta in deltas {
+            egui.update_texture(device, queue, *id, delta);
+        }
+    }
 }
 
 /// [`paint_overlay`], with the surround pass for `surround` (its job and the
@@ -548,13 +593,41 @@ pub fn paint_overlay_after(
     target: &wgpu::TextureView,
     surround: Option<(&crate::surround_gpu::Job, &wgpu::Texture)>,
 ) {
-    set_overlay_textures(core, o);
-    let (device, queue) = (core.renderer.device(), core.renderer.queue());
+    let Core { renderer, egui, surround: pass, .. } = core;
+    let (device, queue) = (renderer.device(), renderer.queue());
+    paint_egui_after(device, queue, egui, o, target, |enc| {
+        if let Some((job, texture)) = surround {
+            pass.encode(device, queue, enc, texture, job);
+        }
+    });
+}
+
+/// [`paint_overlay`] with any device and egui renderer (the Model 3
+/// player's).
+pub fn paint_egui(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    egui: &mut egui_wgpu::Renderer,
+    o: &OverlayPaint,
+    target: &wgpu::TextureView,
+) {
+    paint_egui_after(device, queue, egui, o, target, |_| {});
+}
+
+/// [`paint_egui`], with `first` encoding its own work into the same command
+/// buffer before the overlay.
+fn paint_egui_after(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    egui: &mut egui_wgpu::Renderer,
+    o: &OverlayPaint,
+    target: &wgpu::TextureView,
+    first: impl FnOnce(&mut wgpu::CommandEncoder),
+) {
+    set_egui_textures(device, queue, egui, o);
     let mut enc = device.create_command_encoder(&Default::default());
-    if let Some((job, texture)) = surround {
-        core.surround.encode(device, queue, &mut enc, texture, job);
-    }
-    let extra = core.egui.update_buffers(device, queue, &mut enc, &o.jobs, &o.screen);
+    first(&mut enc);
+    let extra = egui.update_buffers(device, queue, &mut enc, &o.jobs, &o.screen);
     {
         let load = if o.clear { wgpu::LoadOp::Clear(wgpu::Color::BLACK) } else { wgpu::LoadOp::Load };
         let mut pass = enc
@@ -569,11 +642,11 @@ pub fn paint_overlay_after(
                 ..Default::default()
             })
             .forget_lifetime();
-        core.egui.render(&mut pass, &o.jobs, &o.screen);
+        egui.render(&mut pass, &o.jobs, &o.screen);
     }
     queue.submit(extra.into_iter().chain([enc.finish()]));
     for id in &o.textures.free {
-        core.egui.free_texture(id);
+        egui.free_texture(id);
     }
 }
 
@@ -598,6 +671,9 @@ pub struct Job {
     /// Take the GPU's time for this frame (`--perf-log`, or the performance
     /// overlay on): the timer's extra submissions are skipped otherwise.
     pub time_gpu: bool,
+    /// The game ran a frame for this draw, in play: keep the GPU awake
+    /// (`Core::warm`).
+    pub warm: bool,
 }
 
 /// What a [`Job`] did.
@@ -702,15 +778,8 @@ pub fn run(core: &mut Core, job: Job, started: &dyn Fn()) -> Report {
         core.surround.idle();
     }
     let draw = t.elapsed();
-    let gpu = match &mut core.gpu_timer {
-        // Still collects the frames in flight when timing has been turned off.
-        Some(t) if time_gpu => {
-            t.end();
-            t.collect()
-        }
-        Some(t) => t.collect_idle(),
-        None => Vec::new(),
-    };
+    // Still collects the frames in flight when timing has been turned off.
+    let gpu = core.gpu_timer.as_mut().map_or_else(Vec::new, |t| t.finish(time_gpu));
     core.log_perf(draw, &gpu);
     let hash = job.hash.then(|| {
         let (w, h) = (frame.texture.width(), frame.texture.height());
@@ -721,6 +790,9 @@ pub fn run(core: &mut Core, job: Job, started: &dyn Fn()) -> Report {
     core.renderer.queue().present(frame);
     crate::gpustart::presented();
     spans::end(spans::Kind::Present, span);
+    if let Some((warm, times)) = core.warm.as_ref().filter(|_| job.warm) {
+        warm.work(core.renderer.device(), core.renderer.queue(), *times);
+    }
     // A frame's filter is every view's (link play's have renderers of their
     // own, with times of their own).
     let mut filter_ms = core.renderer.take_filter_times();

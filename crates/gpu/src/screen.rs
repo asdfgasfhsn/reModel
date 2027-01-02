@@ -30,7 +30,7 @@ const PARAMS: usize = 80;
 
 /// The game's pixel grid in the picture (`model2::video::View`).
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Grid {
+pub struct Grid {
     /// Output pixels to a game pixel.
     pub sx: f32,
     pub sy: f32,
@@ -138,7 +138,7 @@ impl Pipelines {
     }
 }
 
-pub(crate) struct Screen {
+pub struct Screen {
     /// Draw over what `target` holds instead of clearing it first (a
     /// picture in part of a shared target).
     pub keep: bool,

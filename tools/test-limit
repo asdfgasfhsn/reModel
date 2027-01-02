@@ -1,0 +1,62 @@
+#!/usr/bin/env python3
+"""Run one test binary with a time limit: cargo's runner for `make test`
+and `make check-changed` (docs/usage.md).
+
+  tools/test-limit SECS PROGRAM [ARGS..]
+
+A GPU test once deadlocked inside the Vulkan driver at 0% CPU and held
+the test lock for 85 minutes, so every other build on the machine waited
+behind it (2026-12-14). Past SECS, the binary and everything it started
+are stopped (TERM, then KILL 10 s later), with a line naming the binary,
+and the exit code is 124. SECS 0: no limit.
+"""
+import os
+import signal
+import subprocess
+import sys
+
+
+def stop(proc):
+    if not hasattr(os, "killpg"):  # Windows: no process groups to signal
+        proc.kill()
+        return
+    for sig, wait in ((signal.SIGTERM, 10), (signal.SIGKILL, 10)):
+        try:
+            os.killpg(proc.pid, sig)
+        except ProcessLookupError:
+            return
+        try:
+            proc.wait(wait)
+            return
+        except subprocess.TimeoutExpired:
+            pass
+
+
+def main():
+    if len(sys.argv) < 3 or not sys.argv[1].isdigit():
+        sys.exit("usage: tools/test-limit SECS PROGRAM [ARGS..]")
+    secs = int(sys.argv[1])
+    cmd = sys.argv[2:]
+    proc = subprocess.Popen(cmd, start_new_session=True)
+
+    def forward(sig, _frame):
+        stop(proc)
+        sys.exit(128 + sig)
+
+    signal.signal(signal.SIGINT, forward)
+    signal.signal(signal.SIGTERM, forward)
+    try:
+        sys.exit(proc.wait(secs or None))
+    except subprocess.TimeoutExpired:
+        name = os.path.basename(cmd[0])
+        print(
+            f"\n*** test-limit: {name} still running after {secs} s, stopped "
+            f"(a stuck test, or a GPU driver hang; TEST_LIMIT=SECS, 0 for none) ***",
+            file=sys.stderr,
+            flush=True,
+        )
+        stop(proc)
+        sys.exit(124)
+
+
+main()

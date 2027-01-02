@@ -11,8 +11,35 @@
 //! page, docs/play.md), and LABEL is what the page calls it. The note may
 //! itself hold `|`; only a last field that starts with `cheat:` is the
 //! label, and it is not part of the note.
+//!
+//! Model 3 sets have tables of their own (`games/pokes/model3/SET.txt`,
+//! [`crate::games::m3_pokes`]), the same lines over the board's RAM, whose
+//! values are big-endian as its PowerPC reads them: `0x1000:0x0e10:w` is
+//! the halfword 0x0e10 as the program loads it.
 
 use crate::Game;
+use std::sync::Arc;
+
+/// One of the player's cheats held on: `value` (`width` bytes) written at
+/// `addr` before every frame (Model 2's `Model2Bus::apply_holds`, Model 3's
+/// `Bus::apply_holds`). `name` is the poke table's, which a save made with
+/// it on records.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Hold {
+    pub name: String,
+    pub addr: u32,
+    pub value: u32,
+    pub width: usize,
+}
+
+/// The holds a set of cheats (by the poke table's names) makes, in the
+/// table's order; a name the table does not have is ignored.
+pub fn holds(defs: &[Poke], names: &[String]) -> Arc<[Hold]> {
+    defs.iter()
+        .filter(|p| names.contains(&p.name))
+        .map(|p| Hold { name: p.name.clone(), addr: p.addr, value: p.value, width: p.width })
+        .collect()
+}
 
 /// One line of a poke table.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -131,6 +158,18 @@ pub fn cheats(game: &Game) -> Vec<Poke> {
     table(game).into_iter().filter(|p| p.cheat.is_some()).collect()
 }
 
+/// Model 3 set `set`'s poke table ([`crate::games::m3_pokes`]); empty for
+/// a set with none (or a table that does not parse: a test keeps them
+/// parsing).
+pub fn m3_table(set: &str) -> Vec<Poke> {
+    parse(crate::games::m3_pokes(set)).unwrap_or_default()
+}
+
+/// Model 3 set `set`'s cheats: its table's labelled lines, in order.
+pub fn m3_cheats(set: &str) -> Vec<Poke> {
+    m3_table(set).into_iter().filter(|p| p.cheat.is_some()).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -184,5 +223,50 @@ mod tests {
         }
         let top = cheats(crate::games::find("topskatr").unwrap());
         assert_eq!(top.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["hold-clock"]);
+    }
+
+    /// Every Model 3 set's table parses, a cheat has a label, and a set
+    /// with none (or another program of a title that has one) has none.
+    #[test]
+    fn every_model3_table_parses_and_a_version_of_its_own_program_has_none() {
+        for e in crate::games::model3::SETS {
+            let t = parse(crate::games::m3_pokes(e.id)).unwrap_or_else(|err| panic!("{} {err}", e.id));
+            for p in &t {
+                assert!(p.cheat.as_deref().is_none_or(|l| !l.is_empty()), "{} {}", e.id, p.name);
+            }
+        }
+        let names = |set: &str| m3_cheats(set).iter().map(|p| p.name.clone()).collect::<Vec<_>>();
+        assert_eq!(names("srally2"), ["hold-clock", "first-place"]);
+        assert_eq!(names("lemans24"), ["hold-clock"], "position-first is a research poke");
+        assert_eq!(names("harley"), ["hold-clock"]);
+        assert_eq!(names("harleyb"), ["hold-clock"], "its own words");
+        for same in ["vf3", "vf3c", "vf3d"] {
+            assert_eq!(names(same), names("vf3a"), "{same}");
+        }
+        assert_eq!(names("vs2"), ["hold-clock", "p1-goals", "no-goals-against"]);
+        assert_eq!(names("vs299a"), ["hold-clock", "no-goals-against"], "its own words");
+        assert_eq!(names("fvipers2"), ["hold-clock", "p1-health"]);
+        assert_eq!(names("fvipers2o"), names("fvipers2"));
+        for sw in ["swtrilgy", "swtrilgya", "swtrilgyp"] {
+            assert_eq!(names(sw), ["hold-shield"], "{sw}");
+        }
+        for gun in ["lostwsga", "lostwsgo"] {
+            assert_eq!(names(gun), ["p1-lives", "p2-lives", "p1-ammo", "p2-ammo"], "{gun}");
+        }
+        assert_eq!(names("oceanhuna"), ["p1-life", "p2-life"], "checked on its own program");
+        assert_eq!(names("oceanhun"), names("oceanhuna"));
+        assert_eq!(names("skichamp"), ["hold-clock"]);
+        for other in ["srally2x", "srally2p", "harleya", "vf3tb", "vs215", "vs299b", "nothing"] {
+            assert!(m3_cheats(other).is_empty(), "{other}");
+        }
+    }
+
+    #[test]
+    fn holds_follow_the_table_s_order_and_ignore_names_it_lacks() {
+        let t = parse("a|0x10:1|n|cheat: A\nb|0x20:0x0e10:w|n|cheat: B\n").unwrap();
+        let h = holds(&t, &["b".to_string(), "a".to_string(), "gone".to_string()]);
+        assert_eq!(h.iter().map(|h| h.name.as_str()).collect::<Vec<_>>(), ["a", "b"]);
+        assert_eq!((h[1].addr, h[1].value, h[1].width), (0x20, 0x0e10, 2));
+        assert!(holds(&t, &[]).is_empty());
     }
 }

@@ -1,17 +1,22 @@
 [workspace]
 resolver = "2"
-members = ["crates/i960", "crates/romset", "crates/analyze", "crates/model2", "crates/mb86235", "crates/mb86234", "crates/adsp2106x","crates/m68k", "crates/sound", "crates/mpeg", "crates/dsb", "crates/png", "crates/bezel", "crates/gpu", "crates/web", "crates/play", "crates/state", "crates/version", "crates/z80", "crates/recomp", "crates/jit", "crates/linknet", "crates/cli"]
+members = ["crates/i960", "crates/ppc", "crates/romset", "crates/analyze", "crates/model2", "crates/model3", "crates/motion", "crates/hud", "crates/eeprom", "crates/mb86235", "crates/mb86234", "crates/adsp2106x","crates/m68k", "crates/sound", "crates/mpeg", "crates/dsb", "crates/png", "crates/bezel", "crates/gpu", "crates/web", "crates/play", "crates/state", "crates/version", "crates/z80", "crates/recomp", "crates/jit", "crates/linknet", "crates/cli"]
 
 [workspace.package]
 edition = "2021"
-version = "0.31.2"
+version = "0.33.3-rc3"
 license = "MIT"
 
 [workspace.dependencies]
 i960 = { path = "crates/i960" }
+ppc = { path = "crates/ppc" }
 remodel-romset = { path = "crates/romset" }
 remodel-analyze = { path = "crates/analyze" }
 remodel-model2 = { path = "crates/model2" }
+remodel-model3 = { path = "crates/model3" }
+remodel-motion = { path = "crates/motion" }
+remodel-hud = { path = "crates/hud" }
+remodel-eeprom = { path = "crates/eeprom" }
 mb86235 = { path = "crates/mb86235" }
 mb86234 = { path = "crates/mb86234" }
 adsp2106x = { path = "crates/adsp2106x" }
@@ -30,6 +35,8 @@ remodel-z80 = { path = "crates/z80" }
 remodel-recomp = { path = "crates/recomp" }
 remodel-jit = { path = "crates/jit" }
 remodel-linknet = { path = "crates/linknet" }
+# Finding a block of bytes in memory fast (the block device's answers).
+memchr = "2.8"
 
 # gilrs-core 0.6.8 (the newest release) takes a Linux pad to have force
 # feedback only if it lists the square, triangle, sine and gain effects, though
@@ -64,6 +71,12 @@ opt-level = 2
 [profile.test.package.remodel-model2]
 opt-level = 2
 [profile.test.package.remodel-gpu]
+opt-level = 2
+# Model 3's boot test runs 115 million instructions of vf3a on the
+# interpreter: 2 s optimised.
+[profile.test.package.ppc]
+opt-level = 2
+[profile.test.package.remodel-model3]
 opt-level = 2
 # The link simulator (crates/linknet/tests/sim): hours of simulated sessions, 16 s
 # unoptimised, about 1 s optimised.

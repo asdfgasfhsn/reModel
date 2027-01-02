@@ -69,6 +69,7 @@ pub enum Section {
     /// Settings' Picture; a game's "Picture and sound".
     #[default]
     Picture,
+    /// Settings' Display; a game's "Speed".
     Display,
     Controls,
     Sound,
@@ -83,8 +84,8 @@ impl Section {
         [Section::Picture, Section::Display, Section::Controls, Section::Sound, Section::System];
 
     /// Game settings' chapters.
-    pub const GAME: [Section; 5] =
-        [Section::Cabinet, Section::Picture, Section::Controls, Section::Cheats, Section::Players];
+    pub const GAME: [Section; 6] =
+        [Section::Cabinet, Section::Picture, Section::Display, Section::Controls, Section::Cheats, Section::Players];
 
     /// The pages here: Settings' five, or the game's chapters that have
     /// something in them.
@@ -107,6 +108,7 @@ impl Section {
             Section::Cabinet => "Cabinet",
             Section::Picture if game => "Picture and sound",
             Section::Picture => "Picture",
+            Section::Display if game => "Speed",
             Section::Display => "Display",
             Section::Controls => "Controls",
             Section::Sound => "Sound",
@@ -157,7 +159,7 @@ impl Cx<'_> {
 
     /// The game shown, and whether it can be played linked.
     fn can_link(&self) -> bool {
-        self.view.game.is_none_or(|g| crate::link::play_for(g.id).is_some())
+        self.view.entry().is_none_or(|e| crate::link::play_for(e.id).is_some())
     }
 
     /// A game is running, and it is not a link game.
@@ -208,6 +210,8 @@ struct Target<'a, 'p> {
     /// The style's stash, for choosing Custom again.
     picture: &'a mut PictureState,
     game: Option<&'static romset::Game>,
+    /// Whose the style's stash is ([`menu::View::style_owner`]).
+    owner: &'static str,
     /// Leave for one of the menu's own pages; Back there returns here.
     goto: Option<menu::Page>,
     /// Open Picture's Fine tuning.
@@ -542,6 +546,22 @@ impl ViewTap {
         }
         nav.filter(|n| *n != Nav::View)
     }
+
+    /// What the pad's `event` asks of the menu, by `pad`: on the settings
+    /// screen (`on_pages`) View is Undo. Both boards' players ask it here.
+    pub fn nav(
+        &mut self,
+        pad: &mut crate::pad::PadNav,
+        event: crate::pad::Event,
+        now: std::time::Instant,
+        on_pages: bool,
+    ) -> Option<Nav> {
+        let nav = pad.event(event, now);
+        match on_pages {
+            true => self.take(event, nav),
+            false => nav,
+        }
+    }
 }
 
 /// The settings screen and where the player is in it.
@@ -802,6 +822,12 @@ impl Pages {
     /// A slider is being dragged: what it changes is not to be saved yet.
     pub fn dragging(&self) -> bool {
         self.kit.dragging()
+    }
+
+    /// Controls holds back `values` of `keys` for a slider being dragged.
+    #[cfg(test)]
+    pub fn hold_back(&mut self, keys: Vec<&'static str>, values: GameSettings) {
+        self.held = Some(Held { keys, values });
     }
 
     #[cfg(test)]
@@ -1199,13 +1225,17 @@ impl Pages {
             let wheel = controls::force_paused(&self.wheel);
             let keys = self.kit.source() == Source::Keys;
             let facts = esc::Facts { waiting: self.waiting, pictures, stopped, wheel, keys };
-            let side = esc::build(&cx, panel, &facts, &mut out);
+            let mut side = esc::build(&cx, panel, &facts, &mut out);
+            for block in &mut side.blocks {
+                block.retain(|e| is_offered(&view.offers, e));
+            }
             let slot = self.slot.map(|n| esc::slot_list(n, view.saves.get(n as usize).and_then(Option::as_ref)).0);
             let over = if self.quitting { Some(esc::quit_list()) } else { slot };
             return (Screen { layout: Layout::Side(side), over }, out.wired);
         }
         match self.section {
             Section::Picture => picture::build(&cx, &mut out),
+            Section::Display if cx.game() => speed::pace(&cx, &mut out),
             Section::Display => speed::build(&cx, &mut out),
             // (Its page is its own: `Pages::show`.)
             Section::Controls => {}
@@ -1234,7 +1264,13 @@ impl Pages {
                 }
             }
         }
-        let Out { page, wired } = out;
+        let Out { mut page, wired } = out;
+        if view.offers != menu::Offers::ALL {
+            for g in &mut page.groups {
+                g.entries.retain(|e| is_offered(&view.offers, e));
+            }
+            page.groups.retain(|g| !g.entries.is_empty());
+        }
         let cab = self.cab_ask.map(|_| {
             let sentence = match view.playing {
                 Some(_) => "This setting only works from a fresh start, so your place is lost. Your save slots stay.",
@@ -1301,7 +1337,8 @@ impl Pages {
             None => self.kit.clear_picture(LIVE),
         }
         if self.panel == Some(Panel::Slots) {
-            self.thumbs.sync(ctx, view.game.map_or("", |g| g.id), view.saves);
+            // (A Model 3 set's are by its name: it has no Model 2 game.)
+            self.thumbs.sync(ctx, view.game.map_or(view.playing.unwrap_or(""), |g| g.id), view.saves);
             for n in 0..crate::menu::SLOTS {
                 let picture = esc::SLOT_PICTURE + u64::from(n);
                 match self.thumbs.get(n) {
@@ -1317,7 +1354,7 @@ impl Pages {
             controls::lend(&h.values, settings);
         }
         let close = self.on_style();
-        self.mixed = picture.stash.contains_key(view.game.map_or("", |g| g.id));
+        self.mixed = picture.stash.contains_key(view.style_owner());
         let (mut built, wired) = self.build(settings, prefs, view);
         // The foot says why the focused slot can't be loaded.
         if let Some(why) = self.cannot_load(&built, view) {
@@ -1347,6 +1384,7 @@ impl Pages {
                         b,
                         settings: $settings,
                         game: title(view),
+                        lever_sight: view.entry().is_some_and(|e| romset::games::model3::lever_sight(e.id).is_some()),
                         running: view.playing.is_some(),
                         players_set: view.players_set,
                         pad: view.pad,
@@ -1401,7 +1439,7 @@ impl Pages {
             screen.over = Some(Over::List(find.list()));
         }
         if self.filters {
-            screen.over = Some(Over::List(picture::filter_list(settings.shader, view.game)));
+            screen.over = Some(Over::List(picture::filter_list(settings.shader, view)));
         }
         let mut drawn = figure.map(|f| {
             // (The art is loaded once.)
@@ -1753,6 +1791,7 @@ impl Pages {
             actions,
             picture,
             game,
+            owner: view.style_owner(),
             goto: None,
             fine: false,
             sight: false,
@@ -2028,6 +2067,37 @@ impl Pages {
     }
 }
 
+/// Whether the player offers row `id` (`menu::Offers`): the Model 3
+/// player leaves out what its board or renderer has not.
+pub(crate) fn offered(o: &menu::Offers, id: &str) -> bool {
+    match id {
+        "slots" => o.slots,
+        "photo" => o.photo,
+        "reset" => o.reset,
+        "operator" => o.operator,
+        "games" => o.games,
+        "report" => o.report,
+        "preset" => o.styles,
+        "hud_edges" => o.hud,
+        "frame" | "lighting" | "edge_glow" | "bezel_wide" | "bezel_fill" => o.bezel,
+        "run_ahead" => o.latency,
+        "smooth" => o.smooth,
+        "factory" => o.more,
+        // The Model 2 renderer's and geometrizer's.
+        "temporal" | "shading" | "depth" | "stipple" | "crease" | "shading_fine" | "shading_balance" | "pack"
+        | "link_pack" | "tex_filter" | "materials" | "materials_relief" | "geo" | "catalogue" => !o.model3,
+        _ => true,
+    }
+}
+
+/// An entry that is no row, or a row the player offers.
+fn is_offered(o: &menu::Offers, e: &Entry) -> bool {
+    match e {
+        Entry::Row(r) => offered(o, &r.id),
+        _ => true,
+    }
+}
+
 /// A link game keeps what it started with, and hides those rows: the first
 /// row of a section that lost some says so.
 fn note_link(section: Section, page: &mut Page, view: &View) {
@@ -2061,7 +2131,8 @@ fn dress(section: Section, page: &mut Page, view: &View, waiting: Option<u32>) {
 
 /// One game's settings stand in a sheet with its poster and title.
 fn sheet(section: Section, page: &mut Page, view: &View, art: Option<poster::Tile>, waits: bool) {
-    let Some(game) = view.game.filter(|_| view.system.is_none()) else { return };
+    // (Either board's set: a Model 3 set's sheet is the same, `View::entry`.)
+    let Some(game) = view.entry().filter(|_| view.system.is_none()) else { return };
     let controls = section == Section::Controls;
     // A sheet is short: its rows stand together, and only the sound is set
     // off with a title.
@@ -2090,8 +2161,11 @@ fn sheet(section: Section, page: &mut Page, view: &View, art: Option<poster::Til
     let name = title(view).unwrap_or(game.title);
     page.sheet = Some(Box::new(crate::kit::spec::Sheet {
         title: name.into(),
-        facts: format!("Game settings · {} · {} · only this game", game.board.name(), game.year),
-        accent: crate::titled::accent(game),
+        facts: match game.year {
+            Some(year) => format!("Game settings · {} · {year} · only this game", game.board_name()),
+            None => format!("Game settings · {} · only this game", game.board_name()),
+        },
+        accent: crate::titled::accent(&game),
         poster: art.unwrap_or_else(|| poster::Tile { art: None, title: Some(name.into()), note: String::new() }),
         note,
         banner: banner.into(),
@@ -2100,22 +2174,25 @@ fn sheet(section: Section, page: &mut Page, view: &View, art: Option<poster::Til
 
 /// What a game's settings say of where their values come from.
 fn sheet_note(section: Section, view: &View, waits: bool) -> String {
-    let Some(game) = view.game else { return String::new() };
-    let controls = section == Section::Controls;
+    // (Either board's set has a Cabinet page.)
     let cabinet = section == Section::Cabinet;
+    let Some(entry) = view.entry().filter(|_| !cabinet && view.system.is_none()) else {
+        return match () {
+            _ if !cabinet || view.entry().is_none() => String::new(),
+            _ if waits => "The changes are used when the game starts again.".into(),
+            _ if sight::applies(view) => {
+                "The cabinet's own settings, used from its next start. The crosshair changes at once.".into()
+            }
+            _ => "The cabinet's own settings, used from its next start. Nothing here comes from Settings.".into(),
+        };
+    };
+    let controls = section == Section::Controls;
     let own = view.inherit.map_or(0, |i| {
         let style = KEYS.iter().position(|k| *k == "preset").is_some_and(|p| i.own[p]);
         KEYS.iter().zip(i.own).filter(|(k, own)| *own && !(style && PRESET_KEYS.contains(*k))).count()
     });
     match own {
-        _ if cabinet && waits => "The changes are used when the game starts again.".into(),
-        _ if controls => controls::kind_line(romset::Bindings::defaults(&game.controls).kind()),
-        _ if cabinet && sight::applies(view) => {
-            "The cabinet's own settings, used from its next start. The crosshair changes at once.".into()
-        }
-        _ if cabinet => {
-            "The cabinet's own settings, used from its next start. Nothing here comes from Settings.".into()
-        }
+        _ if controls => controls::kind_line(romset::Bindings::defaults(entry.controls()).kind()),
         0 => "Everything here follows Settings.".into(),
         1 => "1 setting is this game's own. The rest follow Settings.".into(),
         n => format!("{n} settings are this game's own. The rest follow Settings."),
@@ -2124,5 +2201,6 @@ fn sheet_note(section: Section, view: &View, waits: bool) -> String {
 
 /// The game the settings are for.
 fn title<'a>(view: &View<'a>) -> Option<&'a str> {
-    view.playing.or(view.game.map(|g| g.title)).filter(|_| view.system.is_none())
+    // (A Model 3 set's Game settings are named by its entry: `View::set`.)
+    view.title().filter(|_| view.system.is_none())
 }

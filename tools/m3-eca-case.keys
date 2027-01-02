@@ -1,0 +1,27 @@
+# `eca`'s first case driven to the hospital (tools/m3-eca-case.sh): the
+# play-through's coin and starts, then the wheel (dial0), gas (dial1) and
+# brake (dial2) frame by frame. To frame 7060 steered by hand from
+# pictures; from there each 60 frames the wheel that left the ambulance
+# nearest the hospital 60 frames on (the game's own distance word),
+# 2026-12-30. Lines starting with # are left out; the rest are joined.
+3000:coin1*4,3300:start1*4,3600:start1*4,3900:start1*4,4200:start1*4,4500:start1*4,4800:start1*4,4251:dial0=80,
+4251:dial1=c0,5001:dial0=80,5001:dial1=c0,5180:dial0=a8,5301:dial0=60,5301:dial1=c0,5451:dial0=98,5451:dial1=c0,
+5500:dial0=80,5530:dial0=48,5530:dial1=80,5530:dial2=c0,5560:dial2=40,5560:dial1=c0,5610:dial0=80,5651:dial0=a8,
+5651:dial1=c0,5690:dial0=80,5791:dial0=6c,5791:dial1=c0,5830:dial0=80,5885:dial0=58,5960:dial0=80,6051:dial0=74,
+6051:dial1=c0,6080:dial0=80,6251:dial0=80,6251:dial1=c0,6451:dial0=50,6451:dial1=c0,6520:dial0=80,6545:dial0=44,
+6595:dial0=90,6620:dial0=80,6801:dial0=a8,6801:dial1=c0,6835:dial0=78,6850:dial0=80,7001:dial0=80,7001:dial1=c0,
+7061:dial0=b8,7061:dial1=c0,7061:dial2=40,7121:dial0=a0,7121:dial1=c0,7121:dial2=40,7181:dial0=80,7181:dial1=c0,
+7181:dial2=40,7241:dial0=90,7241:dial1=c0,7241:dial2=40,7301:dial0=70,7301:dial1=c0,7301:dial2=40,7361:dial0=80,
+7361:dial1=c0,7361:dial2=40,7421:dial0=80,7421:dial1=c0,7421:dial2=40,7481:dial0=80,7481:dial1=c0,7481:dial2=40,
+7541:dial0=b8,7541:dial1=c0,7541:dial2=40,7601:dial0=90,7601:dial1=c0,7601:dial2=40,7661:dial0=b8,7661:dial1=c0,
+7661:dial2=40,7721:dial0=48,7721:dial1=c0,7721:dial2=40,7781:dial0=b8,7781:dial1=c0,7781:dial2=40,7841:dial0=48,
+7841:dial1=c0,7841:dial2=40,7901:dial0=b8,7901:dial1=c0,7901:dial2=40,7961:dial0=60,7961:dial1=c0,7961:dial2=40,
+8021:dial0=48,8021:dial1=c0,8021:dial2=40,8081:dial0=80,8081:dial1=c0,8081:dial2=40,8141:dial0=48,8141:dial1=c0,
+8141:dial2=40,8201:dial0=48,8201:dial1=c0,8201:dial2=40,8261:dial0=a0,8261:dial1=c0,8261:dial2=40,8321:dial0=80,
+8321:dial1=c0,8321:dial2=40,8381:dial0=b8,8381:dial1=c0,8381:dial2=40,8441:dial0=90,8441:dial1=c0,8441:dial2=40,
+8501:dial0=80,8501:dial1=c0,8501:dial2=40,8561:dial0=70,8561:dial1=c0,8561:dial2=40,8621:dial0=a0,8621:dial1=c0,
+8621:dial2=40,8681:dial0=70,8681:dial1=c0,8681:dial2=40,8741:dial0=70,8741:dial1=c0,8741:dial2=40,8801:dial0=90,
+8801:dial1=c0,8801:dial2=40,8861:dial0=a0,8861:dial1=c0,8861:dial2=40,8921:dial0=b8,8921:dial1=c0,8921:dial2=40,
+8981:dial0=80,8981:dial1=c0,8981:dial2=40,9041:dial0=80,9041:dial1=c0,9041:dial2=40,9101:dial0=80,9101:dial1=c0,
+9101:dial2=40,9161:dial0=90,9161:dial1=c0,9161:dial2=40,9221:dial0=80,9221:dial1=c0,9221:dial2=40,9281:dial0=80,
+9281:dial1=c0,9281:dial2=40,9341:dial0=48,9341:dial1=c0,9341:dial2=40

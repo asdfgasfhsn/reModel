@@ -1,7 +1,7 @@
 # Force feedback on a steering wheel
 
 reModel can push the wheel of Indianapolis 500 the way its cabinet did, and has
-[previews](#previews-of-other-games) of five other driving games. This page is for players:
+[previews](#previews-of-other-games) of eleven other driving games. This page is for players:
 what you should feel, how strong it is, how to stop it and what to do when something is
 wrong. Setting the wheel up as a controller is in [wheels.md](wheels.md); how it all works
 inside is in [force-feedback.md](force-feedback.md).
@@ -57,6 +57,11 @@ nothing pulls the wrong way or swings. By calculation the pull becomes clearer f
 Sega Touring Car Championship, Daytona USA, Sega Rally Championship, Super GT 24h and OverRev have
 wheel force as previews. One player has tried all five on a real wheel and says they feel
 much like Indianapolis 500. How strong each should be is still a guess.
+
+Six Model 3 games have it too: Scud Race, Daytona USA 2, Le Mans 24, Sega Rally 2, Dirt Devils and Emergency Call
+Ambulance. **No real wheel has played any of these.** Sega Rally 2 and Emergency Call Ambulance send their own force, road
+shake and all. Scud Race, Daytona USA 2 and Dirt Devils should pull to the middle, harder with speed in the first two, and
+push at walls and cars. Le Mans 24's should be faint. Link play has none.
 
 Each is off until you turn it on: **Settings > Controls > Wheel force > Previews**, once Wheel force
 itself is on. Strength and the stop key are the same for every game. For a game's first try:

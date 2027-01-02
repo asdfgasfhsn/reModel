@@ -22,6 +22,8 @@ make lock-status      # who holds the build, test, render and emulate locks and 
 make windows          # list reModel player windows (Hyprland): workspace, hidden or shown, age, GPU memory
 make windows-close    # close the player windows on hidden (special) workspaces; ALL=1 the visible ones too
 make hidden-play SECS=30 GAME=vf2   # agents: run the player unseen for a fixed time and wait for it to end
+make hidden-play SECS=30 GAME=vf3a M3=1 PLAY_ARGS="--smooth on"   # the same with a Model 3 set (remodel-play --model3 SET); GAME=vf3a without M3=1 starts it as --game does, with the launcher behind it; JIT=0 for either; PLAY_ARGS is the player's one command line for both boards (remodel-play --help; docs/play.md, "The command line")
+make m3-leak-check SET=vf3a   # agents: a Model 3 set started from the launcher and ended 16 times in one hidden window, and the memory each session added (docs/play.md, "The launcher", Model 3 sets)
 make perf-check       # unattended performance check of this machine, 7 to 8 minutes, one file to send back ("Performance check" below); AGAINST=PLAYER compares two builds
 make frame-cost GAME=daytona   # what each frame of a scripted run costs with no window, and the worst of them (docs/play.md, "What a frame costs")
 make ff-trace GAME=srallyc FF_OPTS="from=2400 source=1"   # what a game sends its drive board, a CSV line a frame beside the inputs and named RAM values (docs/force-feedback.md, section 7)
@@ -39,13 +41,14 @@ make bezel-sidecar RECIPE=topskatr-park  # write its sidecar on the game's real 
 make bezel-sheet RECIPE=topskatr-park    # draw it in the player on a headless sway at 1440x1080, 1920x1080 and 2560x1080, idle and in play, into an HTML sheet in out/scratch/bezel-sheet/ (DIR= for a folder of frames)
 make bezel-art-test   # the frame tools' tests (recipes, sidecars, backends on canned JSON, a cut); part of make check
 remodel games         # the titles, then each variant (the other releases of a title: `--game topskatrj`, `make play GAME=srallycb`; a variant id works wherever a set id does; docs/variants.md)
-make test             # unit tests only; make lint (clippy, warnings are errors); make fmt / make fmt-check
+make test             # unit tests only (each test binary stopped after TEST_LIMIT=900 s: a stuck GPU test fails instead of holding the lock); make lint (clippy, warnings are errors); make fmt / make fmt-check
 make pace-sim         # the browser's audio rate control on synthetic frame timings (docs/web.md)
 make clean            # remove build output and everything in out/ (scratch included)
 make clean-stale      # delete old crate builds Cargo leaves in target/ (unused 2 days; CLEAN_DAYS=, DRY_RUN=1); current builds kept
 make m68k-tests       # 68000 core vs the SingleStepTests suite (fetches ~200 MB, 1.1 GB unpacked, into out/)
 make z80-test         # Z80 core vs the zexdoc/zexall exercisers in out/z80-tests (docs/hw/z80.md)
 make sharc-test       # ADSP-21062 (SHARC) tests, plus the 2B programs if captured (docs/hw/adsp2106x.md)
+make m3-test          # PowerPC 603e core and Model 3 board model tests (docs/hw/model3.md); the golden save state and kept files must still load (REMODEL_BLESS=1 make m3-test remakes this build's formats, for a deliberate change)
 
 # With ROM sets in ./rom, as MAME keeps them (rom/topskatr.zip or rom/topskatr.7z, or unpacked in rom/topskatr/):
 make games            # the games with manifests
@@ -69,6 +72,15 @@ make copro-disasm         # disassemble the geometry program the last `run` capt
 make tgp-disasm GAME=srallyc   # Model 2A: the TGP (MB86234) program the last `run` captured -> out/srallyc/tgp.lst
 make tgp-check GAME=srallyc    # its functions on the MB86234 interpreter with random arguments, against their maths
 make sharc-disasm FILE=out/overrevb/sharc-geo.bin   # Model 2B: an ADSP-21062 program image -> FILE.lst
+make m3-boot SET=vf3a M3_STEPS=1000000000   # Model 3 board model: run a set in rom/model3/ (SET.zip or SET.7z, as a Model 2 set) from reset and report where it is, its page tables, the scene it sends the 3D hardware and what it touched outside the known map; M3_ARGS="--screen out/scratch/vf3a.png" draws that scene with its textures and the 2D layers, "--list-times 50" times making its polygon list, "--list-each 0" every picture's (the lister's time a picture, its tail and the lists' hash), "--gpu FILE --gpu-scale 3 --styles aa=4,bloom=50,look" the picture on the GPU with the player's picture styles (docs/hw/model3.md; docs/play.md, "Picture styles")
+make m3-boot SET=scud M3_STEPS=6000000000 M3_ARGS="--ppc-jit --ff-log out/scratch/scud.ff"   # Model 3: write each byte the game sends its drive board (0xF004_0010), a line each: the frame, the port and the byte, from the tap the player's rumble reads (docs/force-feedback.md, "Model 3"); with --keys a race can be driven
+make m3-sound SET=vf3a M3_ARGS="--sent-log out/scratch/vf3a.tx --wav out/scratch/vf3a.wav"   # Model 3: replay the sound commands a m3-boot run sent (its --sent-log FILE) into the sound board model, and the music board's of a set that has one, and write a WAV
+make m3-manifest   # Model 3: write the list of each set's chips (name, size, the CRC-32 its zip records, the zip it is in) that a set is checked against when it opens, crates/romset/src/games/model3_files.rs, from the zips in rom/ (docs/hw/model3.md, "The sets and their chips")
+make m3-boot SET=vf3a M3_STEPS=6200000000 M3_ARGS="--ppc-jit"   # Model 3: the same run with the PowerPC program translated to machine code (docs/jit.md, "The PowerPC"): the same state hash, sooner; "--ppc-jit-check" runs each block again on the interpreter
+make m3-boot SET=vf3a M3_STEPS=200000000 M3_ARGS="--ppc-jit --save-at 100000000 --save-state out/scratch/vf3a.save"   # Model 3: write the machine's save state after 100 million instructions' time (or at the end, without --save-at), the run going on; "--load-state FILE" starts a run from one, and the two runs end in the same state hash (docs/hw/model3.md, "Save states")
+make m3-boot SET=scud M3_STEPS=8000000000 M3_ARGS="--ppc-jit --net-board --screen out/scratch/scud.png"   # Model 3: run with the network board present (off unless asked): one node on its own, answering as up, so a linked set set to MASTER or SLAVE passes its network check alone; "--net-ring COUNT,NODE" makes the scud library's status report COUNT nodes and this one NODE (the board on); the report ends with the commands it answered and its status; a save state of it is format 4 and loads only with the board on (docs/model3-link.md, section 5)
+make m3-playthrough SET=daytona2   # Model 3: a first-release candidate (vf3a, vs2, scud, srally2, srally2x, daytona2, lemans24, harley) or an experimental title (lostwsga, fvipers2, spikeout, swtrilgy, oceanhun, lamachin, dirtdvls, eca, ecau, ecaj, ecap, von2, magtruck, skichamp, bass) played by a blind script from a coin to its end screens and back to attract, with a picture every EVERY= triggers and the sound commands in out/scratch/playthrough/SET/ (for m3-sound --sent-log); tools/m3-playthrough.sh, each game's page, "Play-through"
+make m3-play SET=scudj PARENTS=scud   # Model 3: a set in a window of its own (picture on the GPU, live sound, keys, mouse and gamepads), as far as the board model goes; what its cabinet keeps is in out/model3/SET/SET.kept (M3_KEPT; delete it, or use the menu's Factory settings, for a new cabinet; an older out/model3/SET.kept moves there), and a linked racer is set to stand alone the first time; F5 and F9 quick save and load the machine and its sound boards (out/model3/SET/saves/quick.save; leaving keeps where it was in resume.save, and M3_ARGS="--load-state FILE" starts from a state; docs/hw/model3.md, "Save states"; M3_ARGS takes remodel-play's options, one command line for both boards, and JIT=0 runs without the JIT); Esc (the pad's Guide) opens the player's menu: quick save and load, the Picture page (the picture styles: edge smoothing, glow, the CRT and Comic looks, brightness, gamma, black level), the aspect, resolution and sound levels, remapping the controls and the steering and pedals tuning (F6 compares the steering feel with Direct; F8 saves a photo of the picture; M3_ARGS="--aa 4 --bloom 50 --look on --crt 60" and the like for a run), kept under out/model3/SET/ (docs/play.md, "The Model 3 player's menu"); the launcher (`make play`) lists the Model 3 sets too and starts this player for one (docs/play.md, "Model 3 sets"); M3_ARGS=--stats prints a line a second of where the time goes (docs/hw/model3.md, "A window to play in"); F7 (or M3_ARGS="--overlay compact|full" for a run) shows the performance overlay, as remodel-play's (docs/play.md, "Performance overlay") The picture is as wide as the window, 4:3 to 32:9 (M3_ARGS="--aspect 4:3" keeps the board's own; docs/hw/model3.md, "Wider pictures")
 make mpeg-dump ADDR=0x11000 SECONDS=10   # decode MPEG ROM frames directly -> out/topskatr/mpeg-ADDR.wav
 make mpeg-test            # MPEG decoder test against the MPEG ROMs in rom/
                           # coin up, start, and play into a race
@@ -101,6 +113,9 @@ make jit-translate        # the whole i960 program translated by the JIT ahead o
 make jit-warm             # warm the JITs' hot-block list without playing: a headless coin-start run writes out/topskatr/jit/hot.txt (addresses only), translated at the next boot (JIT_CACHE=DIR, JIT_WARM_STEPS)
 make jit-hitch JIT_HITCH_OPTS="--geo native"   # frame-time hitches of the bench session: interpreter, JIT inline (--jit-sync), JIT cold and warm (docs/jit.md, Pre-flight)
 ./target/release/remodel --game srallyc --jit --jit-cache out/srallyc/jit --input coin-start run 600000000   # a run on the JITs with the hot-block list in out/srallyc/jit/hot.txt: its blocks translated at boot, the ones it translates added at the end (`jit list` line)
+REMODEL_PPC_JIT_BG=1 ./target/release/remodel --jit-cache out/swtrilgy/jit m3-boot swtrilgy --ppc-jit --steps 9444000000 --frame-times 8   # a Model 3 set on the PowerPC JIT with its hot-block list, translating on the workers as the player does: the frames over 8 ms of the board model's time, with the JIT's part (docs/hw/model3.md, "Performance")
+make m3-eca-case   # Model 3 `eca`'s first case driven from a coin to the hospital by a fixed script (the route's wheel found by running it, the hold-health cheat held): the distance to the hospital, 0 on arrival, and pictures of the arrival in out/scratch/m3-eca-case/ (tools/m3-eca-case.sh; docs/games/eca.md, "Play-through")
+make m3-hitch SET=swtrilgy   # a Model 3 set's long frames in a first session (no hot-block list) and a later one, each without and with the JIT's scout, the play-through's script held to 60 frames a second (FRAMES=3400, RUNS=3; docs/jit.md, "The scout"); m3-boot's --pace and --scout by hand
 ./target/release/remodel --game topskatr --jit --jit-sync --input coin-start run 600000000   # the JIT translating on the thread that needs it, as before the workers (frame times: the hitches it caused)
 make state-check          # save state round trip: saved at frame 2000 and resumed must match an uninterrupted run (state hash and audio)
 make state-roundtrip      # save state round trips for several sets (topskatr, daytona, srallyc, lastbrnx) saved at frames 700, 1900 and 3300: each must end on the uninterrupted run's state hash
@@ -126,7 +141,7 @@ make sky-check            # the sky panorama of Daytona (every version and cours
 make release-tag VERSION=0.8.0   # cut a release (below, "Versions and releases"); DRY_RUN=1 checks without tagging
 make geo-check GAME=sgt24h   # native geometrizer beside the chip (2B SHARC, 2C TGP) on a coin-start run, raster streams compared each frame, both timed
 make geo-fuzz GAME=sgt24h    # random display lists through the chip's program and the native geometrizer, compared (FUZZ_FRAMES, FUZZ_SEED)
-make play                 # the launcher: pick a game (live attract previews, settings, Continue), then play; on the JITs (JIT=0: without them)
+make play                 # the launcher: pick a game (live attract previews, settings, Continue), then play; on the JITs (JIT=0: without them); a Model 3 set plays in the same window, as a Model 2 game does (docs/play.md, "Model 3 sets")
 make play GAME=hotd       # straight into a game (Esc or pad Guide or Start+Select menu, F5/F9 quick save/load, F6 steering feel, F7 overlay, F8 photo mode, F11 fullscreen; docs/play.md, "Keys")
 make play GAME=srallyc PLAYERS=2   # link play: 2 to 4 linked machines of the game on one split screen, one controller each (keyboard P1, gamepads join with a button press; --players N, the launcher's Link play button; docs/play.md, "Link play")
 make play GAME=srallyc PLAYERS=3 PLAY_ARGS="--input coin-start --input2 coin-start --input3 coin-start"   # a scripted run of the link-play seats: --input is every seat's script unless --input2, --input3 or --input4 give that seat its own (docs/play.md, "Link play")
@@ -140,6 +155,8 @@ make joy-dump              # print every raw event of the connected controllers 
 make joy-replay DUMP=FILE GAME=daytona  # play with a joy-dump's controllers as if they were connected (docs/play.md, "Wheels, pedals and other devices")
 make gun-dump              # a full-screen window that asks for a few shots with each light gun and writes what every mouse-like device sends to gun-dump.txt (GUN_SECS=, default 180; docs/play.md, "Controller check")
 make stick-log             # play Daytona with a log of the gamepad's sticks (out/stick-log.csv), and a summary of how noisy each is at rest on quitting (docs/play.md, "Measuring a pad")
+make pad-test              # a virtual pad steers and brakes in a Model 2 and a Model 3 racer, unseen: their stick logs must show it (docs/play.md, "Checking a pad reaches the game")
+make named-device-test     # a virtual wheel set up once (devices.txt, kind-driving.txt) steers and works both pedals and a button in a Model 2 and a Model 3 racer, unseen (docs/play.md, "Checking a wheel reaches the game")
 make steer-feel            # the steering feel table: synthetic stick traces through Direct, Smooth and Arcade on Daytona's wheel (docs/play.md, "Steering feel")
 make play PLAY_ARGS=--smooth   # with in-between frames on a display over 60 Hz (a frame more latency)
 make play GAME=sgt24h PLAY_ARGS="--run-ahead 3"   # show the game 3 frames ahead: less input lag, 4x the emulation
@@ -151,6 +168,18 @@ make play PLAY_ARGS="--gpu-backend vulkan"   # pick the graphics API (dx12, vulk
 make input-lag            # each game's own input lag: frames from a control to the picture changing
 make run-ahead-check      # run-ahead keeps the real state hash and shows the plain run's later frames
 make run-ahead-profile GAME=srallyc RUN_AHEAD_FRAMES=1   # host time per shown frame: real frame, copy, frames ahead
+make m3-smooth SET=vf3a                 # Model 3 smooth motion (vf3a, srally2, daytona2; SET= one): each picture's in-between as the player makes it, how many placings came from the same node, the costs and a check that what moved lies between its two ends (m3-boot --between 0.5; --between-shots DIR writes some as PNGs)
+make m3-link-run SET=scud KEPT0=master.kept KEPT1=slave.kept FRAMES=4600 SHOTS=3500,3800   # Model 3 link play, experimental: two machines of SET, each with a network board, joined by the link hub Model 2's link play uses, in lockstep, the blocks and the leaver's rule from the set's link play entry (KEYS, KEYS0, KEYS1, DELAY, NODES; LINK_OPTS="--at F --watch ADDR,r13+OFF:b --shots-wide 186 --gpu-hud edges --save-kept DIR --leave NODE:F --ghost freeze|mirror|down --ghost-keep A:B --save-at F FILE --load FILE"; docs/model3-link.md, step 3, has the menu keys that set a cabinet MASTER or SLAVE, steps 4 and 5 the leaver and the saves)
+make hidden-play SECS=300 M3=1 GAME=scud PLAY_ARGS="--players 2"   # Model 3 link play in the player: N cabinets of a linked set on one screen (--game SET --host PORT / --join HOST:PORT for a network game, through the launcher's lobby); docs/model3-link.md, step 6
+make m3-link-test   # Model 3 link play's checks on two scud machines: a race of two saved mid-race and loaded ends on the same hashes (D 1 and 12), and a player leaving mid-race; four of scud, two to four of lemans24 and dirtdvls, and a race of two of each of scuda, scudplus, scudplusa and dayto2pe, in step; about 4 and a half minutes, needs the ROMs
+make m3-alone-test  # a new cabinet of a linked racer (SETS="scud daytona2") comes up stand-alone from remodel-play --model3 SET with no --kept: set alone, kept in the data folder, LINK ID SINGLE; headless sway, about 10 s a set, needs the ROMs
+make m3-link-net SET=scud KEPT=master.kept NET="--host 47890 --nodes 2 --delay 3"   # Model 3 link play over the network, experimental, headless: one machine of SET here (NET="--join HOST:PORT" on the others), its network board's blocks over UDP in lockstep by link-net's session; KEYS, FRAMES; LINK_OPTS="--dials 80,00,00 --leave-at F --hash-every K --realtime --loss PCT --jitter MS --latency MS --dup PCT --faults SPEC"; prints this node's state hash as m3-link-run does (docs/model3-link.md, "Network, headless")
+make m3-link-net-test   # Model 3 network link play over loopback, two processes each of scud, daytona2, srally2, harley, spikeout, lemans24 and dirtdvls (SETS= picks some), then 3 and 4 (NODES=): each node's state hash equals m3-link-run's; for scud also under 5% loss with jitter, and a player leaving mid-race leaves the other on m3-link-run --leave's hash; about a minute and a half, needs the ROMs
+make m3-run-ahead RUN_AHEAD_FRAMES=1   # Model 3 run-ahead (vf3a, srally2; SET= one): the frames shown are a plain run's that many on; the game's frame, the copy, the frames ahead, the memory (remodel m3-run-ahead SET --lag c0: a switch's input lag); CHEATS=NAME,.. holds the set's cheats
+make m3-ram-search SET=srally2 RAM_ARGS="--at 4400,4460,4520 --rule dec=60,dec=60 --width l"   # Model 3: find a RAM variable by comparing the RAM at frames of a run (the set's play-through keys, or KEYS=; KEPT=, PARENTS=), ram-search's rules, big-endian values (docs/cheats-model3.md)
+make m3-ram-show SET=srally2 RAM_ARGS="--at 7000,8600 0x22cf88:l --poke hold-clock@0- --shots 7600 --shot-dir $PWD/out/scratch/held"   # Model 3: values at frames, with a poke held over frames as a cheat holds it and the pictures as frames start (--save-state FILE --save-at F); make m3-ram-values lists or reads the set's named values, make m3-ram-pokes its pokes and cheats (remodel m3-ram SET search|show|trace|values|pokes|run)
+make m3-rumble-trace SET=eca AT=1,12000   # Model 3: play a set's RAM and drive board bytes over a run (KEYS=, default its play-through's) through the rumble, and list each bump and how long the motors run (docs/force-feedback.md)
+make m3-wheel-trace SET=srally2 AT=1,9000   # Model 3: the same race through wheel force and a made-up wheel: how much force, and which way
 make play GAME=topskatr PLAY_ARGS=--perf-log   # slow redraws (what the JITs did) and late ones (where the time went: surface, drawing, event loop, emulation, geometrizer), summaries on leaving the game (docs/play.md, Slowdowns); every 300 draws where a draw's CPU time went and what the renderer holds on the GPU (docs/play.md, "The renderer's time and memory"); every line is stamped with the seconds since start (`[  123.4s]`)
 make record GAME=topskatr   # play and record it (START=resume|quick|slotN starts from Continue, the quick save or a slot; the state and any state you load are kept beside it as NAME.start.save, NAME.loadN.save) to out/topskatr/recordings/GAME-YYYYMMDD-HHMMSS.rmrec (RECORD_NAME=, HASH_EVERY=N; --record NAME in the player): the input bytes each frame ran with and a state hash every 600 frames, NAME.perf.log beside it, your EEPROM as NAME.eeprom; player events (menu, settings, window, saves, cheats) as `e` lines; not with run-ahead or link play; your own play, never committed (docs/replay.md)
 make replay RECORDING=out/topskatr/recordings/NAME.rmrec   # replay it headless with the same inputs and check every state hash: frames, final hash, speed, ok or diverged (exit 1, naming the frames it went wrong in)
@@ -277,7 +306,8 @@ were fast-forwarded through (`docs/idle-skip.md`). Skipping is exact, so
 `--no-idle-skip` (an option of every `remodel` command, and of
 `remodel-play`), which runs every pass of those loops, gives the same
 hash, more slowly: `./target/release/remodel --game srallyc --no-idle-skip
---input coin-start run 600000000`.
+--input coin-start run 600000000`. `m3-boot` skips its games' waits the
+same way and prints its own state hash and `idle skip` line.
 
 The hash covers all RAM and the last rasteriser stream. A change
 meant only to make things faster must leave it unchanged. The hash depends on
@@ -341,6 +371,13 @@ game when files with every chip's SHA-1 are anywhere in the folder.
 - A manifest chip without a SHA-1 is taken by name only.
 - Zips over 128 MB (an emulator's download bundling whole sets) are not
   searched.
+- A Model 3 set is found by name only (`SET.zip` or `SET.7z` in the folder
+  or its `model3/`), and its chips by size and CRC-32 (its list has no
+  SHA-1): in its own zip and those it borrows from, then in the zips of the
+  other sets of its title, so a zip named for another version of the game
+  works as it is (another dump's `vf3.zip` holding `vf3d`'s program,
+  its `scud.zip` holding `scuda`'s; docs/hw/model3.md, "Other dumps
+  of the sets").
 - Hashes are cached, so a start does not decompress the folder again: in
   `$XDG_CACHE_HOME/remodel/rom-sha1.tsv` (`~/.cache/remodel/` by default),
   keyed by path, size and modification time (and a zip member's CRC-32).

@@ -1,0 +1,10 @@
+# Fighting Vipers 2 (Model 3) named values: NAME|ADDR:b|w|l[:signed|:float]|note
+# Big-endian, as the PowerPC reads them (docs/cheats-model3.md). Frames are
+# counted from power-on with the play-through script (tools/m3-playthrough.sh).
+# fvipers2o has the same addresses.
+phase|0x58fd99:b|What the game is doing: 3 and 5 the coin and select screens, 8 a round's intro, 0xA ready, 0xC the fight, 0xD and 0xE the K.O., 0x10 the replay, 0x12 YOU LOSE, 0x13 CONTINUE (and between some rounds); in attract 0xB and 0xA, never 0xC.
+round-clock|0x581404:l|The round's time left in frames (60 a second): 0x780 (1,920) from a round's intro, 0x5cc at frame 2600 of the play-through script; stops at a K.O. The poke table's hold-clock holds it.
+p1-health|0x700566:w|Player 1's health: 0xd2 (210) as a round starts, 0 at a K.O.; 0x2000 in the attract mode's fights. The poke table's p1-health holds it.
+p2-health|0x707566:w|Player 2's health, as player 1's (0x7000 on).
+p1-wins|0x581454:b|Player 1's rounds won in this match.
+p2-wins|0x581455:b|Player 2's rounds won in this match.

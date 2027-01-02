@@ -57,6 +57,18 @@ pub fn chain(game: &'static Game) -> Vec<Scope> {
     out
 }
 
+/// The scopes set `id` is in, most specific first, whichever board it is
+/// for: a Model 2 game's or variant's [`chain`], or a Model 3 set's (its
+/// cabinet kind, then its board family: its revision is not given yet,
+/// `BoardFamily`). None for a set the catalogue does not know.
+pub fn chain_of(id: &str) -> Option<Vec<Scope>> {
+    let e = crate::catalogue::find(id)?;
+    if let Some(g) = e.game {
+        return Some(chain(g));
+    }
+    Some(vec![Scope::Game(e.id), Scope::Cabinet(e.cabinet), Scope::BoardFamily(e.family()), Scope::Default])
+}
+
 /// [`chain`] as names, most specific first
 /// (`["daytona", "kind-driving", "board-model2-original", "board-model2", "default"]`).
 pub fn chain_names(game: &'static Game) -> Vec<String> {
@@ -91,6 +103,25 @@ impl GameKey {
             board_family: game.board.family().slug(),
             board_revision: game.board.slug(),
         }
+    }
+
+    /// The key of set `id`, whichever board it is for: a Model 2 game's or
+    /// variant's [`GameKey::of`], or a Model 3 set's from its catalogue entry
+    /// (its title as the parent of a version, its cabinet kind, its board
+    /// family `model3`, no revision: the same scopes as [`chain_of`]). None
+    /// for a set the catalogue does not know.
+    pub fn of_set(id: &str) -> Option<GameKey> {
+        let e = crate::catalogue::find(id)?;
+        if let Some(g) = e.game {
+            return Some(GameKey::of(g));
+        }
+        Some(GameKey {
+            id: e.id,
+            parent: e.parent,
+            cabinet: e.cabinet.slug(),
+            board_family: e.family().slug(),
+            board_revision: None,
+        })
     }
 
     /// The scope names, most specific first (the same order as [`chain_names`]).
@@ -130,6 +161,27 @@ mod tests {
         let n = chain_names(v);
         assert_eq!(n[0], "overrevb");
         assert_eq!(n[1], "kind-driving");
+    }
+
+    #[test]
+    fn a_model3_set_has_its_kind_and_family() {
+        let n = |id| chain_of(id).unwrap().into_iter().map(Scope::name).collect::<Vec<_>>();
+        assert_eq!(n("scud"), ["scud", "kind-driving", "board-model3", "default"]);
+        assert_eq!(n("vf3"), ["vf3", "kind-stick-and-buttons", "board-model3", "default"]);
+        assert_eq!(n("daytona"), chain_names(games::find("daytona").unwrap()));
+        assert_eq!(chain_of("nosuchset"), None);
+    }
+
+    #[test]
+    fn a_model3_sets_key_names_its_chain() {
+        let k = GameKey::of_set("scuda").unwrap();
+        assert_eq!((k.id, k.parent, k.cabinet, k.board_family), ("scuda", Some("scud"), "driving", "model3"));
+        for id in ["scud", "vf3", "harley", "dayto2pe"] {
+            let by_chain: Vec<String> = chain_of(id).unwrap().into_iter().map(Scope::name).collect();
+            assert_eq!(GameKey::of_set(id).unwrap().chain_names(), by_chain, "{id}");
+        }
+        assert_eq!(GameKey::of_set("daytona"), Some(GameKey::of(games::find("daytona").unwrap())));
+        assert_eq!(GameKey::of_set("nosuchset"), None);
     }
 
     #[test]

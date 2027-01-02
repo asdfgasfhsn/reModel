@@ -26,6 +26,11 @@ const FILTER_H: f32 = 43.0;
 /// Above the Wall's tiles and below them.
 const WALL_AIR: f32 = 12.0;
 const LINE_H: f32 = 44.0;
+/// The Filter panel, its inset and its rows.
+const PANEL_W: f32 = 340.0;
+const PANEL_PAD: f32 = 26.0;
+const PANEL_ROW: f32 = 42.0;
+const TICK: f32 = 16.0;
 /// What the chosen tile's edge takes beside it, print's corner marks too.
 const TILE_EDGE: f32 = 20.0;
 /// What a heading's soft shade takes beside it.
@@ -96,6 +101,19 @@ pub struct Wall {
     pub first_row: usize,
     /// The chosen tile's picture is on its way here: its place stands empty.
     pub away: bool,
+    /// The boards to filter by (none: no Filter button).
+    pub boards: Vec<Board>,
+    /// The Filter panel is open, on this one of them.
+    pub panel: Option<usize>,
+}
+
+/// A line of the Filter panel: a board, how many games the filter above has
+/// on it, and whether it is ticked.
+#[derive(Clone, Debug)]
+pub struct Board {
+    pub name: String,
+    pub games: usize,
+    pub on: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -108,6 +126,12 @@ pub enum Event {
     /// The button of [`Front::toast`].
     ToastButton,
     Filter(usize),
+    /// The Filter button: its panel opens or closes.
+    FilterPanel,
+    /// A line of the panel, and what the button says is ticked (a click
+    /// takes it all off).
+    Board(usize),
+    NoBoards,
     /// A tile clicked, and the chosen one clicked.
     Tile(usize),
     Play(usize),
@@ -441,6 +465,89 @@ fn notches(cx: &mut Cx, ui: &Ui, along: fn(egui::Vec2) -> f32) -> i32 {
     whole as i32
 }
 
+/// The Filter button at the right of the filters' row, `room` for it, with
+/// what is ticked before it.
+fn filter_button(cx: &mut Cx, ui: &mut Ui, w: &Wall, room: (f32, f32), band: Rect, out: &mut Vec<Event>) {
+    let (s, y) = (cx.s, band.center().y);
+    let cap = match cx.st.source {
+        Source::Pad => Cap::Key("View"),
+        Source::Keys => Cap::Key("F"),
+    };
+    let on: Vec<&Board> = w.boards.iter().filter(|b| b.on).collect();
+    let mut pen = Pen::new(ui, s, cx.log);
+    let base = pen.centre_baseline(y, grid::TEXT);
+    let l = look(grid::TEXT, Face::Semi, pal().text);
+    let (word, cap_w) = (pen.width("Filter", l), pen.cap_width(&cap));
+    let from = room.1 - word - 8.0 * s - cap_w;
+    pen.text("Filter", l, At::Left, room.1 - word, base, None, Role::Value, band);
+    // (A narrow window leaves the key out before the word.)
+    if from >= room.0 {
+        pen.cap(&cap, from, y, band);
+    }
+    let all = Rect::from_x_y_ranges(from.max(room.0)..=room.1, band.y_range());
+    if click(ui, "filter-button", all).clicked() {
+        out.push(Event::FilterPanel);
+    }
+    let said = match on[..] {
+        [] => return,
+        [one] => one.name.clone(),
+        _ => format!("{} boards", on.len()),
+    };
+    let dim = look(grid::TEXT, Face::Regular, pal().text_dim);
+    let (name, cross) = (pen.width(&said, l), pen.width("×", dim));
+    let r = Rect::from_center_size(
+        pos2(from - 14.0 * s - (name + cross + 32.0 * s) / 2.0, y),
+        vec2(name + cross + 32.0 * s, 28.0 * s),
+    );
+    if r.left() < room.0 {
+        return;
+    }
+    pen.outline(r, grid::SMALL, 1.0, pen::white(102));
+    pen.text(&said, l, At::Left, r.left() + 11.0 * s, base, None, Role::Value, band);
+    pen.text("×", dim, At::Left, r.right() - 11.0 * s - cross, base, None, Role::Other, band);
+    if click(ui, "filter-off", r).clicked() {
+        out.push(Event::NoBoards);
+    }
+}
+
+/// The Filter panel in `r`, on line `at`.
+fn filter_panel(cx: &mut Cx, ui: &mut Ui, w: &Wall, at: usize, r: Rect, out: &mut Vec<Event>) {
+    let s = cx.s;
+    let mut pen = Pen::new(ui, s, cx.log);
+    // (Its ground goes on to the window's edge.)
+    let ground = crate::stage::ground(ui.painter());
+    ground.rect_filled(r.with_max_x(ui.ctx().viewport_rect().right()), 0.0, pal().panel);
+    pen.p.vline(r.left(), r.y_range(), egui::Stroke::new(1.0, pal().panel_edge));
+    let (left, right) = (r.left() + PANEL_PAD * s, r.right() - PANEL_PAD * s);
+    let title = look(24.0, Face::heading(), pal().text);
+    pen.text("Board", title, At::Left, left, r.top() + 44.0 * s, Some(right - left), Role::Other, r);
+    let top = r.top() + 62.0 * s;
+    // As many as fit, round the one it is on.
+    let fits = (((r.bottom() - top) / (PANEL_ROW * s)) as usize).max(1);
+    let first = (at + 1).saturating_sub(fits);
+    for (i, b) in w.boards.iter().enumerate().skip(first).take(fits) {
+        let y = top + (i - first) as f32 * PANEL_ROW * s;
+        let row = Rect::from_min_max(pos2(left - 10.0 * s, y), pos2(right + 10.0 * s, y + (PANEL_ROW - 3.0) * s));
+        if i == at {
+            pen.focus(row, 4.0, true);
+        }
+        let (mid, tick) = (row.center().y, TICK * s);
+        let base = pen.centre_baseline(mid, grid::TEXT);
+        let tick = Rect::from_min_size(pos2(left, mid - tick / 2.0), vec2(tick, tick));
+        pen.outline(tick, 2.0, 1.5, pal().text_2);
+        if b.on {
+            pen.fill(tick.shrink(4.0 * s), 1.0, pal().text);
+        }
+        let name = look(grid::TEXT, Face::Semi, pal().text);
+        let dim = look(grid::TEXT, Face::Regular, pal().text_dim);
+        pen.text(&b.name, name, At::Left, tick.right() + 12.0 * s, base, None, Role::Name, row);
+        pen.text(&b.games.to_string(), dim, At::Right, right, base, None, Role::Value, row);
+        if click(ui, ("board", i), row).clicked() {
+            out.push(Event::Board(i));
+        }
+    }
+}
+
 fn wall(cx: &mut Cx, ui: &mut Ui, w: &Wall, full: Rect, (left, right): (f32, f32), out: &mut Vec<Event>) {
     let s = cx.s;
     let band = Rect::from_min_max(
@@ -452,13 +559,30 @@ fn wall(cx: &mut Cx, ui: &mut Ui, w: &Wall, full: Rect, (left, right): (f32, f32
         Source::Pad => [Cap::Key("LT"), Cap::Key("RT")],
         Source::Keys => [Cap::Key("["), Cap::Key("]")],
     };
-    let (_, chosen) = bar::tabs_with(cx, ui, "front-filters", &filters, w.filter, left, band, true, caps);
+    let (end, chosen) = bar::tabs_with(cx, ui, "front-filters", &filters, w.filter, left, band, true, caps);
     out.extend(chosen.map(Event::Filter));
+    if !w.boards.is_empty() {
+        filter_button(cx, ui, w, (end + 16.0 * s, right), band, out);
+    }
     ui.painter().hline(band.x_range(), band.bottom(), egui::Stroke::new(1.0, pen::line()));
 
     let bottom = full.bottom() - (LINE_H + 6.0) * s;
     let top = band.bottom() + WALL_AIR * s;
+    // (Beside the open panel, the tiles keep clear of it.)
+    let panel = w.panel.map(|at| {
+        (
+            at,
+            Rect::from_min_max(
+                pos2(right - (PANEL_W - PANEL_PAD) * s, band.bottom()),
+                pos2(right + PANEL_PAD * s, full.bottom()),
+            ),
+        )
+    });
+    let right = panel.map_or(right, |(_, r)| r.left() - PANEL_PAD * s);
     let area = Rect::from_min_max(pos2(left, top), pos2(right, bottom - (WALL_AIR - 6.0) * s));
+    if let Some((at, r)) = panel {
+        filter_panel(cx, ui, w, at, r, out);
+    }
     let n = w.tiles.len();
     // No tile so small, on this screen, that its title can't be read.
     let narrowest = poster::LETTERED_PX / (s * ui.ctx().pixels_per_point());

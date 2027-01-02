@@ -25,6 +25,9 @@ pub enum Out {
     /// This folder from now on (None: the default again). The ROM folder is
     /// scanned, also when it is the one in use.
     Use(Folder, Option<PathBuf>),
+    /// Turn System settings' "Show experimental games" on: the folder
+    /// holds only games listed with it.
+    ShowExperimental,
     Quit,
 }
 
@@ -38,6 +41,9 @@ pub struct Facts<'a> {
     pub open: bool,
     /// The launcher's logo.
     pub logo: Option<&'a egui::TextureHandle>,
+    /// Games found that are listed only with "Show experimental games" on
+    /// (`library::shown`): with nothing else, they are why there is no game.
+    pub hidden: usize,
 }
 
 enum ListMsg {
@@ -436,6 +442,9 @@ impl Start {
             )],
             Some(l) => {
                 let rest = match l.files {
+                    // (Experimental sets are games: "none is a game" would be wrong.)
+                    _ if facts.hidden == 1 => ". It holds 1 experimental game, not listed yet.".into(),
+                    _ if facts.hidden > 1 => format!(". It holds {} experimental games, not listed yet.", facts.hidden),
                     _ if !l.readable => format!(". It isn't there, or can't be read.{}", allow(l.denied)),
                     _ if l.empty => ". It is empty.".into(),
                     0 => ". There is no game in it.".into(),
@@ -464,6 +473,9 @@ impl Start {
         ];
         if !asked {
             rows.insert(2, Row::link("which", "Which games work?", ""));
+        }
+        if facts.hidden > 0 {
+            rows.insert(0, Row::action("experimental", "Show experimental games", "Lists them", false));
         }
         page.rows = rows.into_iter().map(Entry::Row).collect();
         page.back = "Quit".into();
@@ -531,6 +543,7 @@ impl Start {
                         out.push(Out::Use(Folder::Roms, Some(facts.rom.to_path_buf())));
                     }
                     "which" => self.which = true,
+                    "experimental" => out.push(Out::ShowExperimental),
                     "quit" => self.quitting = true,
                     _ => {}
                 },

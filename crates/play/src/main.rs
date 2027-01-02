@@ -31,6 +31,7 @@
 //! from the game's pack directory, decoded in the background (`pack`).
 
 mod ahead;
+mod args;
 mod art;
 mod backdrop;
 mod bezel_frame;
@@ -55,16 +56,19 @@ mod gundump;
 mod hints;
 mod horizon;
 mod inputcheck;
+mod jitlist;
 mod joy;
 mod joydump;
 mod kit;
 mod launcher;
 mod library;
 mod link;
+mod linktags;
 mod live;
 mod log;
 mod look;
 mod lost;
+mod m3;
 mod menu;
 mod menusound;
 mod netpage;
@@ -86,6 +90,7 @@ mod perfcheck;
 mod photo;
 mod players;
 mod playtime;
+mod power;
 mod preview;
 mod preview_window;
 mod rec;
@@ -94,6 +99,7 @@ mod recomplauncher;
 mod report;
 mod saves;
 mod settings;
+mod shortcuts;
 mod sight;
 mod sound;
 mod splash;
@@ -112,11 +118,12 @@ mod tooslow;
 mod watch;
 mod wheel_force;
 
+use crate::shortcuts::Shortcut;
 use gilrs::Gilrs;
 use model2::pacing::{FPS, MAX_CATCH_UP};
 use settings::{GameSettings, Settings, Source, KEYS};
 use sound::Sound;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -128,6 +135,7 @@ use winit::window::{Fullscreen, Window, WindowId};
 
 const USAGE: &str = "\
 usage: remodel-play [options] [FILE]
+       remodel-play --model3 SET [PARENT...] [options]   (remodel-play-m3)
 
   FILE               a set's zip, 7z or folder (roms/daytona.zip): start
                      that game, with the folder it is in as the ROM
@@ -195,7 +203,8 @@ usage: remodel-play [options] [FILE]
                      2 is the second view only; docs/play.md, \"Link play\")
   --free-play        start with the game's own FREE PLAY coin setting (games that
   --no-free-play     have one; the default is on in link play, off in a single
-                     game; docs/play.md, \"Free play\")
+                     game, where a Model 3 game's is its Coins setting;
+                     docs/play.md, \"Free play\")
   --link-audio p1|mix|pan|p1only
                      link play: whose sound you hear: player 1's machine
                      loudest (default), all equal, spread left to right,
@@ -291,7 +300,8 @@ usage: remodel-play [options] [FILE]
                      replay NAME.rmrec` can check the game plays out the same.
                      Turns --perf-log on, to NAME.perf.log; keeps your EEPROM
                      as NAME.eeprom if it is not the factory one. Not with
-                     run-ahead or link play (refused); the states it starts
+                     run-ahead or link play (refused); a Model 3 set's are in
+                     <data>/model3/SET/recordings/; the states it starts
                      from and loads are kept beside it (docs/replay.md)
   --replay FILE      play a recording (--record) back in the player, with its
                      presentation and pacing, so a stall can be reproduced
@@ -416,6 +426,9 @@ usage: remodel-play [options] [FILE]
                      strong (1 to 100; 25 light, 50 medium, 100 strong).
                      The HUD and tile layers are left out, it works with
                      any anti-aliasing and is GPU only. Default off
+  --look on|off      the Comic look: ink outlines, bands of light and
+                     halftone dots (the look.txt of the pack or the game's
+                     data folder, else the built-in one). Default off
   --brightness N     screen brightness, -5 to 5: light times 1 + 0.06 N.
                      Over the whole picture, whatever the style. Default 0
   --gamma X          screen gamma, 0.80 to 1.40 in steps of 0.05: above 1
@@ -453,11 +466,6 @@ usage: remodel-play [options] [FILE]
                      there; with --shot, a picture of that frame, to set
                      beside the CLI's of the same frame; exits 1 when
                      the game can't start)
-  --quick-save-at F, --quick-load-at F
-                     as F5 or F9 pressed at frame F (link play says the
-                     combined state hash at each)
-  --reset-at F       as the menu's Start the game over chosen at frame F; --frames
-                     then counts from the reset
   --no-splash        don't show the logo at startup
   --input SCRIPT     scripted inputs, as for `remodel run` (for timing runs),
                      e.g. coin-start (the game's own coin-up and start)
@@ -501,7 +509,8 @@ usage: remodel-play [options] [FILE]
                      file's name; play from power-on (not Continue) so it
                      replays; with `remodel tour run --tours FILE`
   --stick-log FILE   what the gamepad's sticks read, a CSV line a game
-                     frame (raw, tuned, smoothed), and at exit how noisy
+                     frame (raw, tuned, smoothed; then the triggers), a
+                     Model 3 set's too, and at exit how noisy
                      each stick is at rest: hold it still for 5 s, then
                      steer (docs/play.md, Measuring a pad)
   --sound-log FILE   every byte the game sends its sound boards, a line
@@ -595,25 +604,6 @@ fn idle_gap(rested: bool, still: bool, repaint: Duration) -> Duration {
         (false, true) => repaint.min(MENU_HEARTBEAT),
         (false, false) => repaint.min(LAUNCHER_CALM),
     }
-}
-
-/// Following the display: a gap between redraws longer than this is a
-/// stall (a driver or window-system hitch), counted as one refresh rather
-/// than caught up (as the audio rate control, `sound::STALL`).
-const REFRESH_STALL: f64 = 0.1;
-/// The refreshes at `hz` that went by in the `dt` seconds since the last
-/// redraw, with `part` the fraction of one carried between calls: 1 for
-/// the first redraw or after a stall (`REFRESH_STALL`), 0 for an extra
-/// early one.
-fn refreshes_gone(part: &mut f64, dt: f64, hz: f64) -> u64 {
-    if dt <= 0.0 || dt > REFRESH_STALL {
-        *part = 0.0;
-        return 1;
-    }
-    let r = *part + dt * hz;
-    let n = r.round().max(0.0);
-    *part = r - n;
-    n as u64
 }
 
 /// Frames run in one redraw to catch up with the game's time (the least
@@ -781,10 +771,6 @@ struct Options {
     seconds: Option<f64>,
     /// `--frames`: quit at this game frame.
     frames: Option<u64>,
-    /// `--quick-save-at F`, `--quick-load-at F`: F5 and F9 at frame F.
-    quick_at: (Option<u64>, Option<u64>),
-    /// `--reset-at F`: the menu's Start the game over at frame F.
-    reset_at: Option<u64>,
     /// `--input`, parsed against the game's inputs when it starts.
     input: Option<String>,
     /// `--game`: start it straight away.
@@ -855,6 +841,8 @@ struct Options {
     net_profile: linknet::Profile,
     /// `--name`: the player's name for this run.
     name: Option<String>,
+    /// The options the Model 3 player brought (`args::More`).
+    more: args::More,
 }
 
 /// Network link play from the command line.
@@ -975,8 +963,6 @@ fn default_options() -> Options {
         catalogue_every: 60,
         seconds: None,
         frames: None,
-        quick_at: (None, None),
-        reset_at: None,
         input: None,
         game: None,
         scene: None,
@@ -1010,6 +996,7 @@ fn default_options() -> Options {
         net_players: 0,
         net_profile: linknet::Profile::default(),
         name: None,
+        more: Default::default(),
     }
 }
 
@@ -1024,16 +1011,32 @@ fn unattended(o: &Options) -> bool {
         || o.stress.is_some()
 }
 
-fn options(s: &mut Settings) -> Result<Options, String> {
+/// A set's file named on the command line (`remodel-play roms/daytona.zip`,
+/// `opened`): the one name given without `--model3` (whose names are its
+/// set and parents, `args::check`), taken out of the names. Its game is
+/// started and its folder is the ROM folder for this run.
+fn opened_file(o: &mut Options, s: &mut Settings, given: &[String]) -> Result<(), String> {
+    if o.more.names.len() != 1 {
+        return Ok(());
+    }
+    let file = PathBuf::from(o.more.names.remove(0));
+    if given.iter().any(|a| a == "--rom" || a.starts_with("--rom=")) || o.game.is_some() {
+        return Err(format!("{}: a game's file goes without --rom and --game", file.display()));
+    }
+    let (folder, set) = opened::set(&file)?;
+    o.game = Some(set);
+    s.open_rom(folder);
+    Ok(())
+}
+
+fn options(s: &mut Settings, given: Vec<String>) -> Result<Options, String> {
     let mut o = default_options();
-    let mut args = std::env::args().skip(1).peekable();
+    let mut args = given.into_iter().peekable();
     let mut cli = |k: &str, v: &str| s.cli.insert(k.to_string(), v.to_string());
     let mut rom = None;
-    let mut file = None;
     let mut fullscreen = None;
     while let Some(a) = args.next() {
         let mut value = || args.next().ok_or_else(|| format!("{a} needs a value"));
-        let frame = |v: String, what: &str| v.parse::<u64>().map_err(|_| format!("{what} wants a frame's number"));
         match a.as_str() {
             "--game" => o.game = Some(value()?),
             "--scene" => o.scene = Some(value()?),
@@ -1059,7 +1062,8 @@ fn options(s: &mut Settings) -> Result<Options, String> {
                     "fit" => settings::Aspect::Fit,
                     "4:3" => settings::Aspect::Four3,
                     "16:9" => settings::Aspect::Wide169,
-                    _ => return Err("--aspect wants fit, 4:3 or 16:9".into()),
+                    // A Model 3 set's own width and height (`args::aspect`).
+                    v => args::aspect(v, &mut o.more)?,
                 };
                 cli("wide", aspect.name());
             }
@@ -1337,6 +1341,13 @@ fn options(s: &mut Settings) -> Result<Options, String> {
                 }
                 cli("bloom", &v);
             }
+            "--look" => {
+                let v = value()?;
+                let Some(on) = settings::parse_bool(&v) else {
+                    return Err("--look wants on or off".into());
+                };
+                cli("look", &on.to_string());
+            }
             "--brightness" => {
                 let v = value()?;
                 if !v.trim().parse::<i8>().is_ok_and(|n| (-5..=5).contains(&n)) {
@@ -1493,25 +1504,13 @@ fn options(s: &mut Settings) -> Result<Options, String> {
             }
             "--seconds" => o.seconds = Some(value()?.parse().map_err(|_| "bad --seconds")?),
             "--frames" => o.frames = Some(value()?.parse().map_err(|_| "bad --frames")?),
-            "--quick-save-at" => o.quick_at.0 = Some(frame(value()?, &a)?),
-            "--quick-load-at" => o.quick_at.1 = Some(frame(value()?, &a)?),
-            "--reset-at" => o.reset_at = Some(frame(value()?, &a)?),
             "-h" | "--help" => return Err(String::new()),
             "-V" | "--version" => {
                 println!("remodel-play {}", remodel_version::VERSION);
                 std::process::exit(0);
             }
-            _ if !a.starts_with('-') && file.is_none() => file = Some(PathBuf::from(a)),
-            _ => return Err(format!("unknown option {a}")),
+            _ => args::more(&a, &mut args, &mut o.more, &mut cli)?,
         }
-    }
-    if let Some(file) = file {
-        if rom.is_some() || o.game.is_some() {
-            return Err(format!("{}: a game's file goes without --rom and --game", file.display()));
-        }
-        let (folder, set) = opened::set(&file)?;
-        o.game = Some(set);
-        s.open_rom(folder);
     }
     if let Some(rom) = rom {
         s.rom = rom;
@@ -1616,10 +1615,8 @@ struct Session {
     studio: Option<model2::photo::Studio>,
     /// `--perf-log`'s counters (the game's own sessions).
     perf: Option<perf::PerfLog>,
-    /// The JITs' hot-block list and its file (`--jit`), and when it was
-    /// last written.
-    jit_list: Option<(PathBuf, Arc<model2::jit::HotList>)>,
-    jit_saved: Instant,
+    /// The JITs' hot-block list (`--jit`).
+    jit_list: Option<jitlist::JitList>,
     /// Started from power-on: leaving it keeps the resume state it replaces.
     fresh: bool,
     /// Observing into the catalogue (the Catalogue setting): the worker
@@ -1765,6 +1762,14 @@ fn draws_surround(preview: bool, same_screen_link: bool) -> bool {
     !preview && !same_screen_link
 }
 
+/// The launcher's preview as its channels show it, flat with nothing round
+/// it: a `preview` not `presented` beside its game's settings (where it is
+/// drawn as the screen would show the game, its bezel included). Either
+/// board's preview, by this one rule.
+fn plain_preview(preview: bool, presented: bool) -> bool {
+    preview && !presented
+}
+
 impl Session {
     /// `draws_surround` for this session.
     fn draws_surround(&self) -> bool {
@@ -1774,7 +1779,7 @@ impl Session {
     /// The launcher's preview as its channels show it: flat, with nothing
     /// round it.
     fn plain_preview(&self) -> bool {
-        self.preview && !self.presented
+        plain_preview(self.preview, self.presented)
     }
 
     /// A preview that runs with the menu open: a game's settings stand
@@ -1817,7 +1822,6 @@ impl Session {
             studio: None,
             perf: None,
             jit_list: None,
-            jit_saved: Instant::now(),
             fresh: false,
             catalogue: None,
             link: None,
@@ -1888,11 +1892,8 @@ impl Session {
     /// Write the hot-block list if it grew (docs/jit.md, "Hot-block
     /// list"): on leaving the game and every half a minute.
     fn save_jit_list(&mut self) {
-        self.jit_saved = Instant::now();
-        if let Some((path, list)) = &self.jit_list {
-            if let Err(e) = list.save(path) {
-                eprintln!("{}: can't keep the JIT's hot-block list: {e}", path.display());
-            }
+        if let Some(l) = &mut self.jit_list {
+            l.save();
         }
     }
 
@@ -1937,19 +1938,19 @@ impl Session {
             // The linked set's own files, one for each machine.
             let buses = std::iter::once(&self.machine).chain(&l.machines).map(|m| &m.bus);
             for (i, bus) in buses.enumerate().filter(|(_, b)| b.eeprom.dirty) {
-                let _ = std::fs::create_dir_all(&l.dir);
-                let _ = std::fs::write(l.dir.join(format!("eeprom-{i}.bin")), bus.eeprom.save());
+                let _ = saves::write_whole(&l.dir.join(format!("eeprom-{i}.bin")), &bus.eeprom.save());
             }
             return;
         }
         let bus = &self.machine.bus;
         if bus.eeprom.dirty && !self.preview {
-            let _ = std::fs::create_dir_all(self.dir());
             let mut image = bus.eeprom.save();
             if let (true, Some(play)) = (self.free_play, link::play_for(self.game.id)) {
                 play.unset_free_play(&mut image);
             }
-            let _ = std::fs::write(self.dir().join("eeprom.bin"), image);
+            if let Err(e) = saves::write_whole(&self.dir().join("eeprom.bin"), &image) {
+                eprintln!("eeprom.bin: can't keep the game's settings: {e}");
+            }
         }
         self.save_kept();
         self.save_backup();
@@ -1982,8 +1983,7 @@ impl Session {
         if image.len() != kept.size() || image == *loaded {
             return;
         }
-        let _ = std::fs::create_dir_all(self.dir());
-        if let Err(e) = std::fs::write(self.dir().join(kept.file()), image) {
+        if let Err(e) = saves::write_whole(&self.dir().join(kept.file()), &image) {
             eprintln!("{}: can't keep the game's settings: {e}", kept.file());
         }
     }
@@ -2058,15 +2058,9 @@ impl Session {
     /// out stopped. A mode that wants a board that isn't running gets it when
     /// the game next starts.
     fn set_link_audio(&mut self, audio: link::Audio) {
-        let Some(l) = &mut self.link else { return };
-        l.audio = audio;
-        let n = l.n();
-        for (i, slot) in l.sounds.iter_mut().enumerate() {
-            if audio.gains(i + 1, n).is_none() {
-                *slot = None;
-            }
+        if let Some(l) = &mut self.link {
+            l.set_audio(audio, self.sound.as_ref());
         }
-        l.apply_audio(self.sound.as_ref());
     }
 
     /// The whole machine, sound boards included, as a save file.
@@ -2110,6 +2104,213 @@ const CLOSEUP: [u32; 2] = [960, 720];
 /// styles draw with to have been recorded.
 const SAMPLE_FRAMES: u64 = 4;
 
+/// Keep System settings' choice `a` over a game in `settings`, and show
+/// it in `ctx` (the look, how much the menus move); false if `a` is not
+/// one of them. Both boards' players do it (`m3::menu`).
+pub(crate) fn system_choice(settings: &mut settings::Settings, a: &menu::Action, ctx: Option<&egui::Context>) -> bool {
+    match *a {
+        menu::Action::Look(look) => {
+            settings.look = look;
+            if let Some(ctx) = ctx {
+                theme::set_look(ctx, look);
+            }
+        }
+        menu::Action::Horizon(floor) => settings.horizon = floor,
+        menu::Action::Motion(c) => {
+            settings.motion = c;
+            if let Some(ctx) = ctx {
+                kit::motion::set_reduced(ctx, c.reduced(kit::motion::system_reduced));
+            }
+        }
+        menu::Action::Startup(startup) => settings.startup = startup,
+        menu::Action::MenuSounds(on) => settings.menu_sounds = on,
+        _ => return false,
+    }
+    settings.save();
+    true
+}
+
+/// What System settings show: `system`, the defaults for all games, with what
+/// Controls sets as the kind of cabinet its page is about has it, as that
+/// kind's bindings are. Both boards' players show it ([`keep_system`] takes
+/// it back out).
+pub(crate) fn system_shown(
+    settings: &mut settings::Settings,
+    pages: &pages::Pages,
+    system: &GameSettings,
+) -> GameSettings {
+    let mut values = system.clone();
+    pages::controls::lend(&settings.kind_values(pages.controls_kind()), &mut values);
+    values
+}
+
+/// Keep what System settings changed from `before`, the defaults for all
+/// games, in `settings` (`menu`: its pages, and where a failure is told).
+/// What Controls changed is for the kind its page is about
+/// ([`pages::Pages::controls_kind`]), and its other values, which are that
+/// kind's too, are no change to the defaults. Both boards' players keep
+/// Say which named devices wait to be set up, while a menu is open: once
+/// in a notice, and their count on the menu's ways to Controls (which it
+/// returns, and sets in `menu`). `own`: the bindings of the game Controls
+/// would open on (None: a stand-in of the kind it opens on). Both boards'
+/// players say it so (`Play::tell_devices`, `m3::Session::pad`).
+pub(crate) fn tell_devices(
+    menu: &mut menu::Menu,
+    joy: &mut joy::Joy,
+    own: Option<&romset::Bindings>,
+    photo: bool,
+) -> Option<u32> {
+    menu.waiting = None;
+    let named = |d: &joy::DeviceInfo| d.connected && d.likely && (d.class == joy::Class::Named || d.poses);
+    if !joy.devices(None).iter().any(named) {
+        return None;
+    }
+    let stand_in;
+    let b = match own {
+        Some(b) => b,
+        None => {
+            stand_in = pages::controls::stand_in_for(joy, menu.pages.controls_game());
+            &stand_in
+        }
+    };
+    let waiting = pages::controls::Controls::attention(joy, b);
+    let mut said = Vec::new();
+    if !photo {
+        while let Some(n) = joy.notice(Some(b)) {
+            said.push(n);
+        }
+    }
+    menu.waiting = waiting;
+    let shown = menu.on_pages() && menu.pages.panel().is_none();
+    if let Some(text) = menu.pages.notice(&said, waiting.unwrap_or(0), shown) {
+        // (While devices wait, Settings opens on Controls.)
+        let them = if waiting.unwrap_or(0) > 1 { "them" } else { "it" };
+        menu.notify(format!("{text}: open Settings to set {them} up"));
+    }
+    waiting
+}
+
+/// System settings with it (`m3::menu`).
+pub(crate) fn keep_system(
+    settings: &mut settings::Settings,
+    menu: &mut menu::Menu,
+    mut values: GameSettings,
+    before: &GameSettings,
+) {
+    settings.hold_writes(menu.pages.dragging());
+    // What was saved or taken out is in the files: the values shown are
+    // read again, not written back.
+    if menu.pages.commit(settings, None) {
+        return;
+    }
+    let keys = std::mem::take(&mut menu.pages.kept);
+    if !keys.is_empty() {
+        let kind = romset::scopes::Scope::Cabinet(menu.pages.controls_kind());
+        match settings.save_at(None, kind, &keys, &values, false) {
+            Ok(saved) => println!("settings      {}: {} (saved for the kind)", kind.name(), saved.written.join(", ")),
+            Err(e) => menu.error(format!("Settings not saved: {e}")),
+        }
+    }
+    pages::controls::lend(before, &mut values);
+    if values != *before {
+        println!("settings      system: changed (saved for all games)");
+        settings.edit_system(&values);
+    }
+}
+
+/// Put `window` in the full screen or out of it, for either board's player.
+/// Out of the full screen it started in (`was_windowed` false), there is no
+/// earlier window to go back to: 1280x720 in the screen's middle. (Where the
+/// system places windows itself, only the size is taken.)
+pub(crate) fn set_fullscreen(window: &Window, on: bool, was_windowed: &mut bool) {
+    window.set_fullscreen(on.then_some(Fullscreen::Borderless(None)));
+    if on || std::mem::replace(was_windowed, true) {
+        return;
+    }
+    let size = winit::dpi::LogicalSize::new(1280.0, 720.0);
+    let _ = window.request_inner_size(size);
+    if let Some(monitor) = window.current_monitor() {
+        let (at, room) = (monitor.position(), monitor.size());
+        let size = size.to_physical(monitor.scale_factor());
+        window.set_outer_position(middle((at.x, at.y), (room.width, room.height), size));
+    }
+}
+
+/// Where a window of `size` stands in the middle of a screen at `at` of `room`.
+fn middle(at: (i32, i32), room: (u32, u32), size: winit::dpi::PhysicalSize<u32>) -> winit::dpi::PhysicalPosition<i32> {
+    let x = at.0 + (room.0.saturating_sub(size.width) / 2) as i32;
+    let y = at.1 + (room.1.saturating_sub(size.height) / 2) as i32;
+    winit::dpi::PhysicalPosition::new(x, y)
+}
+
+/// The window's title while `game` plays, on either board.
+fn title_of(game: &str) -> String {
+    format!("{game} - reModel")
+}
+
+/// What a game's settings pages say about the system's, for `set` of either
+/// board, whose values come from `sources` (`Settings::resolve`).
+pub(crate) fn inherit_for(
+    settings: &mut settings::Settings,
+    set: &str,
+    sources: &[settings::Source; KEYS.len()],
+) -> menu::Inherit {
+    let system = settings.system_for(set);
+    let own = std::array::from_fn(|i| sources[i] == settings::Source::Game && settings.removal_changes(set, KEYS[i]));
+    let scopes = settings::scope_chain(set);
+    let wider = std::array::from_fn(|i| {
+        use romset::scopes::Scope;
+        let at = *scopes.iter().find(|s| match s {
+            Scope::Cabinet(_) => sources[i] == settings::Source::Cabinet,
+            Scope::BoardRevision(_) => sources[i] == settings::Source::BoardRevision,
+            Scope::BoardFamily(_) => sources[i] == settings::Source::BoardFamily,
+            _ => false,
+        })?;
+        settings.says_at(at, KEYS[i]).then_some(at)
+    });
+    let plain = settings.system_for("");
+    menu::Inherit { system, plain, own, origins: *sources, wider }
+}
+
+/// What System settings' pages say besides the settings: the folders, and
+/// the games that keep their own values; `ids` the Model 2 games found,
+/// `cards` the launcher's count of games. Both boards' players show it
+/// (`m3::menu`).
+pub(crate) fn system_view(settings: &mut settings::Settings, ids: &[&'static str], cards: usize) -> menu::SystemView {
+    let keepers = std::array::from_fn(|page| {
+        let kept = settings.games_keeping(ids, &menu::page_keys(page));
+        let mut named: Vec<String> =
+            kept.iter().filter_map(|id| romset::games::find(id).ok()).map(|g| g.title.to_string()).collect();
+        named.sort();
+        named.dedup();
+        named
+    });
+    let packs_found = match &settings.packs_root {
+        Some(root) => ids.iter().filter(|id| root.join(id).join("texpack").is_dir()).count(),
+        None => 0,
+    };
+    let shown = |p: &Option<PathBuf>| p.as_ref().map(|p| p.display().to_string());
+    menu::SystemView {
+        rom: settings.rom.display().to_string(),
+        look: settings.look,
+        horizon: settings.horizon,
+        startup: settings.startup,
+        motion: settings.motion,
+        games: cards,
+        packs: shown(&settings.packs_root),
+        packs_default: format!("{}", settings::data_dir().join("<game>").join("texpack").display()),
+        packs_found,
+        photos: shown(&settings.photos_root),
+        photos_default: match (settings::confined_data(), dirs::picture_dir()) {
+            (Some(d), _) => d.join("photos").join("<game>").display().to_string(),
+            (None, Some(p)) => p.join("reModel").join("<game>").display().to_string(),
+            (None, None) => settings::data_dir().join("<game>").join("photos").display().to_string(),
+        },
+        keepers,
+        experimental: settings.experimental,
+    }
+}
+
 /// Make `job` the style's close-up: the arcade original in its left half,
 /// and no screen filter, which is no part of a style.
 fn closeup(job: &mut draw::GameJob, values: &GameSettings, temporal: bool) {
@@ -2133,36 +2334,62 @@ fn live_picture(
     origin: (u32, u32),
     around: Option<gunborder::Border>,
 ) -> Option<pages::Live> {
+    live_picture_at(g, size, picture_rect(view, origin, around))
+}
+
+/// [`live_picture`] with the picture at `pic` in the texture (left, top,
+/// width, height in pixels): a Model 3 set's, which has no Model 2 view.
+fn live_picture_at(g: &mut Gpu, size: Option<[u32; 2]>, pic: [f32; 4]) -> Option<pages::Live> {
     let format = g.config.format;
     let core = g.drawer.core();
-    let live = live_slot(&mut g.live, core.renderer.device(), &mut core.egui, format, size, view, origin)?;
-    let (uv, aspect) = live_part(size?, view, origin, around);
-    Some(pages::Live { uv, aspect, ..live })
+    live_slot(&mut g.live, core.renderer.device(), &mut core.egui, format, size, pic)
+}
+
+/// Where a Model 2 `view` drawn at `origin` is: left, top, width and height
+/// in pixels.
+#[cfg(test)]
+fn view_rect(view: &model2::video::View, origin: (u32, u32)) -> [f32; 4] {
+    picture_rect(view, origin, None)
+}
+
+/// What the settings' preview shows of a Model 2 `view` drawn at `origin`:
+/// the picture, with the gun border round it when it has one (left, top,
+/// width, height in pixels).
+fn picture_rect(view: &model2::video::View, origin: (u32, u32), around: Option<gunborder::Border>) -> [f32; 4] {
+    let picture = [origin.0, origin.1, view.width as u32, view.height as u32];
+    around.map_or(picture, |b| b.outer()).map(|v| v as f32)
 }
 
 /// The part of a `size` texture the settings' preview shows, and its width
 /// over its height: the picture, with the gun border round it when it has one.
+#[cfg(test)]
 fn live_part(
     size: [u32; 2],
     view: &model2::video::View,
     origin: (u32, u32),
     around: Option<gunborder::Border>,
 ) -> (egui::Rect, f32) {
-    let picture = [origin.0, origin.1, view.width as u32, view.height as u32];
-    let [x, y, w, h] = around.map_or(picture, |b| b.outer()).map(|v| v as f32);
-    let (sw, sh) = (size[0] as f32, size[1] as f32);
-    (egui::Rect::from_min_size(egui::pos2(x / sw, y / sh), egui::vec2(w / sw, h / sh)), w / h)
+    part_of(size, picture_rect(view, origin, around))
 }
 
-/// [`live_picture`]'s texture, kept in `slot`.
+/// The part `pic` (left, top, width, height in pixels) of a `size` texture,
+/// and its width over its height.
+fn part_of(size: [u32; 2], pic: [f32; 4]) -> (egui::Rect, f32) {
+    let (sw, sh) = (size[0] as f32, size[1] as f32);
+    let [x, y, w, h] = pic;
+    (egui::Rect::from_min_size(egui::pos2(x / sw, y / sh), egui::vec2(w / sw, h / sh)), w / h.max(1.0))
+}
+
+/// [`live_picture`]'s texture, kept in `slot` (either board's: the Model 3
+/// player's menu keeps its own, `m3::menu`), the picture at `pic` in it
+/// (left, top, width, height in pixels).
 fn live_slot(
     slot: &mut Option<PreviewTarget>,
     device: &wgpu::Device,
     egui: &mut egui_wgpu::Renderer,
     format: wgpu::TextureFormat,
     size: Option<[u32; 2]>,
-    view: &model2::video::View,
-    origin: (u32, u32),
+    pic: [f32; 4],
 ) -> Option<pages::Live> {
     if slot.as_ref().is_some_and(|t| Some(t.size) != size) {
         if let Some(old) = slot.take() {
@@ -2185,7 +2412,7 @@ fn live_slot(
         let id = egui.register_native_texture(device, &tv, wgpu::FilterMode::Linear);
         *slot = Some(PreviewTarget { texture, view: tv, id, size });
     }
-    let (uv, aspect) = live_part(size, view, origin, None);
+    let (uv, aspect) = part_of(size, pic);
     Some(pages::Live { texture: slot.as_ref()?.id, uv, aspect })
 }
 
@@ -2195,6 +2422,42 @@ struct PreviewTarget {
     view: wgpu::TextureView,
     id: egui::TextureId,
     size: [u32; 2],
+}
+
+/// The launcher's preview texture, `size` (made again at another size),
+/// in the surface's format, for either board's preview: its view and egui's
+/// id of it.
+fn preview_target(g: &mut Gpu, [pw, ph]: [u32; 2]) -> (wgpu::TextureView, egui::TextureId) {
+    let format = g.config.format;
+    let core = g.drawer.core();
+    if g.preview.as_ref().is_none_or(|p| p.size != [pw, ph]) {
+        let texture = core.renderer.device().create_texture(&wgpu::TextureDescriptor {
+            label: Some("preview"),
+            size: wgpu::Extent3d { width: pw, height: ph, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            // (Copied from, as the window is, for what spills beside
+            // the picture.)
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&Default::default());
+        let device = core.renderer.device();
+        let id = match &g.preview {
+            Some(p) => {
+                core.egui.update_egui_texture_from_wgpu_texture(device, &view, wgpu::FilterMode::Linear, p.id);
+                p.id
+            }
+            None => core.egui.register_native_texture(device, &view, wgpu::FilterMode::Linear),
+        };
+        g.preview = Some(PreviewTarget { texture, view, id, size: [pw, ph] });
+    }
+    let pt = g.preview.as_ref().expect("made");
+    (pt.view.clone(), pt.id)
 }
 
 struct Gpu {
@@ -2432,31 +2695,10 @@ struct PreviewWindow {
 
 /// A named device's button, for wheel force: its stop button, and what the
 /// first run takes.
-fn wheel_input(wheel: &mut wheel_force::Force, e: &joy::source::SrcEvent, now: Instant) {
+pub(crate) fn wheel_input(wheel: &mut wheel_force::Force, e: &joy::source::SrcEvent, now: Instant) {
     if let joy::source::SrcEvent::Value(id, element, value) = e {
         wheel.input(*id, *element, *value, now);
     }
-}
-
-/// A frame of the box over a game that lost a controller: it is drawn, and
-/// what it was told is returned.
-fn box_frame(
-    lost: &mut lost::LostBox,
-    who: &mut players::Players<gilrs::GamepadId>,
-    ctx: &egui::Context,
-    navs: &[launcher::Nav],
-    seating: &players::Ctx<gilrs::GamepadId>,
-    now: Instant,
-) -> Option<lost::Answer> {
-    let pad = controls::pad_in_use();
-    let shoulders =
-        format!("{} and {}", pad.name(romset::PadButton::LeftShoulder), pad.name(romset::PadButton::RightShoulder));
-    let out = lost.ui(ctx, navs, &shoulders, now);
-    // Space takes a lost place for the mouse and keyboard.
-    if !lost.players.is_empty() && !lost.guarded(now) && ctx.input(|i| i.key_pressed(egui::Key::Space)) {
-        who.join(players::Who::Desk, players::presses::SPACE, seating, now);
-    }
-    out
 }
 
 /// One thing a controller said, as `poll_pads` hears it from gilrs.
@@ -2486,6 +2728,28 @@ struct Play {
     session: Option<Session>,
     /// Playable games in the ROM folder.
     games: Vec<&'static romset::Game>,
+    /// Those games and the Model 3 sets there, every one.
+    found: Vec<romset::catalogue::Entry>,
+    /// What the launcher lists of them: the ready ones, and the
+    /// experimental ones too with "Show experimental games" on
+    /// (`library::shown`).
+    entries: Vec<romset::catalogue::Entry>,
+    /// A Model 3 set playing (`m3::Session`), in this window and on this
+    /// GPU device; the count of sessions started, which tags their wakes
+    /// (a wake of one that has closed is dropped); one made ready before
+    /// the window opened (`--game`, `--model3`), started as it opens; and
+    /// whether the player is only that set (`--model3`), so it quits when
+    /// the set ends rather than go back to the launcher.
+    m3: Option<m3::Session>,
+    m3_count: u64,
+    m3_pending: Option<m3::Prepared>,
+    /// The launcher's start cover for the Model 3 set made ready (`start_m3_with`),
+    /// the player's `starting` once its session starts (`open_m3`).
+    m3_cover: Option<starting::Starting>,
+    m3_only: bool,
+    /// Whether each Model 3 set looked at has a music board (its Sound
+    /// page's levels and its default mix), by its zips' lists.
+    m3_music: HashMap<&'static str, bool>,
     /// The start page, the folder chooser and the scan in flight.
     start: pages::start::Start,
     menu: menu::Menu,
@@ -2496,8 +2760,13 @@ struct Play {
     previews: preview::Previews,
     /// The last preview's chips, for the start that follows it: the folder
     /// they were read from and its files as they were, the set and the chips.
-    preview_roms: Option<(PathBuf, preview::Files, &'static str, romset::RomSet)>,
+    preview_roms: Option<(PathBuf, preview::Files, &'static str, preview::Chips)>,
     preview: PreviewState,
+    /// The launcher's preview of a Model 3 set: its session (`m3::Session`
+    /// with `Args::preview`), as `session` holds a Model 2 game's preview.
+    /// (A field of its own: `session` is a Model 2 machine's, and `m3` the
+    /// Model 3 set being played, which takes the window's input and redraws.)
+    m3_preview: Option<m3::Session>,
     /// The bindings the launcher's Controls page edits (its game's).
     launcher_bindings: Option<romset::Bindings>,
     splash: splash::Splash,
@@ -2543,7 +2812,7 @@ struct Play {
     view_tap: pages::ViewTap,
     /// LT and RT down in the scripted presses (`--nav`), which no gamepad's
     /// state shows.
-    scripted_triggers: [bool; 2],
+    triggers: pad::Triggers,
     /// The pad's presses for the menu and the launcher, each with whether it
     /// is a held direction repeating.
     navs: Vec<(launcher::Nav, bool)>,
@@ -2573,11 +2842,10 @@ struct Play {
     /// That page while its card's Buttons has Controls up.
     players_held: Option<launcher::PlayersScreen>,
     /// The box over a game that has lost a player's controller, and those
-    /// played on without.
-    lost: Option<lost::LostBox>,
+    /// played on without (`lost::Watch`, a Model 3 set's too).
+    lost: lost::Watch,
     /// Keys pressed under that box: not the game's until let go.
     held_back: std::collections::HashSet<KeyCode>,
-    waived: Vec<usize>,
     /// The controls of the Players screen's game, as it was opened with.
     players_bindings: Option<romset::Bindings>,
     /// Real time that emulated frame 0 corresponds to.
@@ -2615,17 +2883,12 @@ struct Play {
     paused_at: Option<Instant>,
     resume_watch: Option<ResumeWatch>,
     /// A network game: when its frames run (woken from `about_to_wait`; the redraws only show
-    /// them), the audio rate's view of its holds, and the last log line (`REMODEL_NET_LOG`).
+    /// them), and the audio rate's view of its holds.
     net_pacer: linknet::NetPacer,
     net_wake_at: Option<Instant>,
     net_feed: sound::NetFeed,
     /// The service or test input was pressed last frame of a network game (the toast says so once).
     net_op_toast: bool,
-    /// The last redraw took an overlay sample; if not, the next resumes.
-    overlay_fed: bool,
-    net_log_at: Option<Instant>,
-    /// The five-second period the last `netpeer` lines were logged in.
-    net_peer_at: u64,
     /// Host time per game frame (emulating, waiting for the geometrizer and
     /// drawing, not waiting for vsync; with the drawing on the draw thread,
     /// the busier of the two threads), smoothed, in seconds; and whether
@@ -2638,20 +2901,12 @@ struct Play {
     overhead_cost: f64,
     draw_cost: f64,
     cost_frames: u32,
-    /// The host time drawing the last frame drawn (`draw::Report::draw`).
-    last_draw: Duration,
-    /// The performance overlay: what is shown now (`--overlay` over the
-    /// saved setting), what it has collected, the audio's state as of the
-    /// last redraw, the GPU's last measured time, and whether the GPU's time
-    /// is measured at all (the device was opened with `--perf-log` or an
-    /// overlay on).
-    overlay_set: overlay::Setting,
-    overlay_data: overlay::Collector,
-    /// Presents in the last second (the overlay's and the log's present rate).
-    present_rate: pacing::PresentRate,
-    overlay_audio: Option<overlay::Audio>,
-    last_gpu: Option<f32>,
-    last_gpu_at: Instant,
+    /// The performance overlay, as the Model 3 player keeps it too
+    /// (`overlay::State`: the setting shown, its samples, the last draw's
+    /// host and GPU time and the present rate, which `--perf-log` reads
+    /// as well), and whether the GPU's time is measured at all (the device
+    /// was opened with `--perf-log` or an overlay on).
+    perf_overlay: overlay::State,
     gpu_timed: bool,
     /// The too-slow rule of the screen filters, and the filter the last
     /// captured frame is drawn with.
@@ -2673,6 +2928,13 @@ struct Play {
     /// Controller rumble for the running game (`ff`), and `--ff-log`'s file.
     ff: Option<ff::Run>,
     ff_log: Option<std::io::BufWriter<std::fs::File>>,
+    /// A Model 3 set's rumble (`m3_ff`): the settings it was started with,
+    /// and whether `ff_log` is the set's `--ff-log` (closed as it ends).
+    m3_ff_values: Option<(ff::Mode, Option<u8>)>,
+    ff_log_m3: bool,
+    /// A Model 3 set with no decoder and a `--ff-log`: its bytes are
+    /// logged as they are (`ff::raw_line`), for reading them.
+    m3_ff_raw: bool,
     /// `--stick-log`: the log.
     stick_log: Option<sticklog::StickLog>,
     /// `--record`: the recording of the game being played, and whether
@@ -2760,10 +3022,10 @@ struct Play {
     shown_at: Option<starting::Shown>,
     /// The menus' sounds.
     cues: menusound::Player,
-    /// Whether the menu was open at its last redraw, for its sound.
-    menu_was_open: bool,
+    /// The sounds of the menu over a Model 2 game (a Model 3 session has its own).
+    menu_sound: menusound::OverGame,
     /// Buttons kept from the game for lifting a start, until they are let go.
-    skip_kept: Vec<gilrs::Button>,
+    lift: starting::Lift,
     /// The game just left kept its place.
     place_kept: bool,
     /// The first look is owed: a new install, and this run is on the way into
@@ -2877,21 +3139,33 @@ fn net_phase() -> Duration {
 /// at about twice that (120 Hz); None for any other rate (the game then
 /// follows the clock, or the in-between frames fill the gap).
 fn refresh_divisor(hz: f64) -> Option<f64> {
-    [1.0, 0.5].into_iter().find(|k| (0.95..=1.1).contains(&(hz * k / FPS)))
+    pacing::divisor(hz, FPS)
 }
 
-/// The refresh rate (Hz) of the monitor `window` is on, if known.
-fn refresh_hz(window: &Window) -> Option<f64> {
+/// The refresh rate (Hz) of the monitor `window` is on, if known (the
+/// Model 3 player's too).
+pub(crate) fn refresh_hz(window: &Window) -> Option<f64> {
     // Test only (docs/play.md, network play): a headless compositor reports no rate.
     if let Some(hz) = std::env::var("REMODEL_TEST_REFRESH_HZ").ok().and_then(|v| v.parse::<f64>().ok()) {
         return Some(hz);
     }
-    window.current_monitor()?.refresh_rate_millihertz().map(|m| m as f64 / 1000.0)
+    known_hz(window.current_monitor()?.refresh_rate_millihertz())
 }
 
-/// A gamepad's GUID as gilrs reports it (hex).
-fn pad_guid(p: &gilrs::Gamepad) -> String {
-    p.uuid().iter().map(|b| format!("{b:02x}")).collect()
+/// A monitor's refresh rate in Hz from its millihertz; one that says 0 (a
+/// virtual or headless display) has not said, and nothing may divide by it.
+fn known_hz(millihertz: Option<u32>) -> Option<f64> {
+    millihertz.filter(|&m| m > 0).map(|m| f64::from(m) / 1000.0)
+}
+
+#[cfg(test)]
+mod refresh_tests {
+    #[test]
+    fn a_display_of_0_hz_has_no_known_rate() {
+        assert_eq!(super::known_hz(Some(0)), None);
+        assert_eq!(super::known_hz(None), None);
+        assert_eq!(super::known_hz(Some(59_950)), Some(59.95));
+    }
 }
 
 /// A controller for the system summary: name, GUID, ids, how gilrs maps it.
@@ -2908,7 +3182,7 @@ fn describe_pad(p: &gilrs::Gamepad) -> String {
     format!(
         "{} (guid {}{ids}, system name \"{}\", mapping {:?}, force feedback {}{}, {}{steam})",
         p.name(),
-        pad_guid(p),
+        inputcheck::pad_guid(p),
         p.os_name(),
         p.mapping_source(),
         p.is_ff_supported(),
@@ -2958,28 +3232,64 @@ impl Play {
             self.settings.save();
         }
         self.games = found.sets.iter().filter_map(|s| romset::games::playable(s)).collect();
+        // Model 3 sets: as a Model 2 set is listed (`m3::launch::listed`).
+        let rom = &self.settings.rom;
+        let m3: Vec<romset::catalogue::Entry> =
+            romset::games::model3::SETS.iter().filter(|e| m3::launch::listed(e, rom)).copied().collect();
+        self.found = self.games.iter().map(|g| romset::catalogue::Entry::model2(g)).chain(m3).collect();
+        self.entries = library::shown(&self.found, self.settings.experimental);
         // What could not be previewed may have been repaired; and what was
         // read or being read may no longer be what is there.
         self.preview.failed.clear();
         self.preview_roms = None;
         self.previews.cancel_all();
+        self.close_m3_preview();
         self.launcher.player_name = self.opts.name.clone().unwrap_or_else(|| self.settings.player_name.clone());
         self.launcher.photo_dir = self.opts.photo_dir.clone();
         self.launcher.set_versions(&self.settings.versions);
-        self.launcher.set_games(&self.games, &self.settings.recent);
+        self.launcher.set_games(&self.entries, &self.settings.recent);
         self.launcher.rescanned();
         self.launcher.read_places(saves::dir);
     }
 
+    /// Whether the Model 3 set `entry` has a music board (false if its
+    /// zips don't open: its Sound page then has one level).
+    fn m3_music(&mut self, entry: &romset::catalogue::Entry) -> bool {
+        if let Some(&music) = self.m3_music.get(entry.id) {
+            return music;
+        }
+        let borrows: Vec<String> = entry.borrows.iter().map(|b| b.to_string()).collect();
+        let music =
+            model3::rom::Set::open_with(&self.settings.rom, entry.id, &borrows, romset::games::model3::files(entry.id))
+                .is_ok_and(|set| model3::rom::has_music(&set));
+        self.m3_music.insert(entry.id, music);
+        music
+    }
+
+    /// The settings of `set` (a set's place in the settings,
+    /// `library::home`) and where each came from: a Model 3 set's as its
+    /// player reads them (`m3::menu::resolve`), so what the launcher shows
+    /// and writes is what that player plays with.
+    fn resolve_for(&mut self, set: &str) -> (GameSettings, [Source; KEYS.len()]) {
+        let m3 = set.strip_prefix("model3/").and_then(romset::catalogue::model3);
+        match m3 {
+            Some(entry) => {
+                let music = self.m3_music(entry);
+                m3::menu::resolve(&mut self.settings, entry.id, music)
+            }
+            None => self.settings.resolve(set),
+        }
+    }
+
     /// Take what the scan's thread has found, wherever the player is.
     fn poll_scan(&mut self) {
-        match self.start.poll(&self.settings.rom, !self.games.is_empty()) {
+        match self.start.poll(&self.settings.rom, !self.found.is_empty()) {
             Some(Ok(found)) => {
                 self.apply_found(found);
                 self.redraw();
             }
             Some(Err(why)) => {
-                match self.games.is_empty() {
+                match self.found.is_empty() {
                     true => self.start.why = Some(format!("Couldn't look for games: {why}.")),
                     // (Nothing was lost: it need not stay as an error does.)
                     false => self.menu.warn(format!("Couldn't look for games: {why}")),
@@ -3004,6 +3314,7 @@ impl Play {
             }
             Out::Use(Folder::Packs, path) => self.settings.packs_root = path,
             Out::Use(Folder::Photos, path) => self.settings.photos_root = path,
+            Out::ShowExperimental => return self.show_experimental(true),
             Out::Quit => return,
         }
         self.settings.use_folders();
@@ -3012,7 +3323,7 @@ impl Play {
 
     /// Use `set`'s settings (resolved from the layers) from now on.
     fn use_values(&mut self, set: &str) {
-        let (v, src) = self.settings.resolve(set);
+        let (v, src) = self.resolve_for(set);
         // `--record`: each setting of the running game that is not what it was.
         if self.rec.is_some() && self.values_for == set && self.session.as_ref().is_some_and(|s| s.game.id == set) {
             let changed: Vec<String> = KEYS
@@ -3110,8 +3421,7 @@ impl Play {
     fn tell_devices(&mut self, away: bool) {
         self.offer_kinds();
         (self.menu.waiting, self.launcher.waiting) = (None, None);
-        let named = |d: &joy::DeviceInfo| d.connected && d.likely && (d.class == joy::Class::Named || d.poses);
-        if !away || !self.joy.devices(None).iter().any(named) {
+        if !away {
             return;
         }
         // For the game that Controls would open on: what is counted here is
@@ -3121,28 +3431,8 @@ impl Play {
         } else {
             self.launcher_bindings.as_ref().filter(|_| !self.menu.system)
         };
-        let stand_in;
-        let b = match own {
-            Some(b) => b,
-            None => {
-                stand_in = pages::controls::stand_in_for(&self.joy, self.menu.pages.controls_game());
-                &stand_in
-            }
-        };
-        let waiting = pages::controls::Controls::attention(&self.joy, b);
-        let mut said = Vec::new();
-        if self.photo.is_none() {
-            while let Some(n) = self.joy.notice(Some(b)) {
-                said.push(n);
-            }
-        }
-        (self.menu.waiting, self.launcher.waiting) = (waiting, waiting);
-        let shown = self.menu.on_pages() && self.menu.pages.panel().is_none();
-        if let Some(text) = self.menu.pages.notice(&said, waiting.unwrap_or(0), shown) {
-            // (While devices wait, Settings opens on Controls.)
-            let them = if waiting.unwrap_or(0) > 1 { "them" } else { "it" };
-            self.menu.notify(format!("{text}: open Settings to set {them} up"));
-        }
+        let photo = self.photo.is_some();
+        self.launcher.waiting = tell_devices(&mut self.menu, &mut self.joy, own, photo);
     }
 
     /// A game that has lost the controller of a player who was set or kept
@@ -3152,49 +3442,26 @@ impl Play {
         let live = |s: &&Session| !s.preview && s.net.is_none() && s.script.is_none();
         let playing = self.session.as_ref().filter(live).is_some() && !self.launcher.open && self.live.is_none();
         let aside = self.menu.open || self.photo.is_some() || self.players.is_some() || self.players_held.is_some();
-        if !playing || aside || unattended(&self.opts) {
-            self.lost = None;
-            return;
-        }
+        let on = playing && !aside && !unattended(&self.opts);
         let seating = self.seating();
-        let ctx = seating.ctx();
-        self.lose(self.who.lost_now(&ctx), &ctx, now);
-    }
-
-    /// Put up, or bring up to date, the box for those `missing`.
-    fn lose(&mut self, missing: Vec<usize>, ctx: &players::Ctx<gilrs::GamepadId>, now: Instant) {
-        self.waived.retain(|p| missing.contains(p));
-        let gone: Vec<usize> = missing.into_iter().filter(|p| !self.waived.contains(p)).collect();
-        let names = gone.iter().filter_map(|&p| self.who.describe(p, ctx)).map(|d| d.0).collect();
-        match &mut self.lost {
-            Some(lost) => lost.update(gone, names, now),
-            None if !gone.is_empty() => {
-                self.lost = Some(lost::LostBox::new(gone, names, now));
-                // (What is held stays out of the game until let go.)
-                self.hold_back_inputs();
-                self.shoulders.clear();
-            }
-            None => {}
+        if self.lost.watch(on, &self.who, &seating.ctx(), now) {
+            // (What is held stays out of the game until let go.)
+            self.hold_back_inputs();
+            self.shoulders.clear();
         }
     }
 
-    /// What was said to the box over a game that lost a controller.
+    /// What was said to the box over a game that lost a controller
+    /// (`lost::Watch::answer`, a Model 3 set's too).
     fn lost_answer(&mut self, answer: lost::Answer) {
-        let Some(lost) = self.lost.take() else { return };
+        let seating = self.seating();
+        let Some(answer) = self.lost.answer(answer, &mut self.who, &seating.ctx()) else { return };
         self.hold_back_inputs();
         self.joy.keep_down();
-        match answer {
-            lost::Answer::Players => {
-                self.set_menu(true);
-                self.menu.pad_used = true;
-                self.open_players_in_game();
-            }
-            lost::Answer::PlayOn => {
-                self.waived.extend(lost.players);
-                let seating = self.seating();
-                self.who.play_on(&seating.ctx());
-            }
-            lost::Answer::Resume => {}
+        if answer == lost::Answer::Players {
+            self.set_menu(true);
+            self.menu.pad_used = true;
+            self.open_players_in_game();
         }
     }
 
@@ -3242,31 +3509,9 @@ impl Play {
     }
 
     /// Keep what the launcher's Settings changed from `before`, the defaults
-    /// for all games. What Controls changed is for the kind its page is
-    /// about ([`pages::Pages::controls_kind`]), and its other values, which are
-    /// that kind's too, are no change to the defaults.
-    fn keep_system_values(&mut self, mut values: GameSettings, before: &GameSettings) {
-        self.settings.hold_writes(self.menu.pages.dragging());
-        // What was saved or taken out is in the files: the values shown are
-        // read again, not written back.
-        if self.menu.pages.commit(&mut self.settings, None) {
-            return;
-        }
-        let keys = std::mem::take(&mut self.menu.pages.kept);
-        if !keys.is_empty() {
-            let kind = romset::scopes::Scope::Cabinet(self.menu.pages.controls_kind());
-            match self.settings.save_at(None, kind, &keys, &values, false) {
-                Ok(saved) => {
-                    println!("settings      {}: {} (saved for the kind)", kind.name(), saved.written.join(", "))
-                }
-                Err(e) => self.menu.error(format!("Settings not saved: {e}")),
-            }
-        }
-        pages::controls::lend(before, &mut values);
-        if values != *before {
-            println!("settings      system: changed (saved for all games)");
-            self.settings.edit_system(&values);
-        }
+    /// for all games ([`keep_system`]).
+    fn keep_system_values(&mut self, values: GameSettings, before: &GameSettings) {
+        keep_system(&mut self.settings, &mut self.menu, values, before);
     }
 
     /// [`Play::edit_values`], but what Controls changed is for every game of
@@ -3279,20 +3524,12 @@ impl Play {
             return;
         }
         let mut keys = std::mem::take(&mut self.menu.pages.kept);
-        let own =
-            |k: &str| KEYS.iter().position(|x| *x == k).is_some_and(|i| self.sources[i] == settings::Source::Game);
-        keys.retain(|k| !own(k));
-        if let (Ok(game), false) = (romset::games::find(set), keys.is_empty()) {
-            let kind = romset::scopes::Scope::Cabinet(game.cabinet);
-            match self.settings.save_at(Some(set), kind, &keys, &v, false) {
-                Ok(saved) => {
-                    println!("settings      {}: {} (saved for the kind)", kind.name(), saved.written.join(", "))
-                }
-                Err(e) => {
-                    self.menu.error(format!("Settings not saved: {e}"));
-                    for k in &keys {
-                        v.set(k, &self.values.get(k));
-                    }
+        // (The kind by the catalogue's entry: a Model 3 set's too.)
+        if let Some(kept) = self.settings.keep_for_kind(set, &mut keys, &self.sources, &v) {
+            if let Err(e) = kept {
+                self.menu.error(format!("Settings not saved: {e}"));
+                for k in &keys {
+                    v.set(k, &self.values.get(k));
                 }
             }
             self.use_values(set);
@@ -3313,7 +3550,14 @@ impl Play {
             // `--stress-settings`: the changes are not the player's.
             let kept = if self.stress.is_some() { "not saved: stress run" } else { "saved for this game" };
             println!("settings      {set}: {} ({kept})", changed.join(", "));
-            self.settings.edit(set, &v);
+            // A Model 3 set's edge smoothing is its own (`m3::menu::edit`).
+            match set.strip_prefix("model3/").and_then(romset::catalogue::model3) {
+                Some(entry) => {
+                    let music = self.m3_music(entry);
+                    m3::menu::edit(&mut self.settings, set, music, &self.values, &v)
+                }
+                None => self.settings.edit(set, &v),
+            }
         }
         self.use_values(set);
     }
@@ -3322,61 +3566,33 @@ impl Play {
     /// settings as the game has them, and which of the game's are its own
     /// (from `use_values`, so for the game the values are for).
     fn inherit_for(&mut self, set: &str) -> menu::Inherit {
-        let system = self.settings.system_for(set);
-        let own = std::array::from_fn(|i| {
-            self.sources[i] == settings::Source::Game && self.settings.removal_changes(set, KEYS[i])
-        });
-        let scopes = romset::games::find(set).map(romset::scopes::chain).unwrap_or_default();
-        let wider = std::array::from_fn(|i| {
-            use romset::scopes::Scope;
-            let at = *scopes.iter().find(|s| match s {
-                Scope::Cabinet(_) => self.sources[i] == settings::Source::Cabinet,
-                Scope::BoardRevision(_) => self.sources[i] == settings::Source::BoardRevision,
-                Scope::BoardFamily(_) => self.sources[i] == settings::Source::BoardFamily,
-                _ => false,
-            })?;
-            self.settings.says_at(at, KEYS[i]).then_some(at)
-        });
-        let plain = self.settings.system_for("");
-        menu::Inherit { system, plain, own, origins: self.sources, wider }
+        match set.strip_prefix("model3/").and_then(romset::catalogue::model3) {
+            Some(entry) => {
+                let music = self.m3_music(entry);
+                m3::menu::inherit(&mut self.settings, entry.id, music)
+            }
+            None => inherit_for(&mut self.settings, set, &self.sources),
+        }
     }
 
-    /// What System settings' pages say besides the settings: the folders,
-    /// and the games that keep their own values.
+    /// What System settings' pages say besides the settings ([`system_view`]).
     fn system_view(&mut self) -> menu::SystemView {
         let ids: Vec<&'static str> = self.games.iter().map(|g| g.id).collect();
-        let keepers = std::array::from_fn(|page| {
-            let kept = self.settings.games_keeping(&ids, &menu::page_keys(page));
-            let mut named: Vec<String> =
-                kept.iter().filter_map(|id| romset::games::find(id).ok()).map(|g| g.title.to_string()).collect();
-            named.sort();
-            named.dedup();
-            named
-        });
-        let packs_found = match &self.settings.packs_root {
-            Some(root) => ids.iter().filter(|id| root.join(id).join("texpack").is_dir()).count(),
-            None => 0,
-        };
-        let shown = |p: &Option<PathBuf>| p.as_ref().map(|p| p.display().to_string());
-        menu::SystemView {
-            rom: self.settings.rom.display().to_string(),
-            look: self.settings.look,
-            horizon: self.settings.horizon,
-            startup: self.settings.startup,
-            motion: self.settings.motion,
-            // (As the launcher counts them: a game's versions are one.)
-            games: library::cards(&self.games).len(),
-            packs: shown(&self.settings.packs_root),
-            packs_default: format!("{}", settings::data_dir().join("<game>").join("texpack").display()),
-            packs_found,
-            photos: shown(&self.settings.photos_root),
-            photos_default: match (settings::confined_data(), dirs::picture_dir()) {
-                (Some(d), _) => d.join("photos").join("<game>").display().to_string(),
-                (None, Some(p)) => p.join("reModel").join("<game>").display().to_string(),
-                (None, None) => settings::data_dir().join("<game>").join("photos").display().to_string(),
-            },
-            keepers,
+        // (As the launcher counts them: a game's versions are one.)
+        system_view(&mut self.settings, &ids, library::cards(&self.entries).len())
+    }
+
+    /// System settings' "Show experimental games": the launcher lists the
+    /// games not ready for release too (or no longer), at once.
+    fn show_experimental(&mut self, on: bool) {
+        if on == self.settings.experimental {
+            return;
         }
+        self.settings.experimental = on;
+        self.settings.save();
+        println!("launcher      experimental games {}", if on { "shown" } else { "hidden" });
+        self.entries = library::shown(&self.found, on);
+        self.launcher.set_games(&self.entries, &self.settings.recent);
     }
 
     /// Open the launcher, leaving the game (if any) where it was.
@@ -3384,17 +3600,28 @@ impl Play {
         let set = self.session.as_ref().map(|s| s.game.id);
         let left = self.left_picture();
         self.leave_game();
-        if std::mem::take(&mut self.place_kept) {
-            // In the header, where it covers nothing.
-            println!("notice        {PLACE_KEPT}");
-            self.launcher.say(PLACE_KEPT);
-        }
+        self.say_place_kept();
         self.returning = left.map(|(from, picture)| {
             let back = starting::Back::new(self.started.elapsed().as_secs_f64(), self.reduced_motion());
             starting::Returning { back, from, picture }
         });
+        self.back_to_launcher(set);
+    }
+
+    /// The place of the game just left, of either board, is kept: say so, in
+    /// the launcher's header, where it covers nothing.
+    fn say_place_kept(&mut self) {
+        if std::mem::take(&mut self.place_kept) {
+            println!("notice        {PLACE_KEPT}");
+            self.launcher.say(PLACE_KEPT);
+        }
+    }
+
+    /// The launcher up again after a game of either board (`set`: the one
+    /// left, selected and its place read again).
+    fn back_to_launcher(&mut self, set: Option<&str>) {
         self.launcher.set_versions(&self.settings.versions);
-        self.launcher.set_games(&self.games, &self.settings.recent);
+        self.launcher.set_games(&self.entries, &self.settings.recent);
         self.launcher.read_places(saves::dir);
         if let Some(set) = set {
             self.launcher.select_set(set);
@@ -3422,10 +3649,7 @@ impl Play {
     /// keys `typed`: opening, closing and moving about. A running game makes
     /// none: only the menu over it does.
     fn menu_cue(&mut self, typed: Option<menusound::Cue>) {
-        let open = self.menu.open;
-        if open != std::mem::replace(&mut self.menu_was_open, open) {
-            self.sound(if open { menusound::Cue::Select } else { menusound::Cue::Back });
-        } else if let Some(cue) = typed.filter(|_| open) {
+        if let Some(cue) = self.menu_sound.redrawn(self.menu.open, typed) {
             self.sound(cue);
         }
     }
@@ -3475,8 +3699,7 @@ impl Play {
         self.place_kept = false;
         self.starting = None;
         self.who.end_game();
-        self.lost = None;
-        self.waived.clear();
+        self.lost.end();
         let Some(mut s) = self.session.take() else { return };
         if let Some(r) = &mut self.rec {
             if !s.preview && keep {
@@ -3495,13 +3718,8 @@ impl Play {
                 core.forget_frame();
             }
         }
-        if let Some(p) = s.perf.as_ref().filter(|p| p.logs()) {
-            perf::emit(&p.summary());
-            perf::emit(&p.gaps_summary());
-            perf::emit(&perf::pipelines_text());
-            if let Some(path) = perf::file_path() {
-                println!("perf log      {}", path.display());
-            }
+        if let Some(p) = &s.perf {
+            p.finish();
         }
         if keep && !self.kept {
             s.save_eeprom();
@@ -3537,7 +3755,7 @@ impl Play {
         if !self.menu.pages.cabinet.waits() {
             return false;
         }
-        match self.menu.pages.cabinet.write(&settings::data_dir()) {
+        match self.menu.pages.cabinet.write() {
             Ok(()) => true,
             Err(e) => {
                 self.menu.error(format!("Cabinet settings: {e}"));
@@ -3553,7 +3771,7 @@ impl Play {
         let playing = self.session.as_ref().is_some_and(|s| !s.preview && Some(s.game.id) == set);
         if playing && !self.launcher.open {
             self.menu.pages.cabinet.keep(id, n);
-        } else if let Err(e) = self.menu.pages.cabinet.set_now(&settings::data_dir(), id, n) {
+        } else if let Err(e) = self.menu.pages.cabinet.set_now(id, n) {
             self.menu.error(format!("Cabinet settings: {e}"));
         } else {
             // (Continue may have gone.)
@@ -3577,14 +3795,18 @@ impl Play {
     /// (the default; `warm`: a game with no list yet gets one from a quiet
     /// run, `--jit-warm`), or the recompiled code. Games and the
     /// launcher's previews both start this way. Returns the list and where
-    /// it is kept, if the JIT is on.
+    /// it is kept, if the JIT is on. `shared`: a link session's list (its
+    /// first machine's), which its other machines share, as a Model 3 link
+    /// session's do (`m3::linked::machine`): one list a set, kept by the
+    /// session; none is returned then.
     fn setup_cpu(
         &self,
         machine: &mut model2::Machine,
         game: &'static romset::Game,
         geo: model2::geo::GeoMode,
         warm: bool,
-    ) -> Option<(PathBuf, Arc<model2::jit::HotList>)> {
+        shared: Option<&Arc<model2::jit::HotList>>,
+    ) -> Option<jitlist::JitList> {
         if self.opts.interp {
             machine.disable_native();
             return None;
@@ -3592,13 +3814,18 @@ impl Play {
         if !self.opts.jit {
             return None;
         }
-        let path = jit_list_path(game.id);
-        let list = Arc::new(model2::jit::HotList::load(&path));
-        if warm && list.is_empty() && self.opts.jit_warm {
-            jit_warm(game, self.settings.rom.clone(), geo, list.clone(), path.clone());
+        if let Some(list) = shared {
+            if let Err(e) = machine.enable_jit_with(model2::jit::Config::default(), Some(list.clone())) {
+                eprintln!("warning: no JIT: {e}; the i960 runs without it");
+            }
+            return None;
         }
-        match machine.enable_jit_with(model2::jit::Config::default(), Some(list.clone())) {
-            Ok(()) => Some((path, list)),
+        let l = jitlist::JitList::open(game.id);
+        if warm && l.list().is_empty() && self.opts.jit_warm {
+            jit_warm(game, self.settings.rom.clone(), geo, l.list().clone(), l.path().clone());
+        }
+        match machine.enable_jit_with(model2::jit::Config::default(), Some(l.list().clone())) {
+            Ok(()) => Some(l),
             Err(e) => {
                 eprintln!("warning: no JIT: {e}; the i960 runs without it");
                 None
@@ -3616,9 +3843,10 @@ impl Play {
         values: &GameSettings,
         warm: bool,
         linked: bool,
-    ) -> (model2::Machine, Option<(PathBuf, Arc<model2::jit::HotList>)>) {
+        shared: Option<&Arc<model2::jit::HotList>>,
+    ) -> (model2::Machine, Option<jitlist::JitList>) {
         let mut machine = model2::Machine::new(roms);
-        let jit_list = self.setup_cpu(&mut machine, game, values.geo_mode(), warm);
+        let jit_list = self.setup_cpu(&mut machine, game, values.geo_mode(), warm, shared);
         machine.bus.geo.set_mode(values.geo_mode());
         machine.bus.geo.set_smooth(values.motion_on() && !linked);
         // Smooth shading and material maps light from what the
@@ -3659,11 +3887,17 @@ impl Play {
         self.leave_game();
         self.cabinet.steer = Default::default();
         self.steer_ab = false;
-        self.overlay_data.reset();
+        self.perf_overlay.data.reset();
         self.previews.cancel_all();
+        self.close_m3_preview();
         // (Taken for any start: it is not held while a game runs.)
         // (A network game's hash is agreed from the files as they are.)
-        let kept_roms = kept_for(self.preview_roms.take(), &self.settings.rom, set).filter(|_| net.is_none());
+        let kept_roms = kept_for(self.preview_roms.take(), &self.settings.rom, set).filter(|_| net.is_none()).and_then(
+            |c| match c {
+                preview::Chips::Model2(roms) => Some(roms),
+                preview::Chips::Model3(_) => None,
+            },
+        );
         self.use_values(set);
         let values = self.values.clone();
         let started = romset::games::find(set).map_err(|e| e.to_string()).and_then(|game| {
@@ -3726,7 +3960,7 @@ impl Play {
                 }
             }
             let (mut machine, jit_list) =
-                self.new_machine(&roms, game, &values, true, linked.is_some() || net_play.is_some());
+                self.new_machine(&roms, game, &values, true, linked.is_some() || net_play.is_some(), None);
             let eeprom_factory = machine.bus.eeprom.save();
             // The game's own EEPROM, or in link play the linked set's own (the
             // player's single-player settings are only where it starts from,
@@ -3862,7 +4096,7 @@ impl Play {
             };
             if recording {
                 let name = self.opts.record.clone().flatten();
-                let (dir, name) = rec::target(name.as_deref(), game.id, &settings::data_dir());
+                let (dir, name) = rec::target(name.as_deref(), game.id, &settings::data_dir().join(game.id));
                 let keys = ["preset", "exact", "run_ahead", "smooth", "aa", "temporal", "render", "depth", "shading"];
                 let settings_line = keys.iter().map(|k| format!("{k} {}", values.get(k))).collect::<Vec<_>>().join(" ");
                 self.rec = Some(rec::Rec::new(dir, name, self.opts.hash_every, settings_line));
@@ -3891,6 +4125,7 @@ impl Play {
                     mine.as_deref(),
                     free_play,
                     s.sound.as_ref(),
+                    s.machine.jit_list(),
                 )?);
             }
             if values.catalogue {
@@ -3917,33 +4152,11 @@ impl Play {
             self.menu.pages.wheel.next_game();
             self.ff_start(&mut s, &values);
             if self.opts.perf_log || self.rec.is_some() {
-                // The report's header: what the machine and settings are,
-                // with no names, paths or other personal data.
-                let keys = ["preset", "exact", "run_ahead", "smooth", "aa", "temporal", "render", "depth", "shading"];
-                let v = &values;
                 // The perf lines also go to a file: the run's own, or the one asked for.
-                let path = self
-                    .rec
-                    .as_ref()
-                    .map(|r| r.perf_log())
-                    .or_else(|| self.opts.perf_log_file.clone())
-                    .unwrap_or_else(|| perf::default_path(&settings::data_dir().join("perf"), game.id, 20));
-                match perf::open_file(&path) {
-                    Ok(()) => println!("perf log      {}", path.display()),
-                    Err(e) => eprintln!("perf log      {}: {e}; printing only", path.display()),
-                }
-                perf::emit(&format!(
-                    "machine       reModel {}; {}; {}; settings: {}",
-                    remodel_version::VERSION,
-                    log::os_details(),
-                    log::host(),
-                    keys.iter().map(|k| format!("{k} {}", v.get(k))).collect::<Vec<_>>().join(", "),
-                ));
-                if let Some(c) = log::physical_cores() {
-                    perf::emit(&format!("machine       {c} physical cores"));
-                }
+                let file = self.rec.as_ref().map(|r| r.perf_log()).or_else(|| self.opts.perf_log_file.clone());
+                perf::start(game.id, file, &values);
             }
-            s.perf = Some(perf::PerfLog::new(game.id, &s.machine, self.opts.perf_log || self.rec.is_some()));
+            s.perf = Some(perf::PerfLog::new(game.id, &s.machine, FPS, self.opts.perf_log || self.rec.is_some()));
             // Photo mode's time scrub: the game's last seconds.
             if self.opts.photo_history > 0.0 && s.alone() {
                 let mut h = model2::photo::History::new(self.opts.photo_history, 60);
@@ -3994,8 +4207,7 @@ impl Play {
                     library::Start::New => None,
                     library::Start::Resume => Some((resume_path(&key), "Continued".to_string())),
                     library::Start::Before => Some((saves::before_file(&key), "Continued from before that".into())),
-                    library::Start::Slot(0) => Some((saves::slot_file(&key, 0), "Quick loaded".into())),
-                    library::Start::Slot(n) => Some((saves::slot_file(&key, n), format!("Loaded: slot {n}"))),
+                    library::Start::Slot(n) => Some((saves::slot_file(&key, n), saves::slot_said(n, false))),
                 };
                 // A place that does not load starts nothing: a game run on
                 // from power-on would be kept over it on the way out.
@@ -4032,7 +4244,8 @@ impl Play {
     /// The other machines of a one-screen link game of `players` cabinets
     /// (player 1's is the session's own), joined by a hub: each with its own
     /// EEPROM from `link_dir` (else `mine`, the player's own settings), its
-    /// sound if the link audio setting gives it a share, and its `--input`.
+    /// sound if the link audio setting gives it a share, and its `--input`;
+    /// their JITs share the session's hot-block list (`list`).
     #[allow(clippy::too_many_arguments)]
     fn link_set(
         &mut self,
@@ -4045,11 +4258,12 @@ impl Play {
         mine: Option<&[u8]>,
         free_play: bool,
         sound: Option<&Sound>,
+        list: Option<&Arc<model2::jit::HotList>>,
     ) -> Result<link::LinkSet, String> {
         let mut machines = Vec::new();
         let mut sounds = Vec::new();
         for i in 1..players {
-            let (mut m, _) = self.new_machine(roms, game, values, false, true);
+            let (mut m, _) = self.new_machine(roms, game, values, false, true, list);
             let own = std::fs::read(link_dir.join(format!("eeprom-{i}.bin"))).ok().or(mine.map(<[u8]>::to_vec));
             let base = lp.base_with_free_play(own.as_deref(), free_play);
             link::load_settings(&mut m, lp, base.as_deref(), i, players);
@@ -4086,16 +4300,49 @@ impl Play {
     /// Start the launcher's preview from what a preview job got ready.
     fn start_preview(&mut self, r: preview::Ready) {
         let t = Instant::now();
-        let preview::Ready { game, roms, rom, stamp, machine, live, made, took, built, loaded, .. } = r;
-        self.preview_roms = Some((rom, stamp, game.id, roms));
+        let preview::Ready { set, chips, rom, stamp, built, made, took, building, loaded, .. } = r;
+        self.preview_roms = Some((rom, stamp, set, chips));
+        let title = match built {
+            preview::Built::Model2 { game, machine, live, .. } => {
+                self.start_preview_model2(game, machine, live.map(|l| *l));
+                game.title
+            }
+            preview::Built::Model3(p) => {
+                if !self.start_preview_model3(*p) {
+                    return;
+                }
+                romset::catalogue::model3(set).map_or(set, |e| e.title)
+            }
+        };
+        self.preview.shown = None;
+        self.preview.drawn_size = None;
+        self.preview.leaving = None;
+        println!(
+            "preview       {title} ({set}): {} in {:.0} ms off the main thread (machine {:.0} ms, state {:.0} ms), \
+             started in {:.0} ms",
+            if made { "made the attract state" } else { "loaded" },
+            took.as_secs_f64() * 1000.0,
+            building.as_secs_f64() * 1000.0,
+            loaded.as_secs_f64() * 1000.0,
+            t.elapsed().as_secs_f64() * 1000.0,
+        );
+    }
+
+    /// A Model 2 game's preview: its machine and sound boards as a session.
+    fn start_preview_model2(
+        &mut self,
+        game: &'static romset::Game,
+        machine: model2::Built,
+        live: Option<model2::audio::Live>,
+    ) {
         let mut machine = machine.take();
         // The i960 as in a game (previews were interpreted: with smooth
         // motion on, that was 2 to 3 times the game's emulation time).
-        self.setup_cpu(&mut machine, game, self.values.geo_mode(), false);
+        self.setup_cpu(&mut machine, game, self.values.geo_mode(), false, None);
         let sound = live.and_then(|mut live| {
             let mix = (self.values.sfx_db + PREVIEW_DB - 60.0, self.values.music_db + PREVIEW_DB - 60.0);
             live.set_mix(mix.0, mix.1);
-            let mut snd = Sound::with_boards(live).inspect_err(|e| eprintln!("{e}; previews without sound")).ok()?;
+            let mut snd = Sound::start(live).inspect_err(|e| eprintln!("{e}; previews without sound")).ok()?;
             snd.at(&machine.bus);
             Some(snd)
         });
@@ -4109,27 +4356,74 @@ impl Play {
             ..Session::new(game, machine, sound, self.values.geo_chip, self.joy.profile(game.cabinet))
         });
         self.preview.from = self.session.as_ref().map_or(0, |s| s.machine.frames);
-        self.preview.shown = None;
-        self.preview.drawn_size = None;
-        self.preview.leaving = None;
         self.sync.reset();
         self.reset_cost();
-        println!(
-            "preview       {} ({}): {} in {:.0} ms off the main thread (machine {:.0} ms, state {:.0} ms), \
-             started in {:.0} ms",
-            game.title,
-            game.id,
-            if made { "made the attract state" } else { "loaded" },
-            took.as_secs_f64() * 1000.0,
-            built.as_secs_f64() * 1000.0,
-            loaded.as_secs_f64() * 1000.0,
-            t.elapsed().as_secs_f64() * 1000.0,
-        );
+    }
+
+    /// A Model 3 set's preview: its session started on this window's GPU
+    /// device, its board model on a thread of its own as in play; the
+    /// launcher draws its pictures (`m3::Session::preview_draw`). False if
+    /// it could not start (remembered as failed).
+    fn start_preview_model3(&mut self, p: m3::Prepared) -> bool {
+        let Some(g) = &mut self.gpu else { return false };
+        let set = p.set().to_string();
+        let core = g.drawer.core();
+        let host = m3::Host {
+            window: g.window.clone(),
+            device: core.renderer.device().clone(),
+            queue: core.renderer.queue().clone(),
+            config: g.config.clone(),
+            copy_offered: false,
+            was_windowed: true,
+        };
+        // (Nothing to wake: the launcher redraws at the display's rate
+        // while a preview plays, and takes the newest picture each time.)
+        let wake: m3::Waker = Arc::new(|_| {});
+        match m3::Session::start(p, host, wake) {
+            Ok(s) => {
+                // (Its attract frame, which Settings' picture is held a few
+                // frames past, as a Model 2 preview's.)
+                self.preview.from = s.preview_frame();
+                self.m3_preview = Some(s);
+                true
+            }
+            Err(e) => {
+                eprintln!("preview       {set}: {e}");
+                self.preview.failed.insert(&set, e, &self.settings.rom);
+                false
+            }
+        }
+    }
+
+    /// The Model 3 set's preview ends, nothing kept, the launcher's frames
+    /// not held up (`m3::Session::end_preview`).
+    fn close_m3_preview(&mut self) {
+        if let Some(s) = self.m3_preview.take() {
+            let (t, set) = (Instant::now(), s.set().to_string());
+            // (Its memory goes back to the system as the next preview job
+            // starts, off this thread: `preview::give_back`.)
+            s.end_preview();
+            println!("preview       {set}: closed in {:.0} ms", t.elapsed().as_secs_f64() * 1000.0);
+        }
+    }
+
+    /// The set the launcher's preview shows (either board's).
+    fn previewing(&self) -> Option<&str> {
+        match (&self.session, &self.m3_preview) {
+            (Some(s), _) if s.preview => Some(s.game.id),
+            (_, Some(m)) => Some(m.set()),
+            _ => None,
+        }
     }
 
     /// Draw the preview as the screen would show the game (its settings
     /// stand beside it), or as the launcher shows it again.
     fn present_preview(&mut self, on: bool) {
+        // A Model 3 set's: drawn again with its settings, or plain.
+        if let Some(m) = self.m3_preview.as_mut().filter(|m| m.presented != on) {
+            m.presented = on;
+            self.preview.drawn_size = None;
+        }
         let light = on && self.values.side_channel_on();
         let Some(s) = self.session.as_mut().filter(|s| s.preview && s.presented != on) else { return };
         s.presented = on;
@@ -4154,9 +4448,23 @@ impl Play {
 
     /// Set the launcher's preview up for Settings' picture, or back. The
     /// picture is the game at its attract frame, held still: a preview that
-    /// has run on is started again there.
+    /// has run on is started again there. Either board's preview, by the
+    /// same rules: a Model 3 set's board model runs on its own thread, so it
+    /// is told the frame to hold at (`m3::Session::preview_hold_at`) where
+    /// a Model 2 preview's frames are run here (`Session::runs_beside`).
     fn prepare_sample(&mut self) {
         let on = self.wants_sample();
+        if let Some(m) = self.m3_preview.as_mut().filter(|m| m.sample != on) {
+            self.preview.drawn_size = None;
+            self.preview.sampled = None;
+            if on && m.preview_frame() > self.preview.from + SAMPLE_FRAMES {
+                self.close_m3_preview();
+                return;
+            }
+            m.sample = on;
+            m.preview_hold_at(on.then_some(self.preview.from + SAMPLE_FRAMES));
+            return;
+        }
         let Some(s) = self.session.as_mut().filter(|s| s.preview && s.sample != on) else { return };
         self.preview.drawn_size = None;
         self.preview.sampled = None;
@@ -4180,9 +4488,13 @@ impl Play {
         self.menu.pages.has_game = game.is_some();
         self.menu.pages.own_style = false;
         self.menu.pages.shown_game = game.map(|g| g.title);
-        let of = self.session.as_ref().filter(|s| s.sample).map(|s| s.game.id);
-        let shown = of.filter(|id| game.is_some_and(|g| g.id == *id));
-        let Some(id) = shown.filter(|_| self.menu.pages.wants_picture()) else {
+        let of = match (&self.session, &self.m3_preview) {
+            (Some(s), _) if s.sample => Some(s.game.id),
+            (_, Some(m)) if m.sample => Some(m.set()),
+            _ => None,
+        };
+        let shown = game.filter(|g| of == Some(g.id));
+        let Some(entry) = shown.filter(|_| self.menu.pages.wants_picture()) else {
             if let Some(g) = self.gpu.as_mut().filter(|g| g.live.is_some()) {
                 let (view, origin) = (g.view, g.origin);
                 live_picture(g, None, &view, origin, None);
@@ -4190,7 +4502,11 @@ impl Play {
             self.menu.pages.live = None;
             return;
         };
-        let values = self.settings.system_for(id);
+        // (Its place in the settings, either board's: `model3/SET` for a Model 3 set.)
+        let values = self.settings.system_for(&library::home(&entry));
+        if self.m3_preview.as_ref().is_some_and(|m| m.sample) {
+            return self.draw_m3_sample(size, values);
+        }
         // (What the launcher's game has of its own stays out of it.)
         let kept = std::mem::replace(&mut self.values, values);
         let close = self.menu.pages.closeup();
@@ -4220,6 +4536,29 @@ impl Play {
         self.values = kept;
     }
 
+    /// [`Play::draw_sample`] for a Model 3 set: its preview's newest picture
+    /// drawn by its session (`m3::Session::preview_draw`) into the same
+    /// texture, as the window would show it with `values`.
+    fn draw_m3_sample(&mut self, size: [u32; 2], values: GameSettings) {
+        let close = self.menu.pages.closeup();
+        let size = if close { CLOSEUP } else { size };
+        let g = self.gpu.as_mut().unwrap();
+        // (The texture, made at `size`; where the picture is in it comes after.)
+        let [w, h] = size;
+        live_picture_at(g, Some(size), [0.0, 0.0, w as f32, h as f32]);
+        let Some(texture) = g.live.as_ref().map(|l| l.texture.clone()) else { return };
+        let same = self.preview.sampled.as_ref().is_some_and(|(at, v)| *at == size && *v == values);
+        let again = !same || self.redraws.is_multiple_of(30);
+        self.preview.sampled = Some((size, values.clone()));
+        let Some(m) = self.m3_preview.as_mut() else { return };
+        m.preview_draw(&texture, (w, h), m3::preview::PreviewAs::Sample(&values, close), again);
+        let place = m.preview_place((w, h));
+        let g = self.gpu.as_mut().unwrap();
+        self.menu.pages.live = place.and_then(|p| {
+            live_picture_at(g, Some(size), [p[0] * w as f32, p[1] * h as f32, p[2] * w as f32, p[3] * h as f32])
+        });
+    }
+
     /// The view the style's close-up is drawn in: the cabinet's shape, filling
     /// [`CLOSEUP`].
     fn closeup_view(&self) -> model2::video::View {
@@ -4232,12 +4571,12 @@ impl Play {
 
     fn save_slot(&mut self, slot: u8) {
         if self.session.as_ref().is_some_and(|s| s.net.is_some()) {
-            return self.menu.error("Save states are off in a network game".to_string());
+            return self.menu.error(saves::NET_SAVES.to_string());
         }
         let Some(s) = self.session.as_mut().filter(|s| !s.preview) else { return };
         let data = s.save_state();
         let path = s.slot_path(slot);
-        let result = path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|_| std::fs::write(&path, data));
+        let result = saves::write_whole(&path, &data);
         println!(
             "save          {} frame {}: {} ({})",
             s.game.id,
@@ -4248,7 +4587,7 @@ impl Play {
         if let Some(l) = &mut s.link {
             println!("{}", saves::link_hash_line(l.combined_hash(&mut s.machine), s.machine.frames, "saved"));
         }
-        let name = if slot == 0 { "Saved: quick save".to_string() } else { format!("Saved: slot {slot}") };
+        let name = saves::slot_said(slot, true);
         match result {
             Ok(()) => {
                 self.rec_event(format!("save slot={slot}"));
@@ -4347,10 +4686,10 @@ impl Play {
             return false;
         };
         if !path.is_file() {
-            self.menu.warn(if slot == 0 { "No quick save yet" } else { "That slot is empty" });
+            self.menu.warn(saves::empty_said(slot));
             return false;
         }
-        let done = if slot == 0 { "Loaded: quick save".to_string() } else { format!("Loaded: slot {slot}") };
+        let done = saves::slot_said(slot, false);
         self.load_file(&path, &done)
     }
 
@@ -4383,7 +4722,7 @@ impl Play {
     /// so a failure is left to the caller, which drops it.
     fn load_file_at(&mut self, path: &Path, done: &str, at_start: bool) -> bool {
         if self.session.as_ref().is_some_and(|s| s.net.is_some()) {
-            self.menu.error("Save states are off in a network game".to_string());
+            self.menu.error(saves::NET_SAVES.to_string());
             return false;
         }
         self.cabinet.steer = Default::default();
@@ -4393,7 +4732,7 @@ impl Play {
             Ok(d) => d,
             Err(e) => {
                 eprintln!("can't read {}: {e}", path.display());
-                self.menu.error("That save can't be read. The log has the details.".to_string());
+                self.menu.error(saves::UNREADABLE.to_string());
                 return false;
             }
         };
@@ -4445,7 +4784,7 @@ impl Play {
                     core.frame.forget();
                     core.views.iter_mut().for_each(|v| v.frame.forget());
                 }
-                self.menu.notify(if marked { format!("{done}, cheats on") } else { done.to_string() });
+                self.menu.notify(saves::loaded_said(done, marked));
             }
             // Refused before anything was loaded: play on.
             Err(e) if s.machine.loads() == loads || at_start => self.menu.error(format!("Not loaded: {e}")),
@@ -4487,9 +4826,18 @@ impl Play {
                 snd.set_mix(new.sfx_db + PREVIEW_DB, new.music_db + PREVIEW_DB);
             }
         }
+        // A Model 3 set's beside its settings, the same.
+        if let Some(m) = self.m3_preview.as_ref().filter(|m| m.presented) {
+            self.preview.drawn_size = None;
+            m.preview_mix(new.sfx_db + PREVIEW_DB, new.music_db + PREVIEW_DB);
+        }
         if (old.sfx_db, old.music_db) != (new.sfx_db, new.music_db) && !preview {
             if let Some(snd) = self.session.as_ref().and_then(|s| s.sound.as_ref()) {
                 snd.set_mix(new.sfx_db, new.music_db);
+            }
+            // Link play: every machine's sound boards, not just seat 0's.
+            if let Some(l) = self.session.as_ref().and_then(|s| s.link.as_ref()) {
+                l.set_mix(new.sfx_db, new.music_db);
             }
         }
         let dropped = self.session.as_ref().is_some_and(|s| s.run_ahead_dropped);
@@ -4599,11 +4947,6 @@ impl Play {
         self.surround.mode(&self.values)
     }
 
-    /// What the Side fill row's Auto names.
-    fn fill_hint(&self) -> Option<bezel_frame::Fill> {
-        self.surround.fill_hint(&self.values)
-    }
-
     /// The player's frame and how it is drawn in a `w` x `h` window, when it is.
     fn frame_plan(&self, w: u32, h: u32) -> Option<(&bezel_frame::Frame, bezel_frame::Plan)> {
         self.surround.frame_plan(&scene!(self), w, h).filter(|_| self.gun_border().is_none())
@@ -4618,7 +4961,8 @@ impl Play {
         let quality = game_quality(&self.values, self.temporal_supported, &self.menu.pages, s.game);
         let tube = quality.filter.curve_and_corner();
         let target = surround::session::Target { w, h, pic, snap, tube };
-        self.surround.job(&s.machine, &scene!(self), &target)
+        let signals = |k: &romset::scopes::GameKey| surround::session::Surround::signals(&s.machine, k);
+        self.surround.job(signals, &scene!(self), &target)
     }
 
     /// The surface is copyable (`COPY_SRC`) just while a surround job reads
@@ -4647,17 +4991,23 @@ impl Play {
         self.surround.refresh_frame(&scene!(self), wake)
     }
 
-    /// The names the Bezel row lists for the game: the frames that apply.
-    fn bezel_files(&mut self) -> Vec<String> {
+    /// What the menu's Bezel rows show of the frame in a `w` x `h` window
+    /// (`surround::session::Surround::menu_facts`): the frames that apply
+    /// to the game, the one in use and what it does.
+    fn bezel_facts(&mut self, w: u32, h: u32) -> surround::session::MenuFacts {
         let game = self.session.as_ref().map(|s| romset::scopes::GameKey::of(s.game));
         let shown = self.menu.visible();
-        self.surround.files(game, shown)
+        let scene = scene!(self);
+        self.surround.menu_facts(&scene, w, h, game, shown)
     }
 
     /// The game's current frame as a PNG for a report (`frame.png`): 640x480,
     /// the game's own picture without the menu or bezel. None in the
     /// launcher, photo mode, or when it can't be drawn.
     fn report_frame_png(&mut self) -> Option<Vec<u8>> {
+        if let Some(m) = &mut self.m3 {
+            return m.report_frame_png();
+        }
         let (w, h, rgba) = self.game_frame((640, 480))?;
         let rgb: Vec<u8> = rgba.as_chunks::<4>().0.iter().flat_map(|p| [p[0], p[1], p[2]]).collect();
         Some(png::encode_rgb(w as usize, h as usize, &rgb))
@@ -4705,7 +5055,6 @@ impl Play {
             self.sync_pack();
             let (view, origin) = self.fit(w, h);
             let link_views = self.link_views(w, h);
-            let frame_plan = self.frame_plan(w, h).map(|(_, p)| p);
             let border = self.border_round(&view, origin, h);
             let bordered = self.gun_border().is_some();
             // `--shot-frames` eases from frame to frame, as a window does.
@@ -4717,27 +5066,12 @@ impl Play {
             let pack_text = self.pack_text();
             let materials_text = self.materials_text();
             let look_now = self.look_current();
-            let frame_used = self.surround.frame_used(&self.values);
-            let light_hint = frame_used.and_then(|f| f.sidecar.lighting);
-            // (One being decoded counts, so the rows do not flicker.)
-            let has_frame = frame_used.is_some() || (self.surround.frame_load.is_some() && self.values.bezel);
-            let fill_hint = self.fill_hint();
-            let has_wings = frame_used.is_some_and(|f| f.has_wings());
-            let shape = self.surround.shape_facts(&scene!(self), w, h);
-            let bezel_files = self.bezel_files();
-            // (Named only while it is drawn, not hidden for this picture shape.)
-            let frame_name = self
-                .surround
-                .frame
-                .as_ref()
-                .filter(|_| self.values.bezel && frame_plan.is_some())
-                .map(|f| f.name.clone());
-            let frame_loading = self.surround.frame_load.is_some();
+            let facts = self.bezel_facts(w, h);
             let room = self.session.as_ref().and_then(|s| self.run_ahead_room(s.game.id));
             let inherit = self.session.as_ref().map(|s| s.game.id).map(|id| self.inherit_for(id));
             // A network game's badge (the F7 overlay is not in a `--shot`).
             let net_panel = self.session.as_ref().and_then(|s| s.net.as_ref()).and_then(|n| n.panel.clone());
-            let overlay_off = overlay::Setting { mode: overlay::Mode::Off, ..self.overlay_set };
+            let overlay_off = overlay::Setting { mode: overlay::Mode::Off, ..self.perf_overlay.set };
             let close_view = self.closeup_view();
             let system_view = self.menu.system.then(|| self.system_view());
             let system_values = self.menu.system.then(|| self.settings.system_for(""));
@@ -4816,30 +5150,29 @@ impl Play {
             let players_set = self.who.is_set(&seating.ctx());
             let (menu, joy) = (&mut self.menu, &mut self.joy);
             let cheats = s.cheat_rows();
-            let system_mode = system_values.is_some();
-            let mut values = system_values.unwrap_or_else(|| self.values.clone());
-            if system_mode {
-                // (As in a window: Controls is about a kind of game there.)
-                let kind = menu.pages.controls_kind();
-                pages::controls::lend(&self.settings.kind_values(kind), &mut values);
-            }
+            let mut values = match &system_values {
+                Some(system) => system_shown(&mut self.settings, &menu.pages, system),
+                None => self.values.clone(),
+            };
             let mut fullscreen = self.settings.fullscreen;
             let keeps = menu::Keeps { all_games: self.settings.all_games_preset(s.game.id) };
             let menu_view = menu::View {
                 playing: Some(s.game.title),
                 saves: &slots,
                 game: system_view.is_none().then_some(s.game),
+                set: None,
+                offers: menu.offers,
                 picture: Some([origin.0 as f32, origin.1 as f32, view.width as f32, view.height as f32]),
                 keeps,
-                bezel_files: &bezel_files,
-                frame_name: frame_name.as_deref(),
-                frame_loading,
-                light_hint,
+                bezel_files: &facts.files,
+                frame_name: facts.frame_name.as_deref(),
+                frame_loading: facts.frame_loading,
+                light_hint: facts.light_hint,
                 no_surface_copy: false,
-                has_frame,
-                fill_hint,
-                has_wings,
-                shape,
+                has_frame: facts.has_frame,
+                fill_hint: facts.fill_hint,
+                has_wings: facts.has_wings,
+                shape: facts.shape,
                 inherit: inherit.as_ref().filter(|_| system_view.is_none()),
                 system: system_view.as_ref(),
                 players: &who_plays,
@@ -4873,8 +5206,8 @@ impl Play {
                 core.surround.draw(core.renderer.device(), core.renderer.queue(), &texture, sj);
             }
             draw_overlay(g, &target, false, [w, h], Some(ppp), |ctx| {
-                if let Some((cells, views, empty, names, title)) = &lui {
-                    link_labels(ctx, ctx.pixels_per_point(), cells, views, *empty, names, title);
+                if let Some(tags) = &lui {
+                    tags.paint(ctx, ctx.pixels_per_point());
                 }
                 if let Some(mode) = operator_bar.as_ref().filter(|_| !menu.open) {
                     operator::paint(
@@ -5275,7 +5608,7 @@ impl Play {
             stress::Action::Preset(p) => {
                 // The game running, else the launcher's selection (whose
                 // preview then draws with the new settings).
-                let Some(game) = self.session.as_ref().map(|s| s.game).or_else(|| self.launcher.selected()) else {
+                let Some(game) = self.session.as_ref().map(|s| s.game).or_else(|| self.launcher.selected_game()) else {
                     return;
                 };
                 self.use_values(game.id);
@@ -5285,7 +5618,7 @@ impl Play {
             }
             stress::Action::Set(changes) => {
                 let Some(id) =
-                    self.session.as_ref().map(|s| s.game.id).or_else(|| self.launcher.selected().map(|g| g.id))
+                    self.session.as_ref().map(|s| s.game.id).or_else(|| self.launcher.selected_game().map(|g| g.id))
                 else {
                     return;
                 };
@@ -5307,7 +5640,7 @@ impl Play {
             let core = g.drawer.core();
             core.surface.configure(core.renderer.device(), &g.config);
             // A resize can mean the window moved to another monitor.
-            g.refresh = refresh_hz(&g.window);
+            g.refresh = refresh_hz(&g.window).or(self.opts.more.refresh);
             let display = describe_display(&g.window);
             if g.window.current_monitor().is_some() && display != self.display {
                 println!("display       {display}; window {}x{}", g.config.width, g.config.height);
@@ -5375,7 +5708,7 @@ impl Play {
         }
         self.opts.vrr = None;
         self.settings.vrr = on;
-        self.present_rate.clear();
+        self.perf_overlay.presents.clear();
         self.settings.save();
     }
 
@@ -5404,41 +5737,41 @@ impl Play {
     /// read through its bindings from the devices as they are (not the
     /// menu's gate), for the check's counters.
     fn check_sample(&mut self) {
-        let now = Instant::now();
         let Some(s) = self.session.as_ref().filter(|s| !s.preview) else { return };
-        let b = &s.bindings;
-        let n = b.controls().buttons.len();
         let pad = self.gilrs.as_ref().and_then(|g| self.pad.map(|id| g.gamepad(id)));
         let tuning = self.values.tuning.with_feel_bypassed(self.steer_ab);
-        let axes = pad.as_ref().map(controls::raw_axes);
-        let mut dirs = romset::StickDirs::default();
-        let dirs = controls::read_sticks(&mut dirs, axes.as_ref(), tuning);
-        let buttons = controls::buttons_down(|b| pad.as_ref().is_some_and(|p| p.is_pressed(b)));
-        let devices = controls::Devices {
-            keys: &self.keys,
-            axes,
-            buttons,
+        inputcheck::sample(
+            &s.bindings,
+            &self.keys,
+            pad,
             tuning,
-            dirs,
-            steer: [0.0; 8],
-            joy: Some(&self.joy),
-            mine: None,
-            wheel: self.values.wheel,
-        };
-        inputcheck::with(|l| {
-            if l.acts.len() != n {
-                let acts = (0..n)
-                    .map(|i| {
-                        let keys = b.button(i).iter().map(|x| x.text()).collect::<Vec<_>>().join(" / ");
-                        (b.controls().buttons[i].label(), keys)
-                    })
-                    .collect();
-                l.set_actions(acts);
+            (Some(&self.joy), self.values.wheel),
+            inputcheck::FRAME,
+        );
+    }
+
+    /// While the report pages are open (the menu's, or a Model 3 set's),
+    /// the facts only the player has kept fresh: the game's frame when they
+    /// open, the rest once a second.
+    fn report_tick(&mut self) {
+        if self.menu.reporting() || self.m3.as_ref().is_some_and(m3::Session::reporting) {
+            // The report was just opened: the game's own frame now, before the
+            // menu has covered it (the menu is drawn over it, not into it).
+            if !self.report_was_open {
+                self.report_was_open = true;
+                self.refresh_report_facts();
+                let png = self.report_frame_png();
+                if let Some(p) = report::facts().played.as_mut() {
+                    p.frame = png;
+                }
             }
-            for i in 0..n {
-                l.action_device(i, model2::input::held(&devices, b.button(i)), now);
+            if report::due() {
+                self.refresh_report_facts();
             }
-        });
+        } else if self.report_was_open {
+            self.report_was_open = false;
+            report::facts().played = None;
+        }
     }
 
     /// What only the player can see, for a report (`report::Facts`): the
@@ -5447,28 +5780,34 @@ impl Play {
         let mut f = report::facts();
         f.launcher_seen = self.launcher_seen;
         let before = f.played.take();
-        f.played = self.session.as_ref().filter(|s| !s.preview).map(|s| report::Played {
-            game: s.game.id.to_string(),
-            cheats_on: cheats::rows(&s.cheat_defs, &s.machine.bus.holds)
-                .into_iter()
-                .filter(|r| r.on)
-                .map(|r| r.label)
-                .collect(),
-            cheats_ever: s.cheats_ever.clone(),
-            states: s.states_loaded.clone(),
-            pacing: s.pacing.text(Instant::now(), s.sound.as_ref().map(|snd| snd.queue.lock().unwrap().underruns))
-                + "\n"
-                + &s.perf.as_ref().map_or(String::new(), perf::PerfLog::late_text),
-            net: s.net.as_ref().map(|n| {
-                let audio = s.sound.as_ref().map(|snd| snd.overlay_facts()).map(|a| netverdict::AudioNote {
-                    queued_ms: a.queued * 1000.0,
-                    aim_ms: a.aim * 1000.0,
-                    underruns: a.underruns,
-                    step: a.ratio,
-                });
-                n.report_text(s.game.id, s.machine.frames, audio)
-            }),
-            frame: before.filter(|p| p.game == s.game.id).and_then(|p| p.frame),
+        // A Model 3 set's session says its own (`m3/report.rs`).
+        if let Some(m) = &self.m3 {
+            drop(f);
+            let played = m.played(before.clone());
+            f = report::facts();
+            f.played = Some(played);
+        }
+        f.played = f.played.take().or_else(|| {
+            self.session.as_ref().filter(|s| !s.preview).map(|s| report::Played {
+                game: s.game.id.to_string(),
+                title: s.game.title.to_string(),
+                cheats_on: cheats::rows(&s.cheat_defs, &s.machine.bus.holds)
+                    .into_iter()
+                    .filter(|r| r.on)
+                    .map(|r| r.label)
+                    .collect(),
+                cheats_ever: s.cheats_ever.clone(),
+                states: s.states_loaded.clone(),
+                pacing: s.pacing.text(Instant::now(), s.sound.as_ref().map(|snd| snd.queue.lock().unwrap().underruns))
+                    + "\n"
+                    + &s.perf.as_ref().map_or(String::new(), perf::PerfLog::late_text),
+                net: s.net.as_ref().map(|n| {
+                    let audio = s.sound.as_ref().map(|snd| snd.overlay_facts().into());
+                    n.report_text(s.game.id, s.machine.frames, audio)
+                }),
+                frame: before.filter(|p| p.game == s.game.id).and_then(|p| p.frame),
+                kept: None,
+            })
         });
         f.pads = self.gilrs.as_ref().map_or_else(Vec::new, |g| g.gamepads().map(|(_, p)| describe_pad(&p)).collect());
         f.axes = self.joy.axes_report();
@@ -5536,11 +5875,7 @@ impl Play {
                 joy::source::rest_sticks(g);
             }
             // The controller check lists every connected device, with its elements' state.
-            inputcheck::with(|l| {
-                if l.on {
-                    l.set_pads(g.gamepads().map(|(_, p)| inputcheck::PadSnap::of(&p)).collect());
-                }
-            });
+            inputcheck::see_pads(g);
             // A device that is not (or no more) a pad is not the pad in use.
             for (id, _) in g.gamepads().filter(|(id, _)| self.joy.is_named(usize::from(*id))) {
                 joy::source::leave_pads(id, &mut self.pad, &mut self.hub);
@@ -5556,12 +5891,7 @@ impl Play {
                 raw.iter().for_each(|e| wheel_input(&mut self.menu.pages.wheel, e, now));
                 raw.drain(..).for_each(|e| self.joy.event(e, now));
                 let Some((ev, named)) = next else { break };
-                inputcheck::with(|l| {
-                    if l.on {
-                        let p = g.gamepad(ev.id);
-                        l.pad_event(p.name(), &pad_guid(&p), &ev.event, now);
-                    }
-                });
+                inputcheck::see_pad_event(g, &ev, now);
                 // When it happened, which a stall can leave well before now.
                 let at = now.checked_sub(ev.time.elapsed().unwrap_or_default()).unwrap_or(now);
                 let p = g.gamepad(ev.id);
@@ -5602,15 +5932,15 @@ impl Play {
                     say_joined(&name, done);
                 }
             }
-            None if self.lost.as_ref().is_some_and(|l| !l.players.is_empty()) && !self.menu.open => {
-                for (id, at, press) in self.shoulders.due(now) {
-                    if let Some(p) = self.who.join(players::Who::Pad(id), press, &seating.ctx(), at) {
-                        let name = self.gilrs.as_ref().map_or_else(String::new, |g| g.gamepad(id).name().to_string());
-                        say_joined(&name, p);
-                    }
+            // Under the box, both shoulders held take a lost place.
+            None => {
+                let under = !self.menu.open;
+                for (id, p) in self.lost.shoulders_tick(under, &mut self.shoulders, &mut self.who, &seating.ctx(), now)
+                {
+                    let name = self.gilrs.as_ref().map_or_else(String::new, |g| g.gamepad(id).name().to_string());
+                    say_joined(&name, p);
                 }
             }
-            None => self.shoulders.clear(),
         }
         let secs = (now - self.started).as_secs_f64();
         if let Some(r) = &mut self.joy_replay {
@@ -5621,7 +5951,7 @@ impl Play {
         }
         // A press in the launcher, the menu or photo mode is not the game's.
         let playing = self.session.as_ref().is_some_and(|s| !s.preview);
-        let away = !playing || self.launcher.open || self.menu.open || self.lost.is_some();
+        let away = !playing || self.launcher.open || self.menu.open || self.lost.is_up();
         if away || self.photo.is_some() {
             self.joy.end_read();
         }
@@ -5635,44 +5965,20 @@ impl Play {
         if let Some(text) = self.joy.who_said(now) {
             self.menu.warn(text);
         }
-        while self.opts.nav.front().is_some_and(|n| n.0 <= secs) {
-            events.push((self.opts.nav.pop_front().unwrap().1, true, Src::Player));
-        }
+        events.extend(self.due_nav().into_iter().map(|e| (e, true, Src::Player)));
         self.stress_tick(now);
         self.live_tick(now);
         if self.menu.checking() {
             self.check_sample();
         }
-        if self.menu.reporting() {
-            // The report was just opened: the game's own frame now, before the
-            // menu has covered it (the menu is drawn over it, not into it).
-            if !self.report_was_open {
-                self.report_was_open = true;
-                self.refresh_report_facts();
-                let png = self.report_frame_png();
-                if let Some(p) = report::facts().played.as_mut() {
-                    p.frame = png;
-                }
-            }
-            if report::due() {
-                self.refresh_report_facts();
-            }
-        } else if self.report_was_open {
-            self.report_was_open = false;
-            report::facts().played = None;
-        }
+        self.report_tick();
         self.pad_events += events.len() as u64;
         if !events.is_empty() {
             self.last_input = now;
         }
         for (ev, scripted, src) in events {
-            if let (true, pad::Event::Pressed(b) | pad::Event::Released(b)) = (scripted, ev) {
-                let down = matches!(ev, pad::Event::Pressed(_));
-                match b {
-                    gilrs::Button::LeftTrigger2 => self.scripted_triggers[0] = down,
-                    gilrs::Button::RightTrigger2 => self.scripted_triggers[1] = down,
-                    _ => {}
-                }
+            if scripted {
+                self.triggers.scripted(ev);
             }
             // The pad's own gate stands in for the player's for this event.
             let swap = |app: &mut Self| {
@@ -5698,7 +6004,7 @@ impl Play {
                 _ => None,
             };
             let playing = !self.menu.open
-                && self.lost.is_none()
+                && !self.lost.is_up()
                 && !self.launcher.open
                 && self.photo.is_none()
                 && self.session.as_ref().is_some_and(|s| !s.preview);
@@ -5707,7 +6013,7 @@ impl Play {
                 self.hub.tap(id, b);
             }
         }
-        if (self.launcher.open || self.menu.open || self.lost.is_some()) && !self.menu.pages_listen() {
+        if (self.launcher.open || self.menu.open || self.lost.is_up()) && !self.menu.pages_listen() {
             // A held direction's repeat is an event too (it wakes an idle menu).
             if let Some(nav) = self.pad_nav.repeat(now) {
                 self.navs.push((nav, true));
@@ -5742,8 +6048,8 @@ impl Play {
         let (at, named) = (h.at, h.named);
         // What is pressed under the box is not the game's until let go.
         // (Start and Select are `hold_back_inputs`'.)
-        if let (Some(_), Some(pad::Event::Pressed(b))) = (&self.lost, h.input) {
-            if !matches!(b, gilrs::Button::Start | gilrs::Button::Select) {
+        if let Some(pad::Event::Pressed(b)) = h.input.filter(|_| self.lost.is_up()) {
+            if self.lost.holds_back(b) {
                 self.hub.gate_mut(h.id).keep(b);
             }
         }
@@ -5752,51 +6058,27 @@ impl Play {
             let key = h.key.clone();
             let describe = || key.expect("asked of a new one only");
             let lost = players::wiring::seen(&mut self.who, h.id, said, named, describe, &seating.ctx(), at);
-            for p in &lost {
-                let alone = if unattended(&self.opts) { " (nobody sits at this run: no box)" } else { "" };
-                println!("players       player {} lost their controller{alone}", p + 1);
-            }
-            // A network game can't be paused for it: the others would
-            // wait. Every device plays, so this player isn't locked out.
+            // A network game can't be paused for it (`lost::said_gone`).
             let net = self.session.as_ref().is_some_and(|s| s.net.is_some() && !s.preview);
-            if net && !lost.is_empty() {
-                self.who.play_on(&seating.ctx());
-                self.menu.warn("Your controller is gone: any device plays now");
+            let alone = unattended(&self.opts);
+            if let Some(text) = lost::said_gone(&lost, net, alone, &mut self.who, &seating.ctx()) {
+                self.menu.warn(text);
             }
-            // Under the box, a press that joins takes the lost place.
+            // Under the box, a press that joins takes the lost place, and a
+            // wheel, which the menus don't read, works it (`lost::Watch::heard`).
             let under = !self.menu.open && self.players.is_none();
-            let seated = self.who.seat(players::Who::Pad(h.id), &seating.ctx()).is_some();
-            let missing = self.lost.as_ref().is_some_and(|l| !l.players.is_empty());
-            if let Some(lost) = self.lost.as_ref().filter(|_| under && missing) {
-                let (kind, waits) = (seating.kind, !lost.guarded(now));
-                let running = self.session.as_ref().filter(|_| kind == romset::Cabinet::Gun);
-                let gun = running.and_then(|s| {
-                    let players::wiring::PadEv::Down(button) = said else { return None };
-                    let mine = |t: &romset::bindings::joy::JoyToken| self.joy.id_of(t.device) == Some(h.id.into());
-                    players::wiring::gun_fire(&s.bindings, button, mine, |t| self.joy.button(t))
-                });
-                if waits && !seated {
-                    let (all, press) =
-                        players::wiring::join_press(&mut self.shoulders, h.id, said, named, gun, kind, seated, at);
-                    if let Some(press) = press {
-                        if let Some(p) = self.who.join(players::Who::Pad(h.id), press, &seating.ctx(), at) {
-                            say_joined(&h.name, p);
-                        }
-                    }
-                    if all {
-                        return;
-                    }
-                }
+            let (joy, bindings) = (&self.joy, self.session.as_ref().map(|s| &s.bindings));
+            let mine = |t: &romset::bindings::joy::JoyToken| joy.id_of(t.device) == Some(h.id.into());
+            let gun = |b| bindings.and_then(|s| players::wiring::gun_fire(s, b, mine, |t| joy.button(t)));
+            let turn = |b| bindings.and_then(|s| players::wiring::wheel_move(s, b, mine, |t| joy.button(t)));
+            let ctx = seating.ctx();
+            let heard =
+                self.lost.heard(under, &mut self.shoulders, &mut self.who, h.id, said, named, gun, turn, &ctx, at, now);
+            if let Some(p) = heard.joined {
+                say_joined(&h.name, p);
             }
-            // A wheel is not read by the menus: its presses work the box.
-            let answers = named && under && self.lost.is_some() && (seated || !missing);
-            if let (true, players::wiring::PadEv::Down(button)) = (answers, said) {
-                let mine = |t: &romset::bindings::joy::JoyToken| self.joy.id_of(t.device) == Some(h.id.into());
-                let turn = self
-                    .session
-                    .as_ref()
-                    .and_then(|s| players::wiring::wheel_move(&s.bindings, button, mine, |t| self.joy.button(t)));
-                self.navs.push((turn.unwrap_or(launcher::Nav::Accept), false));
+            self.navs.extend(heard.nav.map(|n| (n, false)));
+            if heard.all {
                 return;
             }
             if let Some(screen) = &mut self.players {
@@ -5949,19 +6231,16 @@ impl Play {
             self.gate.keep(b);
             return self.splash.skip();
         }
-        // A or Start lifts a held start, and the game never sees that press.
-        if let Event::Released(b) = ev {
-            if let Some(i) = self.skip_kept.iter().position(|k| *k == b) {
-                self.skip_kept.swap_remove(i);
-                self.pad_gates().for_each(|g| g.release(b, now));
-            }
-        }
-        if let Event::Pressed(b @ (gilrs::Button::South | gilrs::Button::Start)) = ev {
-            if self.skip_start() {
+        // A or Start lifts a held start, and the game never sees that press
+        // (`starting::Lift`, a Model 3 set's pads' too).
+        match self.lift.event(ev, self.start_held()) {
+            starting::Press::LetGo(b) => self.pad_gates().for_each(|g| g.release(b, now)),
+            starting::Press::Lifts(b) => {
+                self.skip_start();
                 self.pad_gates().for_each(|g| g.keep(b));
-                self.skip_kept.push(b);
                 return;
             }
+            starting::Press::Other => {}
         }
         if self.launcher.open {
             self.menu_nav(ev, now);
@@ -5990,7 +6269,7 @@ impl Play {
                 return;
             }
         }
-        if self.menu.open || self.lost.is_some() {
+        if self.menu.open || self.lost.is_up() {
             self.menu_nav(ev, now);
         }
     }
@@ -6000,13 +6279,19 @@ impl Play {
         std::iter::once(&mut self.gate).chain(self.hub.gates_mut())
     }
 
+    /// A start is being held, with nothing over it: a press may lift it.
+    fn start_held(&self) -> bool {
+        let over = self.menu.open || self.launcher.open || self.m3.as_ref().is_some_and(m3::Session::over_the_game);
+        !over && self.starting.as_ref().is_some_and(|w| w.cover.held())
+    }
+
     /// Lift a start that is being held. True if one was.
     fn skip_start(&mut self) -> bool {
-        if self.menu.open || self.launcher.open {
+        if !self.start_held() {
             return false;
         }
         let (now, reduced) = (self.started.elapsed().as_secs_f64(), self.reduced_motion());
-        let Some(w) = self.starting.as_mut().filter(|w| w.cover.held()) else { return false };
+        let Some(w) = self.starting.as_mut() else { return false };
         w.cover.skip(now, reduced);
         true
     }
@@ -6014,10 +6299,7 @@ impl Play {
     /// A pad's event as the menu's and the launcher's move. On the settings
     /// screen View is Undo ([`pages::ViewTap`]).
     fn menu_nav(&mut self, ev: pad::Event, now: Instant) {
-        let mut nav = self.pad_nav.event(ev, now);
-        if self.menu.on_pages() {
-            nav = self.view_tap.take(ev, nav);
-        }
+        let nav = self.view_tap.nav(&mut self.pad_nav, ev, now, self.menu.on_pages());
         self.navs.extend(nav.into_iter().map(|n| (n, false)));
     }
 
@@ -6038,8 +6320,14 @@ impl Play {
     fn end_operator(&mut self) {
         self.operator = None;
         self.operator_armed = None;
-        self.gate.operator = false;
-        self.hub.gates_mut().for_each(|g| g.operator = false);
+        self.operator_gates();
+    }
+
+    /// Operator mode's pad remap, as it is now, on every gate
+    /// (`operator::set_gates`): the player's and each of the hub's pads'.
+    fn operator_gates(&mut self) {
+        let gates = std::iter::once(&mut self.gate).chain(self.hub.gates_mut());
+        operator::set_gates(self.operator.as_ref(), gates);
     }
 
     /// What Select and a button do with the menu closed (`pad::Hotkey`):
@@ -6070,11 +6358,7 @@ impl Play {
                     self.start_operator(true);
                 } else {
                     self.operator_armed = Some(now);
-                    let pad = match controls::pad_in_use() {
-                        controls::PadStyle::Offset => "Select+X",
-                        controls::PadStyle::SideBySide => "Share+Square",
-                    };
-                    self.menu.warn(format!("{pad} again: operator menu (ends the game in progress)"));
+                    self.menu.warn(operator::again(controls::pad_in_use()));
                 }
             }
         }
@@ -6104,7 +6388,7 @@ impl Play {
     /// Whether the GPU's time per frame is wanted now: `--perf-log`, or the
     /// overlay up. (The timestamp feature can be on without it.)
     fn want_gpu_time(&self) -> bool {
-        self.opts.perf_log || self.overlay_set.mode != overlay::Mode::Off
+        self.opts.perf_log || self.perf_overlay.on()
     }
 
     /// F7: the performance overlay Off, Compact, Full, Off. Kept (it is the
@@ -6113,111 +6397,55 @@ impl Play {
         if self.launcher.open || self.session.as_ref().is_none_or(|s| s.preview) {
             return;
         }
-        let mut o = self.overlay_set;
-        o.mode = o.mode.next();
-        self.set_overlay(o);
         let linked = self.session.as_ref().is_some_and(|s| s.link.is_some());
-        let note = if linked && o.mode != overlay::Mode::Off { " (not shown in link play)" } else { "" };
-        self.menu.notify(format!("Performance overlay: {}{note}", o.mode.label()));
+        let note = self.perf_overlay.cycle(&mut self.settings, linked);
+        self.menu.notify(note);
     }
 
-    /// The overlay's setting, as the menu or F7 left it: it replaces
-    /// `--overlay`, and is saved.
+    /// The overlay's setting, as the menu or F7 left it (`overlay::State::change`).
     fn set_overlay(&mut self, o: overlay::Setting) {
-        if o == self.overlay_set {
-            return;
-        }
-        if o.mode == overlay::Mode::Off || self.overlay_set.mode == overlay::Mode::Off {
-            self.overlay_data.reset();
-        }
-        // Only the part that changed is saved: a corner change during a
-        // `--overlay full` run must not save Full, which was never chosen.
-        if o.mode != self.overlay_set.mode {
-            self.settings.overlay.mode = o.mode;
-        }
-        if o.corner != self.overlay_set.corner {
-            self.settings.overlay.corner = o.corner;
-        }
-        self.overlay_set = o;
-        self.settings.save();
+        self.perf_overlay.change(o, &mut self.settings);
     }
 
     /// One redraw's sample for the overlay (only while it is on), and the
-    /// audio's state beside it.
+    /// audio's state beside it; none while the game isn't what the window
+    /// shows (a preview, link play, the menu open).
     fn overlay_sample(&mut self, ran: u32, emulate: Duration) {
-        if self.overlay_set.mode == overlay::Mode::Off {
-            return;
-        }
-        // A redraw that took no sample (below) leaves the next as a resume.
-        self.overlay_fed = true;
-        let Some(s) = self.session.as_ref().filter(|s| !s.preview && s.link.is_none() && !self.menu.open) else {
-            self.overlay_data.pause();
-            self.overlay_fed = false;
-            return;
-        };
-        self.overlay_audio = s.sound.as_ref().map(|snd| snd.overlay_facts());
-        if let Some(a) = &self.overlay_audio {
-            self.overlay_data.underruns(a.underruns);
-        }
-        self.overlay_data.record(Instant::now(), ran, emulate, self.last_draw, self.last_gpu, self.overlay_pacing());
+        let pacing = self.overlay_pacing();
+        let s = self.session.as_ref().filter(|s| !s.preview && s.link.is_none() && !self.menu.open);
+        let audio = || s.and_then(|s| s.sound.as_ref()).map(|snd| snd.overlay_facts());
+        self.perf_overlay.sample(s.is_some(), ran, emulate, pacing, audio);
     }
 
-    /// How the game is paced now: the display-locked rate Smooth follows
-    /// (the refresh over the frames each shows), else the exact rate.
+    /// How the game is paced now (`overlay::pacing`).
     fn overlay_pacing(&self) -> overlay::Pacing {
-        let refresh = self.gpu.as_ref().and_then(|g| g.refresh);
-        let rate = match (self.per_refresh(), refresh) {
-            (Some(k), Some(hz)) => hz * k,
-            _ => FPS,
-        };
-        overlay::Pacing { rate, refresh }
+        overlay::pacing(self.per_refresh(), self.gpu.as_ref().and_then(|g| g.refresh), FPS)
     }
 
     /// What the overlay shows besides its samples: None when it isn't up (off,
-    /// the menu over it, link play, which draws a window a machine).
+    /// the menu open over it, link play, which draws a window a machine).
     fn overlay_facts(&self) -> Option<overlay::Facts> {
         let s = self.session.as_ref().filter(|s| !s.preview && s.link.is_none())?;
-        if self.overlay_set.mode == overlay::Mode::Off || self.menu.visible() {
+        if !self.perf_overlay.shown(self.menu.open) {
             return None;
         }
         let g = self.gpu.as_ref()?;
-        let mode = match &s.run_ahead {
-            Some(ra) => format!("Run-ahead {}", ra.frames()),
-            None if self.per_refresh().is_some() => "Smooth".to_string(),
-            None => "Exact".to_string(),
-        };
-        // (The automatic modes are what the driver picks: vsync or not.)
-        let pm = match g.config.present_mode {
-            wgpu::PresentMode::AutoVsync => "Vsync".to_string(),
-            wgpu::PresentMode::AutoNoVsync => "No vsync".to_string(),
-            m => format!("{m:?}"),
-        };
-        let present = match g.refresh {
-            Some(hz) => format!("{pm} {hz:.0} Hz"),
-            None => pm,
-        };
-        Some(overlay::Facts {
-            target_fps: FPS,
-            late_ms: self.overlay_pacing().late_ms(),
-            mode,
-            present,
-            vrr: self.vrr_on().then(|| self.present_rate.rate(Instant::now())),
-            audio: self.overlay_audio,
-            gpu_measured: self.gpu_timed,
-            net: s.net.as_ref().and_then(|n| n.panel.clone()),
-        })
+        let run_ahead = s.run_ahead.as_ref().map_or(0, |ra| ra.frames());
+        let mode = overlay::mode_text(run_ahead, self.per_refresh().is_some(), self.opts.fast, self.sync.behind);
+        let present = overlay::present_text(g.config.present_mode, g.refresh);
+        let mut f = self.perf_overlay.facts(FPS, self.overlay_pacing(), mode, present, self.vrr_on(), self.gpu_timed);
+        f.net = s.net.as_ref().and_then(|n| n.panel.clone());
+        Some(f)
     }
 
     /// Why the operator menu can't be started now, if it can't.
     fn operator_allowed(&self) -> Result<(), &'static str> {
-        let Some(s) = self.session.as_ref().filter(|s| !s.preview) else { return Err("no game is running") };
-        if s.net.is_some() {
-            return Err("not in a network game");
-        }
-        if s.link.is_some() || self.seated() >= 2 {
-            return Err("not in link play or with seated players");
-        }
-        Ok(())
+        let s = self.session.as_ref().filter(|s| !s.preview);
+        operator::allowed(operator::Playing {
+            game: s.is_some(),
+            network: s.is_some_and(|s| s.net.is_some()),
+            link: s.is_some_and(|s| s.link.is_some()),
+        })
     }
 
     /// Start operator mode: the menu is closed, the game runs on, `test` is
@@ -6284,7 +6512,7 @@ impl Play {
     }
 
     /// And of `game`, running or not (the Players screen's).
-    fn seating_for(&self, game: &'static romset::Game, machines: Option<usize>) -> Seating {
+    fn seating_for(&self, game: romset::catalogue::Entry, machines: Option<usize>) -> Seating {
         let running = self.session.as_ref().filter(|s| !s.preview && s.game.id == game.id);
         if let Some(s) = running.filter(|s| s.net.is_some()) {
             return Seating::of(s, self.gilrs.as_ref(), &self.joy, self.hub.claimed());
@@ -6295,7 +6523,7 @@ impl Play {
     }
 
     /// The controls of `game` that the Players screen goes by.
-    fn screen_bindings(&self, game: &'static romset::Game) -> Option<&romset::Bindings> {
+    fn screen_bindings(&self, game: romset::catalogue::Entry) -> Option<&romset::Bindings> {
         let running = self.session.as_ref().filter(|s| !s.preview && s.game.id == game.id);
         running.map(|s| &s.bindings).or(self.players_bindings.as_ref())
     }
@@ -6319,6 +6547,9 @@ impl Play {
 
     fn apply_inputs_read(&mut self) {
         self.poll_pads();
+        // Operator mode: every pad's d-pad down and A are service and test, not the game's
+        // (a pad that came since too, as on Model 3).
+        self.operator_gates();
         let dead = self.values.tuning.stick.dead as f32 / 100.0;
         for &id in self.hub.claimed() {
             let Some(p) = self.gilrs.as_ref().map(|g| g.gamepad(id)) else { continue };
@@ -6337,13 +6568,6 @@ impl Play {
         // (Under a network game the menu is over a running game: the controls are
         // the menu's, the game's let go. A linked machine's gates see to that.)
         let in_menu = self.menu.open && s.link.is_none();
-        // Operator mode: the pad's d-pad down and A are service and test, not the game's.
-        if s.link.is_none() && s.script.is_none() {
-            self.gate.operator = self.operator.as_ref().is_some_and(|o| o.remaps_pad());
-            for g in self.hub.gates_mut() {
-                g.operator = self.operator.as_ref().is_some_and(|o| o.remaps_pad());
-            }
-        }
         let gilrs = self.gilrs.as_ref();
         let axes = |id| gilrs.map(|g| controls::raw_axes(&g.gamepad(id)));
         let frame = cabinet::Frame {
@@ -6375,12 +6599,16 @@ impl Play {
             Some(script) => script.apply(s.machine.frames, &mut s.machine.bus),
             None => {
                 let read = self.cabinet.apply(&mut s.machine.bus, &s.bindings, &frame);
-                if let (Some(log), Some((raw, steer))) = (&mut self.stick_log, read) {
+                // Every frame is logged, a pad read or not: a named device's
+                // readings are logged with none (`make named-device-test`).
+                if let Some(log) = &mut self.stick_log {
                     let b = &s.bindings;
                     log.game(|a| {
                         (0..b.controls().analogs.len()).any(|i| b.controls().analogs[i].steering && b.axis(i).axis == a)
                     });
-                    log.frame(s.machine.frames, &raw, &steer, frame.tuning);
+                    let devices = sticklog::Devices::of(joy, b, wheel, frame.tuning);
+                    let (raw, steer) = read.map_or((None, None), |(r, s)| (Some(r), Some(s)));
+                    log.frame(s.machine.frames, raw.as_ref(), steer.as_ref(), frame.tuning, devices);
                 }
                 if let Some(op) = &mut self.operator {
                     // (The keyboard's F1 and F2 were read above; these are added.)
@@ -6450,6 +6678,9 @@ impl Play {
     /// crosshair of the player it aims for.
     fn pointer_now(&self) -> sight::Pointer {
         let aside = self.menu.visible() || self.launcher.open || self.players.is_some() || self.photo.is_some();
+        if let Some(m) = &self.m3 {
+            return m.pointer();
+        }
         let Some(s) = self.session.as_ref().filter(|s| !s.preview && !aside) else { return sight::Pointer::Arrow };
         let c = &s.game.controls;
         let seating = self.seating();
@@ -6493,26 +6724,205 @@ impl Play {
             println!("ff            no rumble on macOS (gilrs has none there)");
             return;
         }
-        if s.preview || s.link.is_some() || !(want || wheel.is_some() || self.opts.ff_log.is_some()) {
+        if s.preview || s.link.is_some() {
             return;
         }
-        let Some(proto) = s.game.force_feedback else {
-            if want {
-                println!("ff            {}: no rumble in this game (its commands are not decoded)", s.game.id);
-            }
+        let Some(run) =
+            self.ff_begin(s.game.id, s.game.force_feedback, values.force_feedback, values.ff_gain, wheel.is_some())
+        else {
             return;
         };
-        let mut run =
-            ff::Run::new(proto, romset::games::bumps::bumps(s.game.id), values.force_feedback, values.ff_gain);
-        run.set_ground(romset::games::ground::ground(s.game.id));
-        println!("ff            {}", run.describe(s.game.id));
-        if want {
-            self.ff_ensure_host();
-        }
         s.machine.bus.ff_tap = Some(Vec::new());
         self.ff = Some(run);
         if let Some(game) = wheel {
             self.menu.pages.wheel.start(game);
+        }
+    }
+
+    /// A game's rumble, Model 2's or Model 3's (`id` its name, `proto` how
+    /// its bytes decode, if they do; `mode` and `gain` its settings;
+    /// `wheel`: wheel force is to play it): the `ff::Run` if the setting is
+    /// on, wheel force is or `--ff-log` wants the log, and the game's bytes
+    /// decode; the startup log says which.
+    fn ff_begin(
+        &mut self,
+        id: &str,
+        proto: Option<romset::FfProtocol>,
+        mode: ff::Mode,
+        gain: Option<u8>,
+        wheel: bool,
+    ) -> Option<ff::Run> {
+        let want = mode == ff::Mode::Rumble;
+        if !(want || wheel || self.ff_log.is_some()) {
+            return None;
+        }
+        let Some(proto) = proto else {
+            if want {
+                println!("ff            {id}: no rumble in this game (its commands are not decoded)");
+            }
+            return None;
+        };
+        let mut run = ff::Run::new(proto, romset::games::bumps::bumps(id), mode, gain);
+        run.set_ground(romset::games::ground::ground(id));
+        println!("ff            {}", run.describe(id));
+        if want {
+            self.ff_ensure_host();
+        }
+        Some(run)
+    }
+
+    /// Start a Model 3 set's rumble as `ff_start` does a Model 2 game's,
+    /// or again with its settings changed: the session's tap on while
+    /// there is a `ff::Run` (`m3::rumble`).
+    fn m3_ff_start(&mut self) {
+        if let Some(f) = &mut self.ff {
+            f.release();
+        }
+        self.ff = None;
+        let Some(m) = &mut self.m3 else { return };
+        let (mode, gain) = m.ff_settings();
+        let (set, proto) = (m.set().to_string(), m.ff_protocol());
+        let may = m.ff_wheel_may() && m.wheel_ref().cli != Some(false);
+        m.wheel().leave();
+        let wheel = wheel_force::games::find(&set).filter(|_| may);
+        self.m3_ff_values = Some((mode, gain));
+        // (As a Model 2 game's: on macOS the setting is said and ignored.)
+        let run = if mode == ff::Mode::Rumble && cfg!(target_os = "macos") {
+            println!(
+                "ff            force_feedback = rumble: this platform has no rumble through gilrs; setting ignored"
+            );
+            None
+        } else {
+            self.ff_begin(&set, proto, mode, gain, wheel.is_some())
+        };
+        // Not decoded, but `--ff-log` asked: the bytes as they are.
+        self.m3_ff_raw = proto.is_none() && self.ff_log.is_some();
+        if self.m3_ff_raw {
+            println!("ff            {set}: its commands are not decoded; --ff-log has them as they are");
+        }
+        if let Some(m) = &self.m3 {
+            m.ff_tap(run.is_some() || self.m3_ff_raw);
+        }
+        if let (Some(m), Some(game), true) = (&mut self.m3, wheel, run.is_some()) {
+            m.wheel().start(game);
+        }
+        self.ff = run;
+    }
+
+    /// At a Model 3 session's wake: the frames its board model ran since
+    /// the last become rumble (and `--ff-log` lines), as `ff_frame` does a
+    /// Model 2 game's; stopped while the game is held for the player, and
+    /// on a reset or a load; Test rumble; the Rumble tab's line; and the
+    /// rumble started again when its settings changed.
+    fn m3_ff(&mut self) {
+        let Some(m) = self.m3.as_mut() else { return };
+        let poll = m.ff_poll();
+        if poll.stop {
+            m.wheel().pause();
+        }
+        // (A reset or a load goes on at once: the fade in is anew.)
+        if poll.restarted {
+            m.wheel().restarted();
+        }
+        if self.m3_ff_values != Some(m.ff_settings()) {
+            self.m3_ff_start();
+        }
+        if let Some(gain) = poll.test {
+            self.ff_test_start(gain);
+        }
+        if self.m3.as_ref().is_some_and(m3::Session::ff_menu_open) {
+            let view = self.m3_rumble_view();
+            if let Some(m) = self.m3.as_mut() {
+                m.set_rumble_view(view);
+            }
+        }
+        if self.ff.is_none() {
+            if let (true, Some(log)) = (self.m3_ff_raw, &mut self.ff_log) {
+                use std::io::Write;
+                for f in poll.frames.iter().filter(|f| !f.bytes.is_empty()) {
+                    let _ = writeln!(log, "{}", ff::raw_line(f.number, &f.bytes));
+                }
+            }
+            return;
+        }
+        let fields = self.m3_wheel(&poll.frames);
+        let pad = self.ff_pad().and_then(|id| self.ff_host_id(id));
+        let Some(run) = &mut self.ff else { return };
+        let host = if self.ff_own.is_some() { self.ff_own.as_mut() } else { self.gilrs.as_mut() };
+        let log = &mut self.ff_log;
+        m3::rumble::drive(run, &poll, host, pad, |frame, step, sink, ground| {
+            if let Some(log) = log {
+                use std::io::Write;
+                let wheel = fields.iter().find(|f| f.0 == frame.number).map_or("", |f| f.1.as_str());
+                let _ = writeln!(log, "{}{ground}{wheel}", ff::log_line(frame.number, step, sink));
+            }
+        });
+    }
+
+    /// A Model 3 session's frames to the wheel, as `ff_frame` gives it a
+    /// Model 2 game's; what the log has of each.
+    fn m3_wheel(&mut self, frames: &[m3::rumble::Frame]) -> Vec<(u64, String)> {
+        let (Some(run), Some(m)) = (&self.ff, self.m3.as_mut()) else { return Vec::new() };
+        if frames.is_empty() || !m.wheel_ref().active() {
+            return Vec::new();
+        }
+        let steering = m.ff_steering(self.gilrs.as_ref());
+        let (set, proto) = (m.set().to_string(), run.protocol());
+        let mut fields = Vec::new();
+        for f in frames {
+            let pedals = m.ff_pedals(f);
+            let frame = wheel_force::GameFrame {
+                set: &set,
+                number: f.number,
+                proto,
+                sent: &f.bytes,
+                machine: None,
+                pedals: &pedals,
+                buttons: f.buttons,
+            };
+            let said = m.wheel().game_frame(&frame, |at, n| f.peek(at, n), steering.as_ref());
+            fields.extend(said.map(|s| (f.number, s)));
+        }
+        if let Some(notice) = m.wheel().take_notice() {
+            m.ff_warn(notice);
+        }
+        let asks = wheel_force::supported() && m.wheel_ref().cli != Some(false);
+        if let Some(ask) = steering.filter(|_| asks).and_then(|s| m.ff_ask_range(&s)) {
+            m.ff_warn(ask);
+        }
+        fields
+    }
+
+    /// The player's wheel force: lent to a Model 3 session while it plays.
+    fn wheel(&mut self) -> &mut wheel_force::Force {
+        match &mut self.m3 {
+            Some(m) => m.wheel(),
+            None => &mut self.menu.pages.wheel,
+        }
+    }
+
+    /// The Rumble tab's line for a Model 3 set: where its rumble goes.
+    fn m3_rumble_view(&self) -> menu::RumbleView {
+        let Some(m) = &self.m3 else { return Default::default() };
+        let pad = self.ff_pad().and_then(|id| {
+            let p = self.gilrs.as_ref()?.connected_gamepad(id)?;
+            p.is_ff_supported()
+                .then(|| menu::RumblePad { name: p.name().to_string(), player: m.ff_seat_of(id).map(|n| n + 1) })
+        });
+        let title = romset::catalogue::display_name(m.set());
+        menu::RumbleView { pad, game: Some((title, m.ff_protocol().is_some())), testing: self.ff_test.is_some() }
+    }
+
+    /// The Model 3 set has ended: its rumble with it.
+    fn m3_ff_end(&mut self) {
+        if let Some(f) = &mut self.ff {
+            f.release();
+        }
+        self.ff = None;
+        self.m3_ff_values = None;
+        self.m3_ff_raw = false;
+        if std::mem::take(&mut self.ff_log_m3) {
+            self.ff_log = None;
         }
     }
 
@@ -6535,15 +6945,20 @@ impl Play {
                 steering.lock = self.values.wheel.lock;
             }
             let board = bus.drive.as_ref().and_then(|d| d.wheel());
-            let asks = self.menu.pages.wheel.hear(run.protocol(), &cmds, board);
-            let driven = self.menu.pages.wheel.game().is_some_and(|g| g.driven(|at, n| bus.peek(at, n)));
             let pedals = s.game.controls.analogs.iter().filter(|a| !a.steering);
-            let pedals = pedals.map(|a| (bus.analog[a.channel as usize], a.centre));
-            let force = &mut self.menu.pages.wheel;
-            let present = force.presence.frame(pedals, bus.inputs);
-            wheel_fields = force
-                .frame(s.machine.frames, asks, (driven, present), found.as_ref().map(|w| &w.1))
-                .unwrap_or_default();
+            let pedals: Vec<_> = pedals.map(|a| (bus.analog[a.channel as usize], a.centre)).collect();
+            let frame = wheel_force::GameFrame {
+                set: s.game.id,
+                number: s.machine.frames,
+                proto: run.protocol(),
+                sent: &cmds,
+                machine: board,
+                pedals: &pedals,
+                buttons: bus.inputs,
+            };
+            let steering = found.as_ref().map(|w| &w.1);
+            wheel_fields =
+                self.menu.pages.wheel.game_frame(&frame, |at, n| bus.peek(at, n), steering).unwrap_or_default();
             if let Some(notice) = self.menu.pages.wheel.take_notice() {
                 self.menu.warn(notice);
             }
@@ -6569,6 +6984,10 @@ impl Play {
     /// The pad that drives the cabinet, and so gets its rumble: player 1's own
     /// with players set, else the chosen one, else the one last used.
     fn ff_pad(&self) -> Option<gilrs::GamepadId> {
+        // A Model 3 set's players and pads are its session's while it plays.
+        if let Some(m) = &self.m3 {
+            return m.ff_pad().filter(|&id| !self.is_force_wheel(id));
+        }
         let seating = self.seating();
         let ctx = seating.ctx();
         let claimed = || self.hub.claimed().first().copied().filter(|_| !self.who.is_set(&ctx));
@@ -6579,8 +6998,12 @@ impl Play {
     /// Whether pad `id` is a wheel that has wheel force: no rumble for it.
     fn is_force_wheel(&self, id: gilrs::GamepadId) -> bool {
         let Some(p) = self.gilrs.as_ref().and_then(|g| g.connected_gamepad(id)) else { return false };
-        let on = self.joy.wheel_on((p.vendor_id(), p.product_id()), p.os_name());
-        p.vendor_id().zip(p.product_id()).is_some_and(|usb| self.menu.pages.wheel.has_wheel(usb, on))
+        let (joy, force) = match &self.m3 {
+            Some(m) => (m.ff_joy(), m.wheel_ref()),
+            None => (&self.joy, &self.menu.pages.wheel),
+        };
+        let on = joy.wheel_on((p.vendor_id(), p.product_id()), p.os_name());
+        p.vendor_id().zip(p.product_id()).is_some_and(|usb| force.has_wheel(usb, on))
     }
 
     /// A pad of the player's gilrs as the gilrs that rumbles knows it (the
@@ -6627,19 +7050,23 @@ impl Play {
     /// its force feedback thread would outlive it (see `ff::Host`).
     fn ff_housekeeping(&mut self) {
         if let Some(g) = self.gilrs.as_ref().filter(|_| wheel_force::supported()) {
-            if self.menu.on_pages() {
+            let (on_pages, wheel) = match &mut self.m3 {
+                Some(m) => (m.ff_on_pages(), m.wheel()),
+                None => (self.menu.on_pages(), &mut self.menu.pages.wheel),
+            };
+            if on_pages {
                 let paths =
                     g.gamepads().filter_map(|p| Some((usize::from(p.0), wheel_force::path_of(&p.1)?))).collect();
-                self.menu.pages.wheel.set_paths(paths);
+                wheel.set_paths(paths);
             }
-            self.menu.pages.wheel.restore(|usb| {
+            wheel.restore(|usb| {
                 let mut pads = g.gamepads().filter(|p| p.1.vendor_id().zip(p.1.product_id()) == Some(usb));
                 pads.next().and_then(|p| wheel_force::path_of(&p.1))
             });
         }
         // The first run ends with its screen.
-        if !self.menu.on_pages() {
-            self.menu.pages.wheel.end_run();
+        if !self.m3.as_ref().map_or_else(|| self.menu.on_pages(), m3::Session::ff_on_pages) {
+            self.wheel().end_run();
         }
         if self.ff_test.as_ref().is_some_and(|t| Instant::now() >= t.until) {
             self.ff_test = None;
@@ -6719,7 +7146,7 @@ impl Play {
     /// A key, before anything else has it: the wheel's stop key, and Esc.
     /// True: it was F10 stopping the force, and is done with.
     fn wheel_key(&mut self, code: KeyCode) -> bool {
-        let wheel = &mut self.menu.pages.wheel;
+        let wheel = self.wheel();
         if !(wheel.live() || wheel.run().is_some()) {
             return false;
         }
@@ -6731,15 +7158,18 @@ impl Play {
         }
         let by = if code == wheel_force::STOP_KEY { wheel_force::Stop::F10 } else { wheel_force::Stop::Key(code) };
         wheel.stop_pressed(by);
-        if let Some(notice) = self.menu.pages.wheel.take_notice() {
-            self.menu.warn(notice);
+        if let Some(notice) = wheel.take_notice() {
+            match &mut self.m3 {
+                Some(m) => m.ff_warn(notice),
+                None => self.menu.warn(notice),
+            }
         }
         code == wheel_force::STOP_KEY
     }
 
     /// Stop all rumble (paused, in the menu, quitting).
     fn ff_stop(&mut self) {
-        self.menu.pages.wheel.pause();
+        self.wheel().pause();
         if let Some(f) = &mut self.ff {
             f.stop();
         }
@@ -6784,7 +7214,7 @@ impl Play {
         // it. The game runs on underneath with this player's controls let go.
         let net_game = self.session.as_ref().is_some_and(|s| s.net.is_some() && !s.preview);
         let presented = self.session.as_ref().is_some_and(|s| s.runs_beside(self.preview.from));
-        let waits = self.menu.open && !net_game && !presented || self.lost.is_some();
+        let waits = self.menu.open && !net_game && !presented || self.lost.is_up();
         if waits || self.session.is_none() || self.net_paused_now() {
             // A network game keeps its link alive while paused (the others wait for it): its
             // pacer, paused, does that on its timer.
@@ -6854,7 +7284,7 @@ impl Play {
             Some(k) => {
                 let hz = self.gpu.as_ref().and_then(|g| g.refresh).unwrap_or(60.0);
                 let dt = self.last_emulate.map_or(0.0, |l| (now - l).as_secs_f64());
-                let n = refreshes_gone(&mut self.refresh_part, dt, hz);
+                let n = pacing::refreshes_gone(&mut self.refresh_part, dt, hz);
                 let before = self.refreshes;
                 self.refreshes += n;
                 let f = if k == 1.0 { n } else { self.refreshes / 2 - before / 2 };
@@ -6888,8 +7318,8 @@ impl Play {
             None
         };
         while !net_game && self.session.as_ref().is_some_and(|s| s.machine.frames < due) && ran < catch_up {
-            // `--quick-save-at` and the rest, between frames: a load or a
-            // reset ends this redraw's frames (the game is elsewhere).
+            // `--quick-save-at` and the rest, between frames as Model 3's: a
+            // load or a reset ends this redraw's frames (the game is elsewhere).
             if self.scripted_due() {
                 break;
             }
@@ -7124,11 +7554,12 @@ impl Play {
     }
 
     /// `--quick-save-at F`, `--quick-load-at F`, `--reset-at F`: F5, F9 or
-    /// the menu's Start the game over at frame F, between frames, each once. True if
-    /// the game is now elsewhere (a load or a reset).
+    /// the menu's Start the game over at frame F, between frames, each once, as a
+    /// Model 3 set's board model takes them (`m3::emulate`). True if the
+    /// game is now elsewhere (a load or a reset).
     fn scripted_due(&mut self) -> bool {
         let Some(f) = self.session.as_ref().filter(|s| !s.preview).map(|s| s.machine.frames) else { return false };
-        let m = &mut self.opts;
+        let m = &mut self.opts.more;
         let (save, load, reset) = (m.quick_at.0 == Some(f), m.quick_at.1 == Some(f), m.reset_at == Some(f));
         if save {
             m.quick_at.0 = None;
@@ -7244,55 +7675,8 @@ impl Play {
                 println!("net verdict   {line}");
             }
         }
-        let delays = n.take_delay_lines();
-        if !logging {
-            return;
-        }
-        for l in delays {
-            perf::emit(&format!("{}{l}", perf::stamp()));
-        }
-        let secs = n.secs();
-        let last = self.net_log_at.get_or_insert_with(Instant::now);
-        if last.elapsed() < Duration::from_secs(1) {
-            return;
-        }
-        *last = Instant::now();
-        let n = self.session.as_ref().and_then(|s| s.net.as_ref()).expect("checked above");
-        let (st, panel) = (&n.link.stalls, n.panel.as_ref().expect("made above"));
-        let delay = match n.link.delay_next() {
-            Some(next) => format!("{} to {next}", n.link.delay()),
-            None => n.link.delay().to_string(),
-        };
-        let lead = n.lead_of_me();
-        let (step, queued) = audio.unwrap_or((1.0, 0.0));
-        let underruns = s_underruns(&self.session.as_ref().expect("checked above").sound);
-        let line = netverdict::perf_net_line(
-            &perf::stamp(),
-            frames,
-            panel,
-            lead,
-            queued,
-            step,
-            underruns,
-            &format!(
-                "boundaries {} held {} held_ms {:.0} pacing {pacing} delay {delay} redraws {}/s stops {} stopped_ms {:.0}",
-                st.boundaries,
-                st.stalls,
-                st.stall_time.as_secs_f64() * 1000.0,
-                n.redraw_rate().map_or("-".to_string(), |r| format!("{r:.0}")),
-                n.link.stops.count,
-                n.link.stops.total.as_secs_f64() * 1000.0
-            ),
-        );
-        perf::emit(&line);
-        perf::emit(&n.late_line(&perf::stamp()));
-        let sec5 = (secs as u64) / 5;
-        if self.net_peer_at != sec5 {
-            self.net_peer_at = sec5;
-            for l in n.peer_lines() {
-                perf::emit(&format!("{}{l}", perf::stamp()));
-            }
-        }
+        let underruns = || s.sound.as_ref().map_or(0, |snd| snd.queue.lock().unwrap().underruns);
+        n.log_lines(logging, frames, &pacing, || audio.map(|(step, queued)| (step, queued, underruns())));
     }
 
     /// Emulate what's due and keep the stats; false if the game stopped.
@@ -7345,7 +7729,7 @@ impl Play {
                 self.preview.failed.insert(&set, "the game stopped".to_string(), &self.settings.rom);
             }
             None => {
-                self.menu.error("The game stopped and can't go on. The log has the details.".to_string());
+                self.menu.error(saves::GAME_STOPPED.to_string());
                 self.open_launcher();
             }
         }
@@ -7489,7 +7873,7 @@ impl Play {
             return;
         }
         self.stats.drawn += 1;
-        self.present_rate.note(Instant::now());
+        self.perf_overlay.presents.note(Instant::now());
         self.stats.drawing += r.draw;
         self.stats.note_acquire(r.acquire, g.refresh);
         self.filter_watch.times(&r.filter_ms);
@@ -7499,14 +7883,9 @@ impl Play {
             self.stats.gpu_sum += ms as f64;
             self.stats.gpu_max = self.stats.gpu_max.max(ms);
         }
-        self.last_draw = r.draw;
-        if let Some(&ms) = r.gpu.last() {
-            self.last_gpu = Some(ms);
-            self.last_gpu_at = Instant::now();
-        } else if self.last_gpu.is_some() && self.last_gpu_at.elapsed() > Duration::from_secs(1) {
-            // Results stopped arriving (timing off): don't show the last as current.
-            self.last_gpu = None;
-        }
+        self.perf_overlay.last_draw = r.draw;
+        // Results stopped arriving (timing off): the last is not shown as current.
+        self.perf_overlay.gpu.note(&r.gpu, Instant::now());
         if let Some(gr) = r.game {
             if let Some(t) = gr.smooth {
                 self.stats.smooth += 1;
@@ -7687,7 +8066,7 @@ impl Play {
         // launcher), and before it runs (the pad may open the menu).
         self.poll_pads();
         if self.launcher.open {
-            self.overlay_fed = false;
+            self.perf_overlay.skipped();
             return self.launcher_frame(el);
         }
         // (A game has the window: the launcher's kept backdrop goes.)
@@ -7728,9 +8107,7 @@ impl Play {
         }
         // The redraw before took no overlay sample (the launcher, photo mode,
         // the menu, an early return): the time since isn't the game's.
-        if !std::mem::take(&mut self.overlay_fed) {
-            self.overlay_data.pause();
-        }
+        self.perf_overlay.redraw_begins();
         let t0 = Instant::now();
         let (ran, emulate_time) = self.run_due();
         self.tell_picture();
@@ -7740,8 +8117,8 @@ impl Play {
             self.sync_surface_copy();
             return;
         }
-        if let Some(s) = self.session.as_mut().filter(|s| s.jit_saved.elapsed() > Duration::from_secs(30)) {
-            s.save_jit_list();
+        if let Some(l) = self.session.as_mut().and_then(|s| s.jit_list.as_mut()) {
+            l.now_and_then();
         }
         if let Some(s) = &mut self.session {
             s.poll_run_ahead();
@@ -7763,13 +8140,6 @@ impl Play {
             self.refit();
         }
         self.sync_surface_copy();
-        let frame_plan =
-            self.gpu.as_ref().and_then(|g| self.frame_plan(g.config.width, g.config.height)).map(|(_, p)| p);
-        let shape = self
-            .gpu
-            .as_ref()
-            .map(|g| self.surround.shape_facts(&scene!(self), g.config.width, g.config.height))
-            .unwrap_or_default();
         let pic_rect = self.gpu.as_ref().map(|g| {
             (g.config.width, g.config.height, [g.origin.0, g.origin.1, g.view.width as u32, g.view.height as u32])
         });
@@ -7811,7 +8181,7 @@ impl Play {
         let linked = self.session.as_ref().is_some_and(|s| s.link.is_some());
         let netted = self.session.as_ref().is_some_and(|s| s.net.is_some());
         if self.menu.visible()
-            || self.lost.is_some()
+            || self.lost.is_up()
             || self.session.is_none()
             || self.splash.active()
             || !crosshairs.is_empty()
@@ -7826,22 +8196,9 @@ impl Play {
             let pad_live = self.pad_live();
             let materials_text = self.materials_text();
             let look_now = self.look_current();
-            let frame_used = self.surround.frame_used(&self.values);
-            let light_hint = frame_used.and_then(|f| f.sidecar.lighting);
-            // (One being decoded counts, so the rows do not flicker.)
-            let has_frame = frame_used.is_some() || (self.surround.frame_load.is_some() && self.values.bezel);
-            let fill_hint = self.fill_hint();
-            let has_wings = frame_used.is_some_and(|f| f.has_wings());
-            let bezel_files = self.bezel_files();
-            // (Named only while it is drawn, not hidden for this picture shape.)
-            let frame_name = self
-                .surround
-                .frame
-                .as_ref()
-                .filter(|_| self.values.bezel && frame_plan.is_some())
-                .map(|f| f.name.clone());
+            let (fw, fh) = self.gpu.as_ref().map_or((0, 0), |g| (g.config.width, g.config.height));
+            let facts = self.bezel_facts(fw, fh);
             let no_surface_copy = self.gpu.as_ref().is_some_and(|g| !g.copy_src_offered);
-            let frame_loading = self.surround.frame_load.is_some();
             let room = self.session.as_ref().and_then(|s| self.run_ahead_room(s.game.id));
             // Only the menu shows these, and working them out reads every
             // layer of the settings again: not for a strip or a crosshair.
@@ -7861,7 +8218,8 @@ impl Play {
                         if s.script.is_none() && self.live.is_none() && romset::opsettings::table(s.game.id).is_some() {
                             s.save_eeprom();
                         }
-                        self.menu.pages.cabinet.open(&settings::data_dir(), s.game.id);
+                        let entry = romset::catalogue::Entry::model2(s.game);
+                        self.menu.pages.cabinet.open(&settings::data_dir(), &entry);
                     }
                 }
                 _ if !self.menu.open => self.menu.pages.cabinet.close(),
@@ -7869,7 +8227,9 @@ impl Play {
             }
             self.menu.pages.opened_from = None;
             self.menu.pages.sheet_art = match (&self.gpu, playing.filter(|_| self.menu.open && !self.menu.system)) {
-                (Some(gpu), Some(g)) => Some(self.launcher.game_poster(&gpu.overlay.ctx, g)),
+                (Some(gpu), Some(g)) => {
+                    Some(self.launcher.game_poster(&gpu.overlay.ctx, romset::catalogue::Entry::model2(g)))
+                }
                 _ => None,
             };
             // (Settings, opened from the pause menu, are the system's.)
@@ -7896,17 +8256,19 @@ impl Play {
                 playing: self.session.as_ref().map(|s| s.game.title),
                 saves: &slots,
                 game: self.session.as_ref().map(|s| s.game),
+                set: None,
+                offers: self.menu.offers,
                 picture,
                 keeps,
-                bezel_files: &bezel_files,
-                frame_name: frame_name.as_deref(),
-                frame_loading,
-                light_hint,
+                bezel_files: &facts.files,
+                frame_name: facts.frame_name.as_deref(),
+                frame_loading: facts.frame_loading,
+                light_hint: facts.light_hint,
                 no_surface_copy,
-                has_frame,
-                fill_hint,
-                has_wings,
-                shape,
+                has_frame: facts.has_frame,
+                fill_hint: facts.fill_hint,
+                has_wings: facts.has_wings,
+                shape: facts.shape,
                 inherit: inherit.as_ref(),
                 system: system_view.as_ref(),
                 players: &who_plays,
@@ -7938,9 +8300,7 @@ impl Play {
             let mut key_cue = None;
             // LT and RT down: the tuning dock tells a tap from a hold.
             let gamepad = self.gilrs.as_ref().and_then(|g| self.pad.map(|id| g.gamepad(id)));
-            let held = [gilrs::Button::LeftTrigger2, gilrs::Button::RightTrigger2]
-                .map(|b| gamepad.is_some_and(|p| p.is_pressed(b)));
-            self.menu.pages.triggers = std::array::from_fn(|i| held[i] || self.scripted_triggers[i]);
+            self.menu.pages.triggers = self.triggers.held(gamepad);
             // The start's cover: gone at once for the menu or the test mode.
             if self.menu.visible() || self.operator.is_some() {
                 self.starting = None;
@@ -7954,58 +8314,8 @@ impl Play {
                 egui::vec2(g.config.width as f32, g.config.height as f32) / ppp,
             );
             let picture_at = game_rect(g.origin, g.view, ppp);
-            let cover = self.starting.as_mut().and_then(|w| {
-                let look = w.cover.at(secs, frames, reduced)?;
-                let aspect = w.picture.as_ref().map_or(4.0 / 3.0, |p| p.art.aspect);
-                // A held start stands clear of its words, and one from the
-                // launcher is there already; any other goes to where the game is.
-                let to = if w.cover.rests() { kit::cover::rest(window, aspect) } else { picture_at };
-                // (With nothing to grow from, it is simply there.)
-                let from = if w.from == egui::Rect::ZERO { to } else { w.from };
-                let at = kit::cover::between(from, to, look.grow);
-                let art = w.picture.as_ref().map(|p| (p.art, at, look.art));
-                Some((look, art, w.words.clone(), w.kind, w.cover.age(secs)))
-            });
-            if cover.is_none() {
-                self.starting = None;
-            }
-            // The horizon behind a held start, rushing towards the player.
-            let held = self.starting.as_ref().is_some_and(|w| w.cover.holds_back());
-            let printed = look::variants().floor_dots;
-            let wanted = printed || (held && self.settings.horizon != horizon::Setting::Off);
-            let ground = cover.as_ref().filter(|_| wanted).map(|(look, _, _, kind, age)| {
-                let moves = !reduced && self.settings.horizon == horizon::Setting::Moving;
-                if printed {
-                    // Print's goes on from the launcher's, in the game's inks.
-                    let size = [g.config.width, g.config.height];
-                    let (phase, drift) = self.horizon.on(secs, moves);
-                    let on = self.settings.horizon != horizon::Setting::Off;
-                    let floor = (phase, drift, self.horizon.offset);
-                    return start_ground(g, &print_start(size, ppp, *kind, on, floor));
-                }
-                let (phase, flash) = if moves {
-                    let rush = age * 2.2 + 3.0 * f64::from(look.grow);
-                    (rush.fract() as f32, 0.45 * (look.grow * std::f32::consts::PI).sin())
-                } else {
-                    (0.0, 0.0)
-                };
-                let params = backdrop::Params {
-                    size: [g.config.width as f32, g.config.height as f32],
-                    horizon: 0.72,
-                    scale: ppp * launcher::layout(window).u,
-                    phase,
-                    level: 1.0,
-                    tint: horizon::tint_of(Some(*kind)),
-                    flash,
-                    ..Default::default()
-                };
-                start_ground(g, &params)
-            });
-            if ground.is_none() {
-                if let Some(t) = g.ground.take() {
-                    g.drawer.core().egui.free_texture(&t.id);
-                }
-            }
+            let on = (secs, frames, reduced);
+            let cover = start_cover(g, &mut self.starting, &self.horizon, self.settings.horizon, on, picture_at);
             // Print's menu pages and pause menu stand on the quiet ground.
             let scene = ((self.menu.open || self.players.is_some()) && look::variants().floor_dots).then(|| {
                 let playing = self.session.as_ref().filter(|s| !s.preview).map(|s| s.game.kind);
@@ -8040,18 +8350,16 @@ impl Play {
             let stacked = link::stacked((g.config.width, g.config.height), self.values.link_layout);
             let (players, held, theirs) = (&mut self.players, &mut self.who, self.players_bindings.as_ref());
             let mut players_out = None;
-            let lost = &mut self.lost;
+            let lost = &mut self.lost.up;
             let mut lost_out = None;
-            let mut values = system_values.clone().unwrap_or_else(|| self.values.clone());
-            if system_mode {
-                // (Controls is about a kind of game there.)
-                let kind = menu.pages.controls_kind();
-                pages::controls::lend(&self.settings.kind_values(kind), &mut values);
-            }
+            let mut values = match &system_values {
+                Some(system) => system_shown(&mut self.settings, &menu.pages, system),
+                None => self.values.clone(),
+            };
             let mut fullscreen = self.settings.fullscreen;
-            let mut overlay_pref = self.overlay_set;
+            let mut overlay_pref = self.perf_overlay.set;
             let mut vrr_pref = vrr_now;
-            let (overlay_now, overlay_data) = (self.overlay_set, &self.overlay_data);
+            let (overlay_now, overlay_data) = (self.perf_overlay.set, &self.perf_overlay.data);
             let no_game = self.session.is_none();
             let alone =
                 game.as_ref().is_some_and(|j| j.link.is_none()) && self.session.as_ref().is_some_and(|s| !s.preview);
@@ -8075,15 +8383,11 @@ impl Play {
                 for &((x, y), player) in &crosshairs {
                     draw_crosshair(ctx, &sights, egui::pos2(x / scale, y / scale), player, inside);
                 }
-                if let Some((cells, views, empty, names, title)) = &link_ui {
-                    link_labels(ctx, scale, cells, views, *empty, names, title);
+                if let Some(tags) = &link_ui {
+                    tags.paint(ctx, scale);
                 }
                 if let Some(panel) = &net_panel {
-                    // The overlay as drawn: hidden while the menu is over the game.
-                    let up = overlay_facts.is_some();
-                    let shown =
-                        if up { overlay_now } else { overlay::Setting { mode: overlay::Mode::Off, ..overlay_now } };
-                    overlay::paint_badge(ctx, shown, panel);
+                    overlay::paint_badge(ctx, overlay_now.drawn(overlay_facts.is_some()), panel);
                 }
                 if let Some(facts) = &overlay_facts {
                     overlay::paint(ctx, overlay_now, overlay_data, facts);
@@ -8109,15 +8413,13 @@ impl Play {
                     overlay: Some(&mut overlay_pref),
                     vrr: Some(&mut vrr_pref),
                 };
-                if let Some((look, art, words, ..)) = &cover {
-                    let words = kit::cover::Words { text: words, strength: look.words, line: look.line };
-                    kit::cover::paint(ctx, ground, look.veil, *art, Some(words));
-                    ctx.request_repaint();
+                if let Some(c) = &cover {
+                    paint_start_cover(ctx, c);
                 }
                 key_cue = typed_cue(ctx);
                 let actions = menu_frame(menu, joy, ctx, &mut values, prefs, &view, bindings.as_deref_mut(), &pad);
                 if let Some(lost) = lost.as_mut().filter(|_| !menu.open) {
-                    lost_out = box_frame(lost, held, ctx, &presses(&pad), &screen_seating.ctx(), Instant::now());
+                    lost_out = lost.frame(held, ctx, &presses(&pad), &screen_seating.ctx(), Instant::now());
                 }
                 if let Some(f) = fade {
                     let painter =
@@ -8170,6 +8472,8 @@ impl Play {
         // Draw it: on the draw thread, while the next redraw emulates, or
         // here and now.
         let vrr = self.vrr_active();
+        let warm =
+            ran > 0 && self.photo.is_none() && !self.menu_paused() && self.session.as_ref().is_some_and(|s| !s.preview);
         let g = self.gpu.as_mut().unwrap();
         let mut game = game;
         let shows = self.menu.on_pages() && self.menu.pages.shows_picture();
@@ -8200,6 +8504,7 @@ impl Play {
             border,
             hash: self.frame_log.is_some(),
             time_gpu,
+            warm,
         };
         g.drawer.submit(job);
         // `--perf-log`: a gap line if this redraw came late (by the
@@ -8240,7 +8545,7 @@ impl Play {
         let frame = Duration::from_secs_f64(1.0 / FPS);
         let late_after = perf::gap_limit(refresh, frame, vrr);
         if let Some(slow) = self.filter_watch.drawn(running, self.drawn_filter, refresh, late_after, Instant::now()) {
-            let said = format!("{} made frames late ({:.1} ms a frame). It is off.", slow.filter.label(), slow.ms);
+            let said = slow.said();
             eprintln!("screen filter {said}");
             self.menu.pages.turn_off_slow(slow);
             self.menu.warn(said);
@@ -8248,7 +8553,7 @@ impl Play {
         if !g.drawer.overlaps() {
             self.take_report();
         }
-        self.note_cost(ran, emulate_time, overhead, self.last_draw);
+        self.note_cost(ran, emulate_time, overhead, self.perf_overlay.last_draw);
         let acted = !actions.is_empty() || fade.is_some();
         for action in actions {
             match action {
@@ -8303,33 +8608,14 @@ impl Play {
                 }
                 menu::Action::Quit => self.quit(el),
                 // The folders and the place before are the launcher's.
-                menu::Action::ChooseFolder(..) | menu::Action::PreviousPlace => {}
-                menu::Action::Look(look) => {
-                    self.settings.look = look;
-                    self.settings.save();
-                    if let Some(g) = &self.gpu {
-                        theme::set_look(&g.overlay.ctx, look);
-                    }
-                    self.launcher.set_look(look);
-                }
-                menu::Action::Horizon(floor) => {
-                    self.settings.horizon = floor;
-                    self.settings.save();
-                }
-                menu::Action::Motion(c) => {
-                    self.settings.motion = c;
-                    self.settings.save();
-                    if let Some(g) = &self.gpu {
-                        kit::motion::set_reduced(&g.overlay.ctx, c.reduced(kit::motion::system_reduced));
-                    }
-                }
-                menu::Action::Startup(startup) => {
-                    self.settings.startup = startup;
-                    self.settings.save();
-                }
-                menu::Action::MenuSounds(on) => {
-                    self.settings.menu_sounds = on;
-                    self.settings.save();
+                menu::Action::ChooseFolder(..) | menu::Action::PreviousPlace | menu::Action::ShowExperimental(_) => {}
+                a @ (menu::Action::Look(_)
+                | menu::Action::Horizon(_)
+                | menu::Action::Motion(_)
+                | menu::Action::Startup(_)
+                | menu::Action::MenuSounds(_)) => {
+                    system_choice(&mut self.settings, &a, self.gpu.as_ref().map(|g| &g.overlay.ctx));
+                    self.launcher.set_look(self.settings.look);
                 }
                 menu::Action::TestRumble(gain) => self.ff_test_start(gain),
             }
@@ -8348,13 +8634,21 @@ impl Play {
         }
     }
 
-    /// Start the game again from power-on (the menu's Start the game over), keeping
-    /// its EEPROM but not its resume state.
+    /// The menu's Start the game over: the board powered off and on in place,
+    /// keeping what the cabinet keeps (`power::power_cycle`, as a Model 3
+    /// set's). Link play starts the game again from power-on as a new
+    /// session (its machines, their files and the hub with it), keeping
+    /// the EEPROMs but not the resume state.
     fn reset_game(&mut self) {
         if self.session.as_ref().is_some_and(|s| s.net.is_some()) {
-            return self.menu.error("A network game can't be reset from one machine".to_string());
+            return self.menu.error(saves::NET_RESET.to_string());
         }
         let Some(s) = self.session.as_ref().filter(|s| !s.preview) else { return };
+        if s.link.is_none() {
+            self.rec_event("reset".to_string());
+            self.set_menu(false);
+            return self.power_cycle();
+        }
         s.save_eeprom();
         let set = s.game.id.to_string();
         let players = s.link.as_ref().map_or(0, |l| l.n());
@@ -8363,7 +8657,7 @@ impl Play {
         self.write_cabinet();
         self.set_menu(false);
         self.start_game_n(&set, library::Start::New, players);
-        self.menu.notify("Game reset");
+        self.menu.notify(saves::GAME_RESET);
     }
 
     /// Factory settings (the menu's More page): delete the game's settings
@@ -8373,13 +8667,14 @@ impl Play {
     /// settings back; the new session starts from the ROM's own defaults.
     fn factory_settings(&mut self) {
         if self.session.as_ref().is_some_and(|s| s.net.is_some()) {
-            return self.menu.error("Factory settings aren't available in a network game".to_string());
+            return self.menu.error(saves::NET_FACTORY.to_string());
         }
         let playing = self.session.as_ref().filter(|s| !s.preview && !self.launcher.open);
         let set = match playing {
             Some(s) => s.game.id.to_string(),
+            // (A Model 3 set's too: `factory::restore` knows its files.)
             None => match self.launcher.selected() {
-                Some(g) => g.id.to_string(),
+                Some(e) => e.id.to_string(),
                 None => return,
             },
         };
@@ -8397,7 +8692,7 @@ impl Play {
         self.menu.pages.cabinet.forget();
         if !was_playing {
             self.launcher.read_places(saves::dir);
-            self.menu.notify("Factory settings restored");
+            self.menu.notify(saves::FACTORY_RESTORED);
             return;
         }
         // (Dropped, not left: leaving a game writes its EEPROM, its settings and a resume state.)
@@ -8405,7 +8700,7 @@ impl Play {
         self.session = None;
         self.set_menu(false);
         self.start_game_n(&set, library::Start::New, players);
-        self.menu.notify("Factory settings restored");
+        self.menu.notify(saves::FACTORY_RESTORED);
     }
 
     /// The play-time records' clock: it runs while the player's own game
@@ -8428,22 +8723,7 @@ impl Play {
         }
         self.rec_event(format!("fullscreen {}", if fullscreen { "on" } else { "off" }));
         if let Some(g) = &self.gpu {
-            g.window.set_fullscreen(fullscreen.then_some(Fullscreen::Borderless(None)));
-            // Out of the full screen it started in, there is no earlier
-            // window to go back to: 1280x720 in the screen's middle. (Where
-            // the system places windows itself, only the size is taken.)
-            if !fullscreen && !self.was_windowed {
-                self.was_windowed = true;
-                let size = winit::dpi::LogicalSize::new(1280.0, 720.0);
-                let _ = g.window.request_inner_size(size);
-                if let Some(monitor) = g.window.current_monitor() {
-                    let (at, room) = (monitor.position(), monitor.size());
-                    let size: winit::dpi::PhysicalSize<u32> = size.to_physical(monitor.scale_factor());
-                    let x = at.x + (room.width.saturating_sub(size.width) / 2) as i32;
-                    let y = at.y + (room.height.saturating_sub(size.height) / 2) as i32;
-                    g.window.set_outer_position(winit::dpi::PhysicalPosition::new(x, y));
-                }
-            }
+            set_fullscreen(&g.window, fullscreen, &mut self.was_windowed);
         }
         self.settings.fullscreen = fullscreen;
         self.settings.save();
@@ -8453,8 +8733,10 @@ impl Play {
     /// fading it out), start getting the selected game's ready once it has
     /// been selected for `launcher::SETTLE`, and start it when it is.
     fn manage_preview(&mut self, now: Instant) {
+        // Either board's set: the same rules (`preview`). The first look
+        // shows its own game.
         let selected = match &self.walk {
-            Some(walk) => walk.game,
+            Some(walk) => walk.game.map(romset::catalogue::Entry::model2),
             None => self.launcher.selected().filter(|_| self.launcher.wants_preview() || self.wants_sample()),
         };
         let wanted = selected.map(|g| g.id.to_string());
@@ -8462,30 +8744,44 @@ impl Play {
             self.preview.wanted = wanted.clone();
             self.previews.select(wanted.as_deref());
         }
-        let showing = self.session.as_ref().map(|s| s.game.id);
-        if showing.is_some() && showing != wanted.as_deref() {
+        // A Model 3 preview whose board model stopped can't be previewed.
+        if let Some((set, why)) = self.m3_preview.as_ref().and_then(|m| Some((m.set().to_string(), m.stopped()?))) {
+            eprintln!("preview       {set}: {why}");
+            self.preview.failed.insert(&set, why, &self.settings.rom);
+            self.close_m3_preview();
+        }
+        let showing = self.previewing().map(str::to_string);
+        if showing.is_some() && showing != wanted {
             let since = *self.preview.leaving.get_or_insert(now);
             if now - since >= FADE_OUT {
                 self.session = None;
+                self.close_m3_preview();
                 self.preview.leaving = None;
             }
         } else {
             self.preview.leaving = None;
         }
         let settled = self.walk.is_some() || now - self.launcher.selected_at >= launcher::SETTLE;
-        if let Some(game) = selected.filter(|g| settled && !self.preview.failed.still(g.id, &self.settings.rom)) {
-            if self.session.is_none() && !self.previews.pending(game.id) {
+        if let Some(entry) = selected.filter(|g| settled && !self.preview.failed.still(g.id, &self.settings.rom)) {
+            if self.previewing().is_none() && !self.previews.pending(entry.id) {
                 let setup =
                     preview::Setup { geo: self.values.geo_mode(), interp: self.opts.interp, sound: self.opts.sound };
-                self.previews.request(game, &self.settings.rom, setup);
+                let job = match entry.game {
+                    Some(game) => preview::Job::Model2(game),
+                    None => preview::Job::Model3(Box::new(self.m3_preview_args(&entry))),
+                };
+                self.previews.request(&entry, job, &self.settings.rom, setup);
             }
         }
         for ev in self.previews.poll() {
             match ev {
                 preview::Event::Ready(r) => {
                     // (A machine set up for the other geometrizer is dropped.)
-                    if self.session.is_none() && wanted.as_deref() == Some(r.game.id) && r.geo == self.values.geo_mode()
-                    {
+                    let geo = match &r.built {
+                        preview::Built::Model2 { geo, .. } => *geo == self.values.geo_mode(),
+                        preview::Built::Model3(_) => true,
+                    };
+                    if self.previewing().is_none() && wanted.as_deref() == Some(r.set) && geo {
                         self.start_preview(*r);
                     }
                 }
@@ -8498,20 +8794,114 @@ impl Play {
                 }
             }
         }
+        // A Model 3 preview's board model holds while the launcher rests or
+        // its menu is over it, as a Model 2 preview's machine does (`emulate`).
+        // (Beside Settings it runs on to the frame it is held at,
+        // `prepare_sample`, as a Model 2 preview runs beside it.)
+        let presented = self.session.as_ref().is_some_and(|s| s.presented)
+            || self.m3_preview.as_ref().is_some_and(|m| m.presented || m.sample);
+        let hold = self.launcher_rested || (self.menu.open && !presented);
+        if let Some(m) = &self.m3_preview {
+            m.preview_pause(hold);
+        }
         // The sound fades in once the preview shows.
-        if let (Some(s), Some(shown)) = (&self.session, self.preview.shown) {
+        if let Some(shown) = self.preview.shown.filter(|_| self.previewing().is_some()) {
             let leaving = self.preview.leaving.map(|t| fade_left(now - t, FADE_OUT));
             // Resting: silent; woken: fading in again.
             let since = self.preview.woke.map_or(shown, |w| w.max(shown));
             let f = ((now - since).as_secs_f32() / SOUND_FADE.as_secs_f32()).min(1.0) * leaving.unwrap_or(1.0);
-            let f = if self.launcher_rested || s.sample { 0.0 } else { f };
-            if let Some(snd) = &s.sound {
-                if f < 1.0 || leaving.is_some() || self.redraws.is_multiple_of(30) {
-                    let db = PREVIEW_DB + fade_db(f);
-                    snd.set_mix(self.values.sfx_db + db, self.values.music_db + db);
+            // (Settings' picture is silent, `wants_sample`: either board's.)
+            let sample =
+                self.session.as_ref().is_some_and(|s| s.sample) || self.m3_preview.as_ref().is_some_and(|m| m.sample);
+            let f = if self.launcher_rested || sample { 0.0 } else { f };
+            if f < 1.0 || leaving.is_some() || self.redraws.is_multiple_of(30) {
+                let db = PREVIEW_DB + fade_db(f);
+                let (sfx, music) = (self.values.sfx_db + db, self.values.music_db + db);
+                if let Some(snd) = self.session.as_ref().and_then(|s| s.sound.as_ref()) {
+                    snd.set_mix(sfx, music);
+                }
+                if let Some(m) = &self.m3_preview {
+                    m.preview_mix(sfx, music);
                 }
             }
         }
+    }
+
+    /// How a Model 3 set's preview session is set up: the player's options
+    /// as a start from the launcher has them (`args::model3`, none of the
+    /// command line's own for a set it names), with no kept file, EEPROM or
+    /// state of the player's (its cabinet is a new one, `m3::preview`), no
+    /// photo history, run-ahead or overlay, as a Model 2 preview has none.
+    fn m3_preview_args(&self, entry: &romset::catalogue::Entry) -> m3::Args {
+        let data = settings::data_dir();
+        let launch = args::Launch {
+            names: m3::launch::names(entry),
+            kept: None,
+            home: Some(m3::launch::home_dir(&data, entry)),
+            load: None,
+            from_launcher: true,
+            cli_set: false,
+        };
+        let mut a = args::model3(&self.opts, &self.settings, launch);
+        a.preview = true;
+        a.sound = self.opts.sound;
+        a.photo_history = 0.0;
+        a.overlay = Some(overlay::Mode::Off);
+        a.fast = false;
+        a
+    }
+
+    /// The launcher's preview's opacity now (fading in from its first
+    /// picture, unless a window opening onto it does that, and out as the
+    /// selection moves), and its light (`glow`), for either board's preview.
+    fn preview_fade(&mut self, set: &str, now: Instant) -> (f32, Option<egui::TextureId>) {
+        let shown = *self.preview.shown.get_or_insert(now);
+        // (A window that opens onto the picture does the fading in.)
+        let windowed = self.launcher.window_art().is_some();
+        let fade_in = ((now - shown).as_secs_f32() / launcher::FADE_IN.as_secs_f32()).min(1.0);
+        let fade_in = if windowed { 1.0 } else { fade_in };
+        let fade_out = self.preview.leaving.map_or(1.0, |t| fade_left(now - t, FADE_OUT));
+        let light = self.gpu.as_ref().and_then(|g| g.glow.as_ref()).and_then(|g| g.of(set));
+        ((fade_in * fade_out).clamp(0.0, 1.0), light)
+    }
+
+    /// A Model 3 set's preview drawn into the launcher's preview texture,
+    /// as `draw_launcher_at` draws a Model 2 game's: when a new picture has
+    /// come (or the texture is new), lit from a small copy of it, faded in
+    /// and out; `presented`, as the screen would show it with the set's
+    /// settings (beside them). Nothing until its first picture: the
+    /// preview window waits for it, as for a Model 2 game's.
+    fn draw_m3_preview(&mut self, size: [u32; 2], presented: bool, now: Instant) -> Option<launcher::PreviewView> {
+        let set = romset::catalogue::model3(self.m3_preview.as_ref()?.set())?.id;
+        let values = presented.then(|| self.values.clone());
+        let how = values.as_ref().map_or(m3::preview::PreviewAs::Plain, m3::preview::PreviewAs::Presented);
+        // (Under Settings nothing of it is seen: its pictures are Settings'
+        // own, `draw_m3_sample`, as a Model 2 preview's are.)
+        let sample = self.m3_preview.as_ref().is_some_and(|m| m.sample);
+        let again = self.preview.drawn_size != Some(size);
+        let g = self.gpu.as_mut()?;
+        let (pview, id) = preview_target(g, size);
+        let texture = g.preview.as_ref()?.texture.clone();
+        let m = self.m3_preview.as_mut()?;
+        let drew = !sample && m.preview_draw(&texture, (size[0], size[1]), how, again);
+        let place = m.preview_place((size[0], size[1]))?;
+        if drew {
+            self.preview.drawn_size = Some(size);
+            // Its light, from a small copy of what was just drawn.
+            if !presented && self.launcher.lights_the_picture() {
+                let g = self.gpu.as_mut()?;
+                let core = g.drawer.core();
+                let (device, queue) = (core.renderer.device(), core.renderer.queue());
+                let glow = g.glow.get_or_insert_with(|| glow::Glow::new(device, &mut core.egui));
+                glow.take(device, queue, set, &pview, place);
+            }
+        }
+        let (alpha, light) = self.preview_fade(set, now);
+        // (Beside its settings the texture is the window's shape, the picture
+        // in it as the window would place it, its bezel surround drawn round
+        // it there by its session, as in its window.)
+        let picture = if presented { [0.0, 0.0, 1.0, 1.0] } else { place };
+        Some(launcher::PreviewView { light, set, texture: id, alpha, picture })
     }
 
     /// The preview window's own picture for this redraw, while the chosen
@@ -8529,7 +8919,8 @@ impl Play {
         let live = live.filter(|p| Some(p.set) == set && self.preview.drawn_size.is_some());
         let now = self.started.elapsed().as_secs_f64();
         let reduced = self.reduced_motion();
-        let state = self.preview.window.step(now, set, live.is_some(), failed, reduced)?;
+        let shown = live.is_some();
+        let state = self.preview.window.step(now, set, shown, failed, reduced)?;
         let (game, poster, lettered) = art?;
         let g = self.gpu.as_mut()?;
         let ctx = g.overlay.ctx.clone();
@@ -8591,11 +8982,13 @@ impl Play {
             self.preview.woke = Some(now);
         }
         self.launcher_rested = rest;
+        // The selected game's settings, either board's (its place in them);
+        // the first look's own while it is up.
         self.start_walk();
         if self.walk.is_some() {
             self.use_walk_values();
-        } else if let Some(set) = self.launcher.selected().map(|g| g.id) {
-            self.use_values(set);
+        } else if let Some(home) = self.launcher.selected().map(|e| library::home(&e)) {
+            self.use_values(&home);
         }
         self.prepare_sample();
         self.manage_preview(now);
@@ -8646,6 +9039,7 @@ impl Play {
         }
         for action in actions {
             match action {
+                // (Either board's: `start_pending` hands a Model 3 set to its session.)
                 launcher::Action::Play { set, from } => self.play_from_launcher(&set, from, 0),
                 launcher::Action::PlayLink { set, players } => {
                     self.play_from_launcher(&set, library::Start::New, players)
@@ -8663,6 +9057,16 @@ impl Play {
                 launcher::Action::NetHost { set } => self.net_lobby(&set, true),
                 launcher::Action::NetJoin { set } => self.net_lobby(&set, false),
                 launcher::Action::NetJoinAt { set, addr } => self.net_lobby_for(&set, None, Some(addr)),
+                launcher::Action::PlayNet { set, session, params } if romset::catalogue::model3(&set).is_some() => {
+                    self.launcher.open = false;
+                    self.launcher_bindings = None;
+                    self.start_m3_with(
+                        &set,
+                        library::Start::New,
+                        Some(m3::LinkAsk::Net(Box::new((*session, *params)))),
+                        None,
+                    );
+                }
                 launcher::Action::PlayNet { set, session, params } => {
                     self.launcher.open = false;
                     self.launcher_bindings = None;
@@ -8681,18 +9085,25 @@ impl Play {
                 }
                 launcher::Action::Settings => {
                     self.set_menu(true);
+                    self.menu.offers = menu::Offers::ALL;
                     self.menu.system = true;
                     self.menu.pad_used = self.launcher.pad_used;
                     self.menu.open_pages();
                 }
                 launcher::Action::AskQuit => {
                     self.set_menu(true);
+                    self.menu.offers = menu::Offers::ALL;
                     self.menu.system = true;
                     self.menu.pad_used = self.launcher.pad_used;
                     self.menu.ask_quit();
                 }
                 launcher::Action::GameSettings => {
                     self.set_menu(true);
+                    // A Model 3 set's pages are its player's (`m3::menu::offers`).
+                    self.menu.offers = match self.launcher.selected().filter(|e| e.game.is_none()) {
+                        Some(e) => m3::menu::offers_for(e.id, self.m3_music(&e), false),
+                        None => menu::Offers::ALL,
+                    };
                     self.menu.pad_used = self.launcher.pad_used;
                     self.menu.open_pages();
                 }
@@ -8712,14 +9123,18 @@ impl Play {
         }
         self.status();
         self.launcher_seen();
-        self.launcher_idle(ran > 0 || acted);
+        // (A Model 3 preview's board model runs on its own thread: while it
+        // plays, the launcher redraws for its pictures, as for a Model 2
+        // preview's frames.)
+        let previewing = self.m3_preview.is_some() && !self.launcher_rested;
+        self.launcher_idle(ran > 0 || acted || previewing);
         self.note_idle();
     }
 
     /// Open the Players screen for `set` from the launcher: one cabinet (`link` None), or this
     /// many machines on this screen; its Start plays.
     fn open_players(&mut self, set: &str, link: Option<usize>, asks: bool) {
-        let Ok(game) = romset::games::find(set) else { return };
+        let Some(game) = romset::catalogue::find(set) else { return };
         let goes = match link {
             Some(n) => launcher::PlayersGoes::Link(set.to_string(), n),
             None => launcher::PlayersGoes::Play(set.to_string()),
@@ -8739,7 +9154,7 @@ impl Play {
         let Some(s) = &self.session else { return };
         // (A network game seats this machine's own player, one.)
         let link = s.link.as_ref().filter(|_| s.net.is_none()).map(|l| l.n());
-        let (game, n) = (s.game, s.net.is_some().then_some(1));
+        let (game, n) = (romset::catalogue::Entry::model2(s.game), s.net.is_some().then_some(1));
         self.show_players(game, link, launcher::PlayersGoes::Resume);
         if let (Some(n), Some(screen)) = (n, &mut self.players) {
             screen.n = n;
@@ -8776,16 +9191,17 @@ impl Play {
             return;
         }
         let Some(screen) = self.players_held.take() else { return };
-        let game = screen.game;
-        self.players_bindings = Some(settings::load_bindings(game, self.joy.profile(game.cabinet)));
+        self.players_bindings = Some(library::bindings(&screen.game, &self.joy));
         self.players = Some(screen);
     }
 
-    fn show_players(&mut self, game: &'static romset::Game, link: Option<usize>, goes: launcher::PlayersGoes) {
-        let n = link.unwrap_or_else(|| cabinet::cabinet_players(&game.controls));
+    /// The Players page for `game`, either board's (a Model 3 set's from the
+    /// launcher; over a running set its session opens its own, `m3::Session`).
+    fn show_players(&mut self, game: romset::catalogue::Entry, link: Option<usize>, goes: launcher::PlayersGoes) {
+        let n = link.unwrap_or_else(|| library::offers(&game).players);
         let bindings = match &self.session {
             Some(s) if s.game.id == game.id => s.bindings.clone(),
-            _ => settings::load_bindings(game, self.joy.profile(game.cabinet)),
+            _ => library::bindings(&game, &self.joy),
         };
         self.players_bindings = Some(bindings);
         self.who.cancel_setting();
@@ -8803,11 +9219,22 @@ impl Play {
         // (From the command line, or a host of another version: its game lies behind.)
         self.launcher.select_set(set);
         let result: Result<netpage::NetPage, String> = (|| {
-            let game = romset::games::find(set).map_err(|e| e.to_string())?;
-            let play = link::play_for(game.id).ok_or_else(|| format!("{} can't link over a network", game.title))?;
-            let roms = romset::RomSet::load(game, &self.settings.rom, false).map_err(|e| e.to_string())?;
             let name = self.opts.name.clone().unwrap_or_else(|| self.settings.player_name.clone());
-            let cfg = netplay::config::<model2::Machine>(game, &roms, play, name);
+            // The same page and session for either board's game; a Model 3 set's machine is its
+            // own (`m3::linked`).
+            let (game, cfg) = match romset::catalogue::model3(set) {
+                Some(entry) => (
+                    netpage::NetGame::of(entry),
+                    m3::linked::config(entry.id, entry.borrows, &self.settings.rom, name)?,
+                ),
+                None => {
+                    let game = romset::games::find(set).map_err(|e| e.to_string())?;
+                    let play =
+                        link::play_for(game.id).ok_or_else(|| format!("{} can't link over a network", game.title))?;
+                    let roms = romset::RomSet::load(game, &self.settings.rom, false).map_err(|e| e.to_string())?;
+                    (netpage::NetGame::model2(game), netplay::config::<model2::Machine>(game, &roms, play, name))
+                }
+            };
             let (values, _) = self.settings.resolve(set);
             let free_play = values.free_play.on(true);
             let mut page = match (host, join) {
@@ -8843,14 +9270,343 @@ impl Play {
         self.launcher_seen = true;
     }
 
-    /// Why the save `from` would not load, if one was asked for.
-    fn cannot_start(&self, set: &str, from: library::Start) -> Option<String> {
-        let path = match from {
-            library::Start::New => return None,
-            library::Start::Resume => resume_path(set),
-            library::Start::Before => saves::before_file(set),
-            library::Start::Slot(n) => saves::slot_file(set, n),
+    /// Start the Model 3 set `set` in this window (`m3::Session`), from
+    /// power-on or the state `from`, as a Model 2 game starts: the
+    /// launcher's preview goes, and the launcher comes back when the set
+    /// is left. It plays with the player's command line, as `remodel-play
+    /// --model3` does (`args::model3`), with `REMODEL_M3_ARGS`'s options
+    /// over it for a scripted run (`"--frames 600 --stats"`).
+    fn start_m3(&mut self, set: &str, from: library::Start) {
+        self.start_m3_with(set, from, None, None)
+    }
+
+    /// The same, linked (`link`: on one screen, or this window's cabinet of
+    /// a network session; None: as the command line asks).
+    /// `cover`: the launcher's start cover, which goes on over the set's start-up.
+    fn start_m3_with(
+        &mut self,
+        set: &str,
+        from: library::Start,
+        link: Option<m3::LinkAsk>,
+        cover: Option<starting::Starting>,
+    ) {
+        let Some(entry) = romset::catalogue::model3(set) else { return };
+        // A start from power-on (no state to load) is covered until the set's first
+        // picture, by the one rule a Model 2 game's is (`start_pending`).
+        let power_on = library::state_file(entry, from).is_none();
+        let wait = starting::wait(entry.id, entry.parent, power_on, self.settings.startup);
+        self.m3_cover = cover.map(|mut w| {
+            w.cover.loaded(wait);
+            w
+        });
+        if self.m3.is_some() || self.m3_pending.is_some() {
+            if let Some(m3::LinkAsk::Net(b)) = link {
+                let (mut sess, _) = *b;
+                sess.bye("could not start the game");
+            }
+            return;
+        }
+        self.set_menu(false);
+        self.session = None;
+        self.previews.cancel_all();
+        // Its preview ends first (one Model 3 machine at a time), its chips
+        // kept for this start, as a Model 2 game's start takes its preview's.
+        self.close_m3_preview();
+        self.preview = PreviewState { failed: std::mem::take(&mut self.preview.failed), ..Default::default() };
+        let chips = kept_for(self.preview_roms.take(), &self.settings.rom, set).and_then(|c| match c {
+            preview::Chips::Model3(roms) => Some(roms),
+            preview::Chips::Model2(_) => None,
+        });
+        let load = library::state_file(entry, from);
+        if let Some(file) = load.as_ref().filter(|f| !f.is_file()) {
+            eprintln!("model 3       {set}: no {} to start from", file.display());
+            return self.menu.error(format!("{} has no {} to start from", entry.title, from.label()));
+        }
+        // Played now, and kept before the session reads the settings.
+        self.settings.played(set);
+        self.settings.save();
+        self.launcher.set_games(&self.entries, &self.settings.recent);
+        let from = load.as_ref().map_or(String::new(), |f| format!(" from {}", f.display()));
+        println!("model 3       {}{from}", entry.id);
+        let launched = self.m3_launch(entry, load).map(|mut a| {
+            if link.is_some() {
+                a.link = link;
+            }
+            a
+        });
+        if chips.is_some() {
+            println!("roms          {set}: held since the preview");
+        }
+        match launched.and_then(|a| m3::prepare_with(a, chips)) {
+            Ok(p) => {
+                self.m3_pending = Some(p);
+                self.open_m3();
+            }
+            Err(e) => {
+                eprintln!("model 3       {set}: {e}");
+                self.menu.error(format!("Couldn't start {}: {e}", romset::catalogue::display_name(set)));
+                self.launcher.open = true;
+            }
+        }
+        self.redraw();
+    }
+
+    /// Start the Model 3 set made ready (`m3_pending`) in this window, on
+    /// this GPU device, once there is one.
+    fn open_m3(&mut self) {
+        let Some(g) = &mut self.gpu else { return };
+        let Some(p) = self.m3_pending.take() else { return };
+        g.drawer.finish();
+        let core = g.drawer.core();
+        let host = m3::Host {
+            window: g.window.clone(),
+            device: core.renderer.device().clone(),
+            queue: core.renderer.queue().clone(),
+            config: g.config.clone(),
+            copy_offered: g.copy_src_offered,
+            was_windowed: self.was_windowed,
         };
+        // (The launcher's own title comes back with it: `status`.)
+        g.window.set_title(&title_of(&romset::catalogue::display_name(p.set())));
+        self.m3_count += 1;
+        let (n, proxy) = (self.m3_count, self.proxy.clone().map(std::sync::Mutex::new));
+        let wake: m3::Waker = Arc::new(move |w| {
+            if let Some(p) = &proxy {
+                let _ = p.lock().unwrap_or_else(|e| e.into_inner()).send_event(Wake::M3(n, w));
+            }
+        });
+        let set = p.set().to_string();
+        match m3::Session::start(p, host, wake) {
+            Ok(mut s) => {
+                // Who plays, and the pads: the player's model of who plays
+                // (`players::Players`), pad hub and pad in use, lent to the
+                // session and given back as it ends (`m3_closed`), so both
+                // boards' players and pads are one.
+                s.lend_pads(std::mem::take(&mut self.who), std::mem::take(&mut self.hub), self.pad.take());
+                // The named devices too, so both boards' wheels are one
+                // (`devices.txt`, each kind's profile): what its Controls
+                // page sets up comes back with them.
+                s.lend_joy(std::mem::replace(&mut self.joy, joy::Joy::lent()));
+                s.lend_wheel(std::mem::take(&mut self.menu.pages.wheel));
+                // A game starting says who plays it, as a Model 2 game's.
+                s.begin_players(self.gilrs.as_ref());
+                // A run nobody sits at has no box over a lost controller, on
+                // either board (`unattended`).
+                s.unattended = unattended(&self.opts) || self.opts.replay.is_some();
+                // `--stick-log`, lent as the pads are: one log of both boards' games.
+                s.stick_log = self.stick_log.take();
+                // What its System settings say of the games found.
+                s.lend_library(self.games.iter().map(|g| g.id).collect(), library::cards(&self.entries).len());
+                // The set's `--ff-log`, unless the player's own is open.
+                if let Some(file) = s.ff_log_file().filter(|_| self.ff_log.is_none()) {
+                    match std::fs::File::create(file) {
+                        Ok(f) => (self.ff_log, self.ff_log_m3) = (Some(std::io::BufWriter::new(f)), true),
+                        Err(e) => eprintln!("--ff-log: {}: {e}", file.display()),
+                    }
+                }
+                self.launcher.open = false;
+                // The launcher's cover goes on over the set's start-up as over a Model 2
+                // game's: the player's own (`starting`), drawn over the set's picture
+                // (`m3_redraw`), its picture still the launcher's.
+                self.starting = self.m3_cover.take();
+                s.read_poster(self.launcher.covers_dir());
+                self.m3 = Some(s);
+                self.m3_ff_start();
+            }
+            Err(e) => {
+                eprintln!("model 3       {set}: {e}");
+                if self.m3_ends_run() {
+                    eprintln!("error: {e}");
+                    std::process::exit(2);
+                }
+                self.menu.error(format!("Couldn't start {}: {e}", romset::catalogue::display_name(&set)));
+                self.launcher.open = true;
+            }
+        }
+    }
+
+    /// The Model 3 set has been left (Back to games, its run over, its
+    /// board model stopped): its session closed, then the launcher again,
+    /// or the end of a player that was only that set (`--model3`).
+    fn end_m3(&mut self, el: &ActiveEventLoop) {
+        let Some(s) = self.m3.take() else { return };
+        let set = s.set().to_string();
+        let quit = self.m3_closed(s);
+        if quit {
+            log::reason("Quit reModel");
+            return self.quit(el);
+        }
+        if self.m3_ends_run() {
+            log::reason("the Model 3 set ended");
+            return self.quit(el);
+        }
+        // As a Model 2 game's Back to games (`open_launcher`): the set
+        // selected, its place read again, and the focus on it. (No picture
+        // shrinks back into the launcher: `left_picture` reads a Model 2
+        // machine's frame; the Showcase starts the set's preview again.)
+        self.say_place_kept();
+        self.back_to_launcher(Some(&set));
+        self.last_input = Instant::now();
+        self.launcher_rested = false;
+        // The launcher's own pacing starts again (nothing from before the
+        // set is waited for).
+        self.waiting = None;
+        self.idle_wake = None;
+        self.launcher_calm = false;
+        self.redraw();
+    }
+
+    /// Close the Model 3 session `s` (its threads joined, its last picture
+    /// kept, its memory and GPU resources freed), say how it ended, and
+    /// take on what its menu changed of the player's settings (fullscreen,
+    /// the overlay, variable refresh, the set's own settings); true if its menu's Quit reModel
+    /// was chosen.
+    fn m3_closed(&mut self, mut s: m3::Session) -> bool {
+        // (Before its threads are waited for.)
+        s.wheel().leave();
+        self.m3_ff_end();
+        self.playtime.stop();
+        // (Its start's cover with it, as a Model 2 game's: `end_session`.)
+        self.starting = None;
+        let mut ended = s.close();
+        give_back_memory();
+        self.who = std::mem::take(&mut ended.who);
+        self.hub = std::mem::take(&mut ended.hub);
+        self.pad = ended.pad.take();
+        self.stick_log = ended.stick_log.take();
+        self.joy = std::mem::replace(&mut ended.joy, joy::Joy::lent());
+        self.menu.pages.wheel = std::mem::take(&mut ended.wheel);
+        self.settings.fullscreen = ended.fullscreen;
+        self.was_windowed = ended.was_windowed;
+        self.settings.overlay = ended.overlay;
+        self.perf_overlay.set = ended.overlay;
+        if ended.vrr != self.settings.vrr {
+            self.set_vrr(ended.vrr);
+        }
+        // What its System settings changed: the defaults for all games and
+        // the launcher's own (its look and motion shown here too).
+        self.settings.take_system(&ended.settings);
+        if let Some(g) = &self.gpu {
+            theme::set_look(&g.overlay.ctx, self.settings.look);
+            kit::motion::set_reduced(&g.overlay.ctx, self.settings.motion.reduced(kit::motion::system_reduced));
+        }
+        self.launcher.set_look(self.settings.look);
+        self.settings.forget_game(&m3::menu::id_of(&ended.set));
+        // (What `back_to_launcher` reads of a Model 2 game's menu.)
+        self.place_kept = ended.place_kept;
+        self.live_exit = ended.replayed.or(self.live_exit);
+        self.menu.pad_used |= ended.pad_used;
+        if let Some(e) = ended.cabinet.take() {
+            self.menu.error(format!("Cabinet settings: {e}"));
+        }
+        let rss = memory_said();
+        match &ended.stopped {
+            None => println!("model 3       {}: ended after {:.0} s{rss}", ended.set, ended.secs),
+            Some(why) => {
+                eprintln!("model 3       {}: stopped after {:.0} s: {}{rss}", ended.set, ended.secs, why.why());
+                self.menu.error(why.said());
+            }
+        }
+        ended.quit
+    }
+
+    /// The player's own `--nav` events due now (seconds from its start).
+    fn due_nav(&mut self) -> Vec<pad::Event> {
+        let secs = self.started.elapsed().as_secs_f64();
+        let mut due = Vec::new();
+        while self.opts.nav.front().is_some_and(|n| n.0 <= secs) {
+            due.extend(self.opts.nav.pop_front().map(|n| n.1));
+        }
+        due
+    }
+
+    /// An event of the window while a Model 3 set plays: its own, but for
+    /// the window closing (the player quits), its size (the player's
+    /// surface first) and its redraws (into the player's surface).
+    fn m3_window_event(&mut self, el: &ActiveEventLoop, event: WindowEvent) {
+        match event {
+            WindowEvent::CloseRequested => {
+                log::reason("window closed");
+                self.quit(el)
+            }
+            WindowEvent::Resized(size) => {
+                self.resize(size.width, size.height);
+                if let (Some(m), Some(g)) = (&mut self.m3, &self.gpu) {
+                    m.resized(&g.config);
+                }
+            }
+            WindowEvent::RedrawRequested => {
+                // The surround reads the picture back: the surface copyable
+                // while it does, as for a Model 2 game (`sync_surface_copy`).
+                if let Some(m) = &self.m3 {
+                    self.copy_hold = if m.wants_surface_copy() { 120 } else { self.copy_hold.saturating_sub(1) };
+                    let before = self.gpu.as_ref().map(|g| g.config.usage);
+                    self.sync_surface_copy();
+                    if let (Some(m), Some(g)) = (&mut self.m3, &self.gpu) {
+                        if before != Some(g.config.usage) {
+                            m.surface_config(&g.config);
+                        }
+                    }
+                }
+                self.m3_redraw();
+                self.show_pointer(el);
+            }
+            // A click, a touch or Enter lifts a held start, and goes no further, as over a
+            // Model 2 game (`window_event`).
+            event if starting::lifts(&event) && self.skip_start() => {}
+            event => {
+                if let Some(m) = &mut self.m3 {
+                    // The controller check takes the keys (as a Model 2 game's).
+                    if !m.check_event(&event, self.gilrs.as_ref()) {
+                        m.window_event(&event, self.modifiers);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Draw the Model 3 set's picture, and over it the start's cover as over a Model 2
+    /// game's (`start_cover`, the same drawing, horizon and lift): laid out in the
+    /// player's own egui, whose textures the launcher's picture is in, and painted by
+    /// the session between its picture and its menu (`m3::Session::redraw`).
+    fn m3_redraw(&mut self) {
+        let (Some(m), Some(g)) = (&mut self.m3, &mut self.gpu) else { return };
+        g.drawer.finish();
+        // Gone at once for the set's menu, its test mode or photo mode, as over a Model 2 game.
+        if m.over_the_game() {
+            self.starting = None;
+        }
+        let cover = self.starting.is_some().then(|| {
+            let ppp = g.window.scale_factor() as f32;
+            let size = [g.config.width, g.config.height];
+            let at = m.picture_place(ppp);
+            let on = (
+                self.started.elapsed().as_secs_f64(),
+                m.frames(),
+                self.settings.motion.reduced(kit::motion::system_reduced),
+            );
+            let c = start_cover(g, &mut self.starting, &self.horizon, self.settings.horizon, on, at)?;
+            let (paint, ()) = run_overlay(g, false, size, None, |ctx| paint_start_cover(ctx, &c));
+            Some(paint)
+        });
+        let cover = cover.flatten();
+        m.redraw(g.drawer.core(), cover.as_ref());
+        // The menu's sounds, by the session's own copy of the setting.
+        let cue = m.cue.take().filter(|_| m.menu_sounds() && self.opts.sound);
+        // (A cover moves on its own: the next redraw is asked for, as the menu asks.)
+        if cover.is_some() {
+            g.window.request_redraw();
+        }
+        if let Some(cue) = cue {
+            self.cues.play(cue);
+        }
+    }
+
+    /// Why the save `from` would not load, if one was asked for.
+    /// (Either board's: from the set's place in the settings, `library::state_file`.)
+    fn cannot_start(&self, set: &str, from: library::Start) -> Option<String> {
+        let entry = romset::catalogue::find(set)?;
+        let path = library::state_file(&entry, from)?;
         saves::cannot_load_at(&path).map(String::from)
     }
 
@@ -8865,7 +9621,8 @@ impl Play {
         }
         // The press is answered at once: the picture grows under the game's
         // name, and the load, which holds the screen still, comes after.
-        let Ok(game) = romset::games::find(set) else { return };
+        // (Either board's: a Model 3 set's start is covered the same way.)
+        let Some(game) = romset::catalogue::find(set) else { return };
         let shown = self.shown_at.take().filter(|w| w.set == set);
         let now = self.started.elapsed().as_secs_f64();
         self.returning = None;
@@ -8884,6 +9641,12 @@ impl Play {
         let Some((set, from, players)) = self.pending.take() else { return };
         // (Leaving the launcher's preview would take the cover with it.)
         let cover = self.starting.take();
+        if romset::catalogue::model3(&set).is_some() {
+            // A Model 3 set: its own session (`m3::Session`), which covers its start-up as a
+            // Model 2 game's is (`m3::Session::cover`), with the cover the launcher grew.
+            let link = (players > 0).then_some(m3::LinkAsk::Screen(players));
+            return self.start_m3_with(&set, from, link, cover);
+        }
         self.launcher.open = false;
         self.launcher_bindings = None;
         self.set_menu(false);
@@ -8897,8 +9660,7 @@ impl Play {
         self.preview.failed.remove(&set);
         // (A state loaded has no start-up to cover; Continue with nothing
         // saved starts from power-on, and has.)
-        let first = romset::games::first_picture::first_picture(s.game.id, s.game.parent);
-        let wait = first.filter(|_| s.machine.frames == 0 && self.settings.startup == starting::Setting::Covered);
+        let wait = starting::wait(s.game.id, s.game.parent, s.machine.frames == 0, self.settings.startup);
         self.starting = cover.map(|mut w| {
             w.cover.loaded(wait);
             w
@@ -9013,39 +9775,16 @@ impl Play {
         let ph = (shown_in.y * ppp).round().max(16.0) as u32;
         let presented = self.session.as_ref().is_some_and(|s| s.presented);
         let mut preview_view = None;
+        // (Either board's preview: a Model 3 set's is drawn by its session,
+        // `draw_m3_preview`, into the same texture.)
+        if self.m3_preview.is_some() {
+            preview_view = self.draw_m3_preview([pw, ph], box_.is_some(), now);
+        }
         if self.session.as_ref().is_some_and(|s| s.preview) {
             let (view, origin) = self.fit(pw, ph);
             let g = self.gpu.as_mut().unwrap();
             let format = g.config.format;
-            let core = g.drawer.core();
-            if g.preview.as_ref().is_none_or(|p| p.size != [pw, ph]) {
-                let texture = core.renderer.device().create_texture(&wgpu::TextureDescriptor {
-                    label: Some("preview"),
-                    size: wgpu::Extent3d { width: pw, height: ph, depth_or_array_layers: 1 },
-                    mip_level_count: 1,
-                    sample_count: 1,
-                    dimension: wgpu::TextureDimension::D2,
-                    format,
-                    // (Copied from, as the window is, for what spills beside
-                    // the picture.)
-                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                        | wgpu::TextureUsages::TEXTURE_BINDING
-                        | wgpu::TextureUsages::COPY_SRC,
-                    view_formats: &[],
-                });
-                let view = texture.create_view(&Default::default());
-                let device = core.renderer.device();
-                let id = match &g.preview {
-                    Some(p) => {
-                        core.egui.update_egui_texture_from_wgpu_texture(device, &view, wgpu::FilterMode::Linear, p.id);
-                        p.id
-                    }
-                    None => core.egui.register_native_texture(device, &view, wgpu::FilterMode::Linear),
-                };
-                g.preview = Some(PreviewTarget { texture, view, id, size: [pw, ph] });
-            }
-            let pt = g.preview.as_ref().unwrap();
-            let (pview, id) = (pt.view.clone(), pt.id);
+            let (pview, id) = preview_target(g, [pw, ph]);
             // Drawn only when the preview ran a frame (or its texture is
             // new): the texture keeps the last picture, and a redraw between
             // the game's frames would draw the same one again.
@@ -9086,19 +9825,13 @@ impl Play {
                     glow.take(device, queue, set, &pview, pic);
                 }
             }
-            let shown = *self.preview.shown.get_or_insert(now);
-            // (A window that opens onto the picture does the fading in.)
-            let windowed = self.launcher.window_art().is_some();
-            let fade_in = ((now - shown).as_secs_f32() / launcher::FADE_IN.as_secs_f32()).min(1.0);
-            let fade_in = if windowed { 1.0 } else { fade_in };
-            let fade_out = self.preview.leaving.map_or(1.0, |t| fade_left(now - t, FADE_OUT));
             let set = self.session.as_ref().map_or("", |s| s.game.id);
-            let light = self.gpu.as_ref().and_then(|g| g.glow.as_ref()).and_then(|g| g.of(set));
+            let (alpha, light) = self.preview_fade(set, now);
             preview_view = Some(launcher::PreviewView {
                 light,
                 set,
                 texture: id,
-                alpha: (fade_in * fade_out).clamp(0.0, 1.0),
+                alpha,
                 picture: if presented {
                     [0.0, 0.0, 1.0, 1.0]
                 } else {
@@ -9117,7 +9850,7 @@ impl Play {
         let progress = selected.and_then(|g| self.previews.progress(g.id));
         let folder = format!("{}{}", self.settings.rom.display(), std::path::MAIN_SEPARATOR);
         let failed = selected.and_then(|g| self.preview.failed.why(g.id)).map(|e| e.replace(&folder, ""));
-        let cont = library::quick_resume(&self.games, &self.settings.recent, |set| self.launcher.saved(set));
+        let cont = library::quick_resume(&self.entries, &self.settings.recent, |e| self.launcher.saved(e.id));
         let fallback = [pw as f32 / ppp, ph as f32 / ppp].into();
         let window = self.preview_window(preview_view.as_ref(), failed.is_some(), fallback, ppp);
         // What the box beside the settings shows: the window's loading
@@ -9147,11 +9880,14 @@ impl Play {
             }),
         };
         // Settings is the menu's side panel over the launcher, for the
-        // selected game (its Controls page edits that game's bindings).
+        // selected game (its Controls page edits that game's bindings),
+        // either board's: `entry` and its place in the settings.
         let on_pages = self.menu.on_pages();
+        let entry = self.launcher.selected();
+        let home = entry.map(|e| library::home(&e));
         let wants_bindings = self.menu.open && on_pages && !self.menu.system;
         if wants_bindings && self.launcher_bindings.is_none() {
-            self.launcher_bindings = selected.map(|g| settings::load_bindings(g, self.joy.profile(g.cabinet)));
+            self.launcher_bindings = entry.map(|e| library::bindings(&e, &self.joy));
         }
         if !wants_bindings {
             self.launcher_bindings = None;
@@ -9161,16 +9897,23 @@ impl Play {
         let system_mode = self.menu.system;
         self.offer_kinds();
         if on_pages {
-            self.menu.pages.refresh(&mut self.settings, selected.filter(|_| !system_mode).map(|g| g.id));
+            self.menu.pages.refresh(&mut self.settings, home.as_deref().filter(|_| !system_mode));
         }
-        let keeps = match selected {
-            Some(g) => menu::Keeps { all_games: self.settings.all_games_preset(g.id) },
+        let keeps = match &home {
+            Some(set) => menu::Keeps { all_games: self.settings.all_games_preset(set) },
             None => menu::Keeps::default(),
         };
-        let inherit = selected.filter(|_| !system_mode && self.menu.open).map(|g| self.inherit_for(g.id));
+        let inherit = home.as_deref().filter(|_| !system_mode && self.menu.open).map(|set| self.inherit_for(set));
         let system_view = (system_mode && self.menu.open).then(|| self.system_view());
         let pad_live = self.pad_live();
-        let rumble = self.rumble_view(selected);
+        // (What runs or reads a Model 2 machine takes its game; the sheet, its
+        // poster and the box beside take the set, either board's.)
+        let selected = self.launcher.selected_game();
+        let mut rumble = self.rumble_view(selected);
+        // A Model 3 set's line names it as its in-game line does.
+        if let Some(e) = entry.filter(|e| e.system == romset::catalogue::System::Model3 && self.menu.open) {
+            rumble.game = Some(menu::m3_rumble_game(e.id));
+        }
         let game = selected.filter(|_| !system_mode);
         // (The frames the game would take, so its settings name the same one.)
         let shown = self.menu.visible();
@@ -9178,6 +9921,8 @@ impl Play {
         let menu_view = menu::View {
             playing: None,
             game,
+            set: entry.filter(|_| !system_mode),
+            offers: self.menu.offers,
             saves: &[],
             max_anisotropy: self.max_anisotropy,
             temporal_supported: self.temporal_supported,
@@ -9193,7 +9938,9 @@ impl Play {
             inherit: inherit.as_ref(),
             system: system_view.as_ref(),
             players: "Just you",
-            players_set: game.is_some_and(|g| self.who.is_set(&self.seating_for(g, None).ctx())),
+            players_set: entry
+                .filter(|_| !system_mode)
+                .is_some_and(|e| self.who.is_set(&self.seating_for(e, None).ctx())),
             menu_sounds: self.settings.menu_sounds,
             run_ahead_dropped: game
                 .is_some_and(|g| self.session.as_ref().is_some_and(|s| s.game.id == g.id && s.run_ahead_dropped)),
@@ -9210,21 +9957,23 @@ impl Play {
             rumble,
         };
         let vrr_now = self.vrr_on();
-        match game.filter(|_| self.menu.open) {
-            Some(g) => self.menu.pages.cabinet.open(&settings::data_dir(), g.id),
+        // (Either board's set: a Model 3 set's records are its kept file.)
+        match entry.filter(|_| self.menu.open && !system_mode) {
+            Some(e) => self.menu.pages.cabinet.open(&settings::data_dir(), &e),
             None => self.menu.pages.cabinet.close(),
         }
-        self.menu.pages.sheet_art = match (&self.gpu, game.filter(|_| self.menu.open)) {
-            (Some(gpu), Some(g)) => Some(self.launcher.game_poster(&gpu.overlay.ctx, g)),
+        let set = entry.filter(|_| self.menu.open && !system_mode);
+        self.menu.pages.sheet_art = match (&self.gpu, set) {
+            (Some(gpu), Some(e)) => Some(self.launcher.game_poster(&gpu.overlay.ctx, e)),
             _ => None,
         };
-        self.menu.pages.opened_from = match (&self.gpu, game.filter(|_| self.menu.open)) {
-            (Some(gpu), Some(g)) => {
-                let mut opened = self.launcher.opened_from(&gpu.overlay.ctx, g);
+        self.menu.pages.opened_from = match (&self.gpu, set) {
+            (Some(gpu), Some(e)) => {
+                let mut opened = self.launcher.opened_from(&gpu.overlay.ctx, e);
                 opened.screen = screen_shot;
-                let seating = self.seating_for(g, None);
+                let seating = self.seating_for(e, None);
                 let held = |n| self.who.describe(n, &seating.ctx()).map_or_else(String::new, |d| d.0);
-                opened.seats = (0..cabinet::cabinet_players(&g.controls)).map(held).collect();
+                opened.seats = (0..library::offers(&e).players).map(held).collect();
                 Some(opened)
             }
             _ => None,
@@ -9240,6 +9989,7 @@ impl Play {
             .and_then(|w| w.game)
             .filter(|_| walk_picture.is_none())
             .map(|g| format!("Loading {}", g.title));
+        let walk_fast = first_walk::fast(self.gpu.as_ref().and_then(|g| g.refresh));
         let walk_shapes = {
             let values = &self.values;
             self.walk.as_mut().is_some_and(|w| w.shapes(values, size[0], size[1]))
@@ -9251,12 +10001,10 @@ impl Play {
         }
         // System settings edit the system's values, a game's page the game's.
         let before = if system_mode { self.settings.system_for("") } else { self.values.clone() };
-        let mut values = before.clone();
-        if system_mode {
-            // Controls is about a kind of game there, as its bindings are.
-            let kind = self.menu.pages.controls_kind();
-            pages::controls::lend(&self.settings.kind_values(kind), &mut values);
-        }
+        let mut values = match system_mode {
+            true => system_shown(&mut self.settings, &self.menu.pages, &before),
+            false => before.clone(),
+        };
         let mut fullscreen = self.settings.fullscreen;
         let reduced = self.reduced_motion();
         let back = self.returning.as_ref().and_then(|r| {
@@ -9286,7 +10034,10 @@ impl Play {
             start_ground(g, &print_start(size, ppp, *kind, on, (floor.phase, floor.drift, floor.offset)))
         });
         self.load_now = load_now;
-        let no_games = self.games.is_empty();
+        // (Nothing listed, not nothing found: a folder of experimental sets
+        // alone, with them hidden, would else be an empty launcher.)
+        let no_games = self.entries.is_empty();
+        let hidden = self.found.len() - self.entries.len();
         let covered = self.start.covers(no_games, self.menu.open);
         // Once, on a first start: the way out of full screen, in the header.
         if self.tell_fullscreen && !covered && self.splash.done() && self.walk.is_none() && !self.ask_first_look {
@@ -9309,7 +10060,7 @@ impl Play {
         let animating = launcher.animating() || running || progress.is_some() || self.preview.window.moving();
         let g = self.gpu.as_mut().unwrap();
         let mut changed = false;
-        let mut overlay_pref = self.overlay_set;
+        let mut overlay_pref = self.perf_overlay.set;
         let mut vrr_pref = vrr_now;
         let mut choose = None;
         let mut look = None;
@@ -9318,6 +10069,8 @@ impl Play {
         let mut menu_sounds = None;
         let mut motion = None;
         let mut chosen = Vec::new();
+        let mut experimental = None;
+        let mut factory = false;
         let mut rumble_test = None;
         let mut cabinet = None;
         let mut key_cue = None;
@@ -9346,7 +10099,7 @@ impl Play {
             // The start page and the folder chooser have the window while they are up.
             if covered {
                 let logo = launcher.logo(ctx);
-                let facts = pages::start::Facts { rom: &rom, default_rom, open: no_games, logo: logo.as_ref() };
+                let facts = pages::start::Facts { rom: &rom, default_rom, open: no_games, logo: logo.as_ref(), hidden };
                 chosen = start.ui(ctx, &pad, &facts);
                 launcher.pad_used = start.kit.source() == kit::Source::Pad;
                 splash.ui(ctx);
@@ -9362,6 +10115,7 @@ impl Play {
                 let picture = walk_picture;
                 let facts = pages::first_look::Facts {
                     shapes: walk_shapes,
+                    fast: walk_fast,
                     picture,
                     busy: walk_busy.as_deref(),
                     games: &walk_games,
@@ -9394,6 +10148,7 @@ impl Play {
                 match action {
                     menu::Action::Resume => actions.push(launcher::Action::CloseSettings),
                     menu::Action::ChooseFolder(folder) => choose = Some(folder),
+                    menu::Action::ShowExperimental(on) => experimental = Some(on),
                     menu::Action::Look(l) => look = Some(l),
                     menu::Action::Horizon(s) => floor = Some(s),
                     menu::Action::Startup(s) => startup = Some(s),
@@ -9411,6 +10166,7 @@ impl Play {
                         asks: false,
                     })),
                     menu::Action::Quit => actions.push(launcher::Action::Quit),
+                    menu::Action::Factory => factory = true,
                     menu::Action::TestRumble(gain) => rumble_test = Some(gain),
                     menu::Action::Cabinet(id, n) => cabinet = Some((id, n)),
                     // Nothing's running to save, load, reset or photograph.
@@ -9446,9 +10202,18 @@ impl Play {
             self.cabinet_setting(id, n);
         }
         if changed {
-            if let (Some(game), Some(b)) = (selected, &self.launcher_bindings) {
-                self.joy.save_game(game, b);
+            if let (Some(e), Some(b)) = (entry, &self.launcher_bindings) {
+                match e.game {
+                    Some(game) => self.joy.save_game(game, b),
+                    None => {
+                        self.joy.game_changed(b);
+                        library::save_bindings(&e, b)
+                    }
+                }
             }
+        }
+        if factory {
+            self.factory_settings();
         }
         self.set_prefs(fullscreen);
         self.set_overlay(overlay_pref);
@@ -9491,11 +10256,14 @@ impl Play {
         for out in chosen {
             self.folder_chosen(out);
         }
+        if let Some(on) = experimental {
+            self.show_experimental(on);
+        }
         if self.walk.is_some() {
             // (Its values are previews: nothing of them is kept until the end.)
         } else if system_mode {
             self.keep_system_values(values, &before);
-        } else if let Some(set) = selected.map(|g| g.id) {
+        } else if let Some(set) = home.as_deref() {
             // (In this order, as in a game: what the menu changed, then
             // what it takes out.)
             self.keep_values(set, values);
@@ -9552,7 +10320,9 @@ impl Play {
                 }),
             };
             let rect = self.launcher.picture_at(&l);
-            self.shown_at = selected.map(|g| starting::Shown { set: g.id, rect, picture });
+            // (Either board's set: a start grows from it the same way.)
+            let set = self.launcher.selected().map(|e| e.id);
+            self.shown_at = set.map(|set| starting::Shown { set, rect, picture });
         }
         actions
     }
@@ -9644,10 +10414,10 @@ impl Play {
         };
         // The title is the game's name; the run's figures go with the overlay,
         // for those who ask to see them.
-        let figures = self.overlay_set.mode != overlay::Mode::Off;
+        let figures = self.perf_overlay.set.mode != overlay::Mode::Off;
         if let Some(g) = &self.gpu {
             let title = match &self.session {
-                Some(s) if !figures && !s.preview => format!("{} - reModel", s.game.title),
+                Some(s) if !figures && !s.preview => title_of(s.game.title),
                 Some(s) if figures && s.preview => format!("reModel · preview: {} · {status}", s.game.title),
                 Some(s) if figures => {
                     format!("reModel: {} · {}x{} · {status}", s.game.title, g.view.width, g.view.height)
@@ -9848,14 +10618,6 @@ impl Play {
         r.event(self.started.elapsed().as_secs_f64(), frame, text);
     }
 
-    /// Esc with no launcher up: open or close the menu. The settings screen
-    /// reads Esc itself, and says when to leave.
-    fn escape(&mut self) {
-        if !self.menu.on_pages() {
-            self.set_menu(!self.menu.open);
-        }
-    }
-
     /// Save what the settings screen still holds for a slider being dragged.
     fn let_slider_go(&mut self) {
         let system = self.menu.system;
@@ -9928,8 +10690,10 @@ impl Play {
         self.operator = None;
         self.operator_armed = None;
         if !open {
-            // (System settings are the launcher's.)
+            // (System settings are the launcher's; a Model 3 set's pages
+            // its own.)
             self.menu.system = false;
+            self.menu.offers = menu::Offers::ALL;
         }
         self.slot_cache = None;
         self.hold_back_inputs();
@@ -9940,12 +10704,7 @@ impl Play {
     fn game_key(&mut self, code: KeyCode, pressed: bool, repeat: bool, to_menu: bool) {
         // Pressed under the box over a lost controller, it is not the game's
         // until let go, repeats and all.
-        if !pressed || self.lost.is_none() && !repeat {
-            self.held_back.remove(&code);
-        } else if self.lost.is_some() {
-            self.held_back.insert(code);
-        }
-        if self.held_back.contains(&code) {
+        if lost::key_held_back(&mut self.held_back, code, pressed, repeat, self.lost.is_up()) {
             return;
         }
         if self.menu.open || to_menu {
@@ -9964,7 +10723,7 @@ impl Play {
 
     /// A mouse button the menus left (0 left, 1 right): the game's.
     fn game_button(&mut self, i: usize, pressed: bool) {
-        if pressed && self.lost.is_some() {
+        if pressed && self.lost.is_up() {
             return;
         }
         self.mouse_buttons[i] = pressed;
@@ -10049,7 +10808,10 @@ impl Play {
         } else {
             "--seconds reached"
         });
-        if let Some(path) = self.opts.shot.clone() {
+        // A Model 3 set playing writes the shot as it is left (`quit`).
+        if let (Some(path), Some(m)) = (self.opts.shot.clone(), self.m3.as_mut()) {
+            m.shoot_at_end(path);
+        } else if let Some(path) = self.opts.shot.clone() {
             match self.shot(&path) {
                 Ok(()) => println!("shot          {}", path.display()),
                 Err(e) => eprintln!("--shot: {e}"),
@@ -10144,7 +10906,7 @@ impl Play {
         let rumbled = self.ff_test.take().is_some() | self.ff.as_ref().is_some_and(|f| f.is_on());
         self.ff_stop();
         // Wheel force is done with before the window goes (Windows).
-        self.menu.pages.wheel.shutdown();
+        self.wheel().shutdown();
         let stopped = Instant::now();
         self.leave_photo();
         // The picture in flight: drawn, and logged.
@@ -10153,6 +10915,12 @@ impl Play {
         }
         self.take_report();
         self.previews.cancel_all();
+        self.close_m3_preview();
+        // A Model 3 set playing is left as Back to games leaves it.
+        if let Some(m) = self.m3.take() {
+            println!("model 3       {}: leaving it, the player is quitting", m.set());
+            self.m3_closed(m);
+        }
         self.write_tour();
         self.leave_game();
         if let Some(l) = &mut self.stick_log {
@@ -10185,9 +10953,61 @@ impl Play {
     }
 }
 
-/// What link play's tags show: the cells and views, the empty quadrant, each
-/// seat's device, and the game's title.
-type LinkUi = (Vec<link::Cell>, Vec<(model2::video::View, (u32, u32))>, Option<link::Cell>, Vec<String>, &'static str);
+/// Give the system back what a closed Model 3 session freed: glibc keeps
+/// the memory the session's threads freed in their arenas otherwise, so
+/// the launcher after a game held up to twice its own memory.
+fn give_back_memory() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        extern "C" {
+            fn malloc_trim(pad: usize) -> std::ffi::c_int;
+        }
+        // SAFETY: glibc's own call, with nothing of ours to check.
+        unsafe {
+            malloc_trim(0);
+        }
+    }
+}
+
+/// What the process has allocated and not freed, MB (glibc's count of
+/// its heap in use, mapped blocks included), to tell memory a session
+/// kept from pages the system has not taken back.
+fn heap_mb() -> Option<f64> {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        // SAFETY: glibc's own call (2.33 on), returning a plain struct.
+        let m = unsafe { libc::mallinfo2() };
+        return Some((m.uordblks + m.hblkhd) as f64 / (1024.0 * 1024.0));
+    }
+    #[allow(unreachable_code)]
+    None
+}
+
+/// The process's resident memory (MB), where the system says it (Linux):
+/// in all, and the part shared with others (the GPU driver's swapchain
+/// images are there).
+fn resident_mb() -> Option<(f64, f64)> {
+    let status = std::fs::read_to_string("/proc/self/status").ok()?;
+    let mb = |key: &str| -> Option<f64> {
+        let kb: f64 =
+            status.lines().find_map(|l| l.strip_prefix(key))?.trim().trim_end_matches("kB").trim().parse().ok()?;
+        Some(kb / 1024.0)
+    };
+    Some((mb("VmRSS:")?, mb("RssShmem:").unwrap_or(0.0)))
+}
+
+/// The memory after a Model 3 session for its "ended" line: resident (of
+/// it shared, and the heap in use), or nothing where it isn't known.
+/// `make m3-leak-check` reads it.
+fn memory_said() -> String {
+    match (resident_mb(), heap_mb()) {
+        (Some((all, shared)), Some(heap)) => {
+            format!(" ({all:.0} MB resident: {heap:.1} MB heap, {shared:.0} MB shared)")
+        }
+        (Some((all, _)), None) => format!(" ({all:.0} MB resident)"),
+        _ => String::new(),
+    }
+}
 
 /// Who plays as kept between runs, with the controllers that are connected now
 /// sighted (a kept one is its player's again).
@@ -10212,6 +11032,7 @@ enum Src {
 }
 
 /// What `players::Players` is asked about (`players::Ctx`), held.
+#[derive(Clone)]
 struct Seating {
     kind: romset::Cabinet,
     players: usize,
@@ -10231,9 +11052,10 @@ impl Seating {
         }
     }
 
-    /// `game` with `bindings`, on `machines` linked ones or its own cabinet.
+    /// `game` (either board's) with `bindings`, on `machines` linked ones or
+    /// its own cabinet.
     fn new(
-        game: &'static romset::Game,
+        game: romset::catalogue::Entry,
         machines: Option<usize>,
         bindings: Option<&romset::Bindings>,
         gil: Option<&Gilrs>,
@@ -10245,7 +11067,7 @@ impl Seating {
         let rigs = bindings.map_or_else(Vec::new, |b| joy.rigs(b));
         Seating {
             kind: game.cabinet,
-            players: machines.unwrap_or_else(|| cabinet::cabinet_players(&game.controls)),
+            players: machines.unwrap_or_else(|| library::offers(&game).players),
             rigs: rigs.iter().map(|r| r.iter().filter_map(pad).collect()).collect(),
             claimed: claimed.to_vec(),
             applies: true,
@@ -10256,7 +11078,8 @@ impl Seating {
     /// machine's; in a preview or a scripted run everything is player 1.
     fn of(s: &Session, gil: Option<&Gilrs>, joy: &joy::Joy, claimed: &[gilrs::GamepadId]) -> Seating {
         let machines = s.link.as_ref().map(|l| l.n());
-        let mut seating = Seating::new(s.game, machines, Some(&s.bindings), gil, joy, claimed);
+        let game = romset::catalogue::Entry::model2(s.game);
+        let mut seating = Seating::new(game, machines, Some(&s.bindings), gil, joy, claimed);
         if s.net.is_some() {
             seating.players = 1;
         }
@@ -10271,78 +11094,17 @@ fn link_ui(
     who: &players::Players<gilrs::GamepadId>,
     seating: &Seating,
     lv: Option<&LinkView>,
-) -> Option<LinkUi> {
+) -> Option<linktags::Tags> {
     let s = session?;
     let (l, v) = (s.link.as_ref()?, lv?);
-    let ctx = seating.ctx();
-    let name = |i| match (who.is_set(&ctx), who.describe(i, &ctx), i) {
-        (true, Some(d), _) => d.0,
-        (false, _, 0) => "Keyboard and controllers".to_string(),
-        _ => "Open Players in the menu to join".to_string(),
-    };
-    let names: Vec<String> = (0..l.n()).map(name).collect();
-    Some((v.cells.clone(), v.views.clone(), v.empty, names, s.game.title))
-}
-
-/// Link play's tags over the views: each player's number and device in its
-/// corner, and in the empty fourth quadrant of three players what this is.
-/// (`cells` and `views` are in window pixels, `scale` the pixels per point.)
-fn link_labels(
-    ctx: &egui::Context,
-    scale: f32,
-    cells: &[link::Cell],
-    views: &[(model2::video::View, (u32, u32))],
-    empty: Option<link::Cell>,
-    seats: &[String],
-    title: &str,
-) {
-    let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Background, egui::Id::unique("link tags")));
-    let pt = |x: u32, y: u32| egui::pos2(x as f32 / scale, y as f32 / scale);
-    let font = |size: f32| egui::FontId::new(size, egui::FontFamily::Proportional);
-    for (i, ((view, origin), seat)) in views.iter().zip(seats).enumerate() {
-        let waiting = seat.starts_with("Press");
-        let colour = if waiting { egui::Color32::from_rgb(255, 214, 90) } else { egui::Color32::from_white_alpha(190) };
-        let text = format!("P{}  {seat}", i + 1);
-        // In the bar above the picture where there is room, else a pill at the foot of it.
-        let room = origin.1.saturating_sub(cells.get(i).map_or(0, |c| c.y));
-        if room as f32 / scale >= 22.0 {
-            painter.text(
-                pt(origin.0 + 4, origin.1 - (20.0 * scale) as u32),
-                egui::Align2::LEFT_TOP,
-                text,
-                font(13.0),
-                colour,
-            );
-        } else {
-            let galley = painter.layout_no_wrap(text, font(13.0), colour);
-            let at = pt(origin.0 + view.width as u32 / 2, origin.1 + view.height as u32 - (10.0 * scale) as u32);
-            let rect = egui::Align2::CENTER_BOTTOM.anchor_size(at, galley.size()).expand2(egui::vec2(8.0, 3.0));
-            painter.rect_filled(rect, 8.0, egui::Color32::from_black_alpha(150));
-            painter.galley(rect.center() - galley.size() / 2.0, galley, colour);
-        }
-    }
-    if let Some(e) = empty {
-        let c = pt(e.x + e.w / 2, e.y + e.h / 2);
-        painter.rect_filled(
-            egui::Rect::from_min_max(pt(e.x, e.y), pt(e.x + e.w, e.y + e.h)),
-            0.0,
-            egui::Color32::from_rgb(8, 11, 18),
-        );
-        painter.text(
-            c - egui::vec2(0.0, 12.0),
-            egui::Align2::CENTER_CENTER,
-            "reModel",
-            font(26.0),
-            egui::Color32::from_white_alpha(70),
-        );
-        painter.text(
-            c + egui::vec2(0.0, 14.0),
-            egui::Align2::CENTER_CENTER,
-            format!("{title}: {} linked", views.len()),
-            font(13.0),
-            egui::Color32::from_white_alpha(60),
-        );
-    }
+    let at = |&(v, o): &(model2::video::View, (u32, u32))| [o.0 as f32, o.1 as f32, v.width as f32, v.height as f32];
+    Some(linktags::Tags {
+        cells: v.cells.clone(),
+        pictures: v.views.iter().map(at).collect(),
+        empty: v.empty,
+        seats: linktags::seats(l.n(), who, &seating.ctx()),
+        title: s.game.title.to_string(),
+    })
 }
 
 /// `player`'s crosshair, with its number when `numbered`. Nothing is painted
@@ -10386,6 +11148,92 @@ fn print_start(
         ink: Some(backdrop::Ink { colours: horizon::roles(&look::pal(), Some(kind), false), shift: 0.0 }),
         ..Default::default()
     }
+}
+
+/// A start's cover at one redraw ([`start_cover`]): how it looks, its picture
+/// (the art, where it is, its strength), its words, and the horizon behind it.
+struct StartCover {
+    look: starting::Look,
+    art: Option<(kit::cover::Art, egui::Rect, f32)>,
+    words: String,
+    ground: Option<egui::TextureId>,
+}
+
+/// The start's cover for this redraw, either board's (over a Model 2 game's start, in
+/// the game's redraw; over a Model 3 set's, `Play::m3_redraw`): at `(secs, frames,
+/// reduced)`, the game `frames` in, `picture_at` where the game's picture is; the
+/// horizon behind a held one drawn into `g.ground` (freed when not wanted). None, and
+/// `starting` emptied, once it has lifted.
+fn start_cover(
+    g: &mut Gpu,
+    starting: &mut Option<starting::Starting>,
+    floor: &horizon::Horizon,
+    setting: horizon::Setting,
+    (secs, frames, reduced): (f64, u64, bool),
+    picture_at: egui::Rect,
+) -> Option<StartCover> {
+    let ppp = g.window.scale_factor() as f32;
+    let window =
+        egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(g.config.width as f32, g.config.height as f32) / ppp);
+    let cover = starting.as_mut().and_then(|w| {
+        let look = w.cover.at(secs, frames, reduced)?;
+        let aspect = w.picture.as_ref().map_or(4.0 / 3.0, |p| p.art.aspect);
+        // A held start stands clear of its words, and one from the
+        // launcher is there already; any other goes to where the game is.
+        let to = if w.cover.rests() { kit::cover::rest(window, aspect) } else { picture_at };
+        // (With nothing to grow from, it is simply there.)
+        let from = if w.from == egui::Rect::ZERO { to } else { w.from };
+        let at = kit::cover::between(from, to, look.grow);
+        let art = w.picture.as_ref().map(|p| (p.art, at, look.art));
+        Some((look, art, w.words.clone(), w.kind, w.cover.age(secs)))
+    });
+    if cover.is_none() {
+        *starting = None;
+    }
+    // The horizon behind a held start, rushing towards the player.
+    let held = starting.as_ref().is_some_and(|w| w.cover.holds_back());
+    let printed = look::variants().floor_dots;
+    let wanted = printed || (held && setting != horizon::Setting::Off);
+    let ground = cover.as_ref().filter(|_| wanted).map(|(look, _, _, kind, age)| {
+        let moves = !reduced && setting == horizon::Setting::Moving;
+        if printed {
+            // Print's goes on from the launcher's, in the game's inks.
+            let size = [g.config.width, g.config.height];
+            let (phase, drift) = floor.on(secs, moves);
+            let on = setting != horizon::Setting::Off;
+            return start_ground(g, &print_start(size, ppp, *kind, on, (phase, drift, floor.offset)));
+        }
+        let (phase, flash) = if moves {
+            let rush = age * 2.2 + 3.0 * f64::from(look.grow);
+            (rush.fract() as f32, 0.45 * (look.grow * std::f32::consts::PI).sin())
+        } else {
+            (0.0, 0.0)
+        };
+        let params = backdrop::Params {
+            size: [g.config.width as f32, g.config.height as f32],
+            horizon: 0.72,
+            scale: ppp * launcher::layout(window).u,
+            phase,
+            level: 1.0,
+            tint: horizon::tint_of(Some(*kind)),
+            flash,
+            ..Default::default()
+        };
+        start_ground(g, &params)
+    });
+    if ground.is_none() {
+        if let Some(t) = g.ground.take() {
+            g.drawer.core().egui.free_texture(&t.id);
+        }
+    }
+    cover.map(|(look, art, words, ..)| StartCover { look, art, words, ground })
+}
+
+/// Paint the start's cover ([`start_cover`]) over the game, under the menu.
+fn paint_start_cover(ctx: &egui::Context, c: &StartCover) {
+    let words = kit::cover::Words { text: &c.words, strength: c.look.words, line: c.look.line };
+    kit::cover::paint(ctx, c.ground, c.look.veil, c.art, Some(words));
+    ctx.request_repaint();
 }
 
 /// The backdrop drawn into a window-sized picture, for egui to lay over the
@@ -10512,20 +11360,11 @@ fn run_overlay<T: Default>(
     mut ui: impl FnMut(&egui::Context) -> T,
 ) -> (draw::OverlayPaint, T) {
     let o = &mut g.overlay;
-    let mut raw = o.state.take_egui_input(&g.window);
     let ppp = ppp.unwrap_or(g.window.scale_factor() as f32);
-    raw.viewports.entry(egui::ViewportId::ROOT).or_default().native_pixels_per_point = Some(ppp);
-    let window = egui::vec2(size[0] as f32, size[1] as f32) / ppp;
-    raw.screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, window));
-    raw.safe_area_insets = Some(if o.stage { stage::insets(window) } else { Default::default() });
-    let mut result = T::default();
-    theme::sync(&o.ctx, if o.stage { stage::of(window).height() } else { window.y });
-    let out = o.ctx.run_ui(raw, |ui_root| result = ui(ui_root.ctx()));
-    o.repaint = out.viewport_output.get(&egui::ViewportId::ROOT).map_or(Duration::MAX, |v| v.repaint_delay);
-    o.state.handle_platform_output(&g.window, out.platform_output);
-    let jobs = o.ctx.tessellate(out.shapes, out.pixels_per_point);
-    let screen = egui_wgpu::ScreenDescriptor { size_in_pixels: size, pixels_per_point: out.pixels_per_point };
-    (draw::OverlayPaint { jobs, textures: out.textures_delta, screen, clear }, result)
+    let (paint, result, repaint) =
+        draw::lay_out(&o.ctx, &mut o.state, &g.window, clear, size, ppp, o.stage, |ctx| ui(ctx));
+    o.repaint = repaint;
+    (paint, result)
 }
 
 /// A network game's machine as its pacer (`linknet::NetPacer`) drives it: this player's
@@ -10600,9 +11439,14 @@ impl linknet::Runner for NetFrames<'_> {
     }
 }
 
-/// The draw thread's call to the event loop (`next_start`).
+/// A call to the event loop: the draw thread's (`next_start`), a stop
+/// signal's, or a Model 3 session's threads' (with the session's count,
+/// `Play::m3_count`).
 #[derive(Debug, Clone, Copy)]
-struct Wake;
+enum Wake {
+    Draw,
+    M3(u64, m3::Wake),
+}
 
 /// Asked to stop by a signal (SIGTERM, SIGINT, SIGHUP; on Windows Ctrl-C or
 /// the console closing): Steam's Exit game, a front-end, a terminal's
@@ -10617,7 +11461,7 @@ fn on_stop_signal(proxy: winit::event_loop::EventLoopProxy<Wake>) {
             wheel_force::stop_all();
             std::process::exit(130);
         }
-        let _ = proxy.send_event(Wake);
+        let _ = proxy.send_event(Wake::Draw);
     });
     if let Err(e) = set {
         eprintln!("can't catch stop signals ({e}): stopping by signal won't save");
@@ -10716,17 +11560,11 @@ fn try_open_gpu(el: &ActiveEventLoop, window: &Arc<Window>, perf_log: bool) -> R
         // `tooslow`), so the queries are asked for whether or not the
         // whole frame's time is wanted.
         let timing = {
-            let want = gputime::features();
-            if adapter.features().contains(want) {
-                want
-            } else {
-                if perf_log {
-                    perf::emit_setup(
-                        "gpu time      not available: the adapter lacks timestamp queries (inside encoders)",
-                    );
-                }
-                wgpu::Features::empty()
+            let have = gputime::available(&adapter);
+            if have.is_empty() && perf_log {
+                perf::emit_setup("gpu time      not available: the adapter lacks timestamp queries (inside encoders)");
             }
+            have
         };
         let request = |timing: wgpu::Features| {
             pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
@@ -10809,7 +11647,7 @@ impl ApplicationHandler<Wake> for Play {
         }
         // `--fast`: run the game here, not on redraws (a hidden window gets
         // about one a second), and draw nothing.
-        if self.opts.fast && self.gpu.is_some() {
+        if self.opts.fast && self.gpu.is_some() && self.m3.is_none() {
             if !self.time_up(el) {
                 self.fast_frame();
                 el.set_control_flow(ControlFlow::Poll);
@@ -10823,6 +11661,10 @@ impl ApplicationHandler<Wake> for Play {
             el.set_control_flow(ControlFlow::WaitUntil(self.started + Duration::from_secs_f64(s)));
         } else {
             el.set_control_flow(ControlFlow::Wait);
+        }
+        // A Model 3 set: its threads wake the loop (`user_event`).
+        if self.m3.is_some() {
+            return;
         }
         if let Some(at) = self.waiting {
             if Instant::now() >= at {
@@ -10921,10 +11763,48 @@ impl ApplicationHandler<Wake> for Play {
         self.shut_down();
     }
 
-    fn user_event(&mut self, _: &ActiveEventLoop, _: Wake) {
-        watch::run!(watch::MAIN, "draw thread wake");
-        if self.waiting.is_some() {
-            self.redraw();
+    fn user_event(&mut self, el: &ActiveEventLoop, wake: Wake) {
+        match wake {
+            Wake::Draw => {
+                watch::run!(watch::MAIN, "draw thread wake");
+                if self.waiting.is_some() {
+                    self.redraw();
+                }
+            }
+            // A Model 3 session's frame (a wake of one closed is dropped).
+            Wake::M3(n, w) if n == self.m3_count && self.m3.is_some() => {
+                watch::run!(watch::MAIN, "model 3 wake");
+                let nav = self.due_nav();
+                self.ff_housekeeping();
+                let held = self.start_held();
+                let Some(m) = self.m3.as_mut() else { return };
+                // The set reads its own pads: told whether a press would lift the start,
+                // and asked whether one did (`starting::Lift`).
+                m.start_held = held;
+                let done = m.user_event(w, self.gilrs.as_mut(), nav);
+                let lifted = std::mem::take(&mut m.start_lifted);
+                let forget = std::mem::take(&mut m.forget_played);
+                let (set, ran, paused) = (m.set().to_string(), m.ran_on(), m.over_a_pause());
+                if forget {
+                    self.playtime.forget(&set);
+                }
+                // As a Model 2 game's (`count_play`).
+                match ran {
+                    Some(true) => self.playtime.ran(&set, Instant::now()),
+                    Some(false) if !paused => {}
+                    _ => self.playtime.stop(),
+                }
+                if lifted {
+                    self.skip_start();
+                }
+                self.report_tick();
+                if done {
+                    self.end_m3(el);
+                } else {
+                    self.m3_ff();
+                }
+            }
+            Wake::M3(..) => {}
         }
     }
 
@@ -11081,7 +11961,7 @@ impl ApplicationHandler<Wake> for Play {
         let (view, origin) = self.fit(config.width, config.height);
         // Redraws drive everything; Wayland sends none until asked.
         window.request_redraw();
-        let refresh = refresh_hz(&window);
+        let refresh = refresh_hz(&window).or(self.opts.more.refresh);
         // Not before the monitor is known (Wayland says only after the first
         // resize): `resize` prints it then.
         if window.current_monitor().is_some() {
@@ -11097,6 +11977,7 @@ impl ApplicationHandler<Wake> for Play {
         let overlay = Overlay { ctx, state, repaint: Duration::ZERO, stage: false };
         let gpu_timer = gputime::GpuTimer::new(renderer.device(), renderer.queue());
         self.gpu_timed = gpu_timer.is_some();
+        let warm = gpu::warm::Warm::for_game(renderer.device());
         let mut core = draw::Core {
             surface,
             renderer,
@@ -11111,13 +11992,14 @@ impl ApplicationHandler<Wake> for Play {
             gpu_timer,
             recovered: None,
             views: Vec::new(),
+            warm,
         };
         core.renderer.set_profile(self.opts.perf_log);
         // The draw thread wakes the event loop as it starts drawing and when
         // it's done (`next_start`).
         let wake = self.opts.overlap.then(|| self.proxy.clone()).flatten().map(|p| {
             Box::new(move || {
-                let _ = p.send_event(Wake);
+                let _ = p.send_event(Wake::Draw);
             }) as Box<dyn Fn() + Send>
         });
         let drawer = draw::Drawer::new(core, wake);
@@ -11141,6 +12023,8 @@ impl ApplicationHandler<Wake> for Play {
             copy_src_offered,
             noted: (config_size.0, config_size.1, config_fullscreen),
         });
+        // A Model 3 set made ready before the window (`--game`, `--model3`).
+        self.open_m3();
     }
 
     fn window_event(&mut self, el: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
@@ -11157,10 +12041,13 @@ impl ApplicationHandler<Wake> for Play {
         match &event {
             WindowEvent::Focused(f) => {
                 self.focused = *f;
-                self.menu.pages.wheel.focus(*f);
+                self.wheel().focus(*f);
                 // (A button let go elsewhere is never heard of.)
                 if let (false, Some(m)) = (*f, &mut self.photo) {
                     m.drag = None;
+                }
+                if let (false, Some(m)) = (*f, &mut self.m3) {
+                    m.unfocused();
                 }
                 if !*f {
                     self.menu.pages.end_try();
@@ -11177,6 +12064,9 @@ impl ApplicationHandler<Wake> for Play {
             | WindowEvent::Touch(_) => self.last_input = Instant::now(),
             _ => {}
         }
+        if self.m3.is_some() {
+            return self.m3_window_event(el, event);
+        }
         // Any key, click or touch skips the splash, and does nothing else.
         if self.splash.active() {
             let press = match &event {
@@ -11190,16 +12080,7 @@ impl ApplicationHandler<Wake> for Play {
             }
         }
         // A click, a touch or Enter lifts a held start, and goes no further.
-        let lifts = match &event {
-            WindowEvent::MouseInput { state, .. } => *state == ElementState::Pressed,
-            WindowEvent::Touch(t) => t.phase == winit::event::TouchPhase::Started,
-            WindowEvent::KeyboardInput { event, .. } => {
-                let enter = matches!(event.physical_key, PhysicalKey::Code(KeyCode::Enter | KeyCode::NumpadEnter));
-                enter && event.state == ElementState::Pressed && !event.repeat
-            }
-            _ => false,
-        };
-        if lifts && self.skip_start() {
+        if starting::lifts(&event) && self.skip_start() {
             return;
         }
         // Input, or the window changing, wakes photo mode or the menu from idle.
@@ -11286,7 +12167,16 @@ impl ApplicationHandler<Wake> for Play {
                 if self.menu.holds_keys() {
                     return;
                 }
-                if pressed && !event.repeat && fullscreen_key(code, self.modifiers, cfg!(target_os = "macos")) {
+                let over = shortcuts::Over {
+                    menu: self.menu.open,
+                    pages: self.menu.on_pages(),
+                    players: self.players.is_some(),
+                    operator: self.operator.is_some(),
+                };
+                let fresh = pressed && !event.repeat;
+                let does =
+                    fresh.then(|| shortcuts::of(code, self.modifiers, cfg!(target_os = "macos"), over)).flatten();
+                if does == Some(Shortcut::Fullscreen) {
                     let fullscreen = !self.settings.fullscreen;
                     return self.set_prefs(fullscreen);
                 }
@@ -11311,39 +12201,31 @@ impl ApplicationHandler<Wake> for Play {
                 if self.photo.is_some() {
                     return self.photo_key(code, pressed, event.repeat);
                 }
-                if pressed && !event.repeat && code == photo::KEY && self.session.as_ref().is_some_and(|s| !s.preview) {
-                    self.set_menu(false);
-                    if let Err(e) = self.enter_photo() {
-                        self.menu.error(format!("Photo mode: {e}"));
-                    }
-                    return;
+                if let Some(op) = self.operator.as_mut().filter(|_| pressed) {
+                    op.pad_used = false;
                 }
-                if pressed {
-                    if let Some(op) = &mut self.operator {
-                        op.pad_used = false;
-                        // Esc is "Done": it ends operator mode rather than opening the menu.
-                        if !event.repeat && code == KeyCode::Escape && self.players.is_none() {
-                            return self.end_operator();
+                match does {
+                    Some(Shortcut::EndOperator) => return self.end_operator(),
+                    Some(Shortcut::Menu) => return self.set_menu(!self.menu.open),
+                    Some(Shortcut::QuickSave) => return self.save_slot(0),
+                    Some(Shortcut::QuickLoad) => {
+                        // (As the menu's own row: the game goes on from there.)
+                        if self.load_slot(0) && self.menu.open {
+                            self.set_menu(false);
                         }
+                        return;
                     }
-                }
-                if pressed && !event.repeat {
-                    match code {
-                        // (The Players screen over the menu takes Esc itself, to close.)
-                        KeyCode::Escape if self.players.is_some() => return,
-                        KeyCode::Escape => return self.escape(),
-                        KeyCode::F5 => return self.save_slot(0),
-                        KeyCode::F9 => {
-                            // (As the menu's own row: the game goes on from there.)
-                            if self.load_slot(0) && self.menu.open {
-                                self.set_menu(false);
-                            }
-                            return;
+                    Some(Shortcut::Steering) => return self.toggle_steering_feel(),
+                    Some(Shortcut::Overlay) => return self.cycle_overlay(),
+                    Some(Shortcut::Photo) if self.session.as_ref().is_some_and(|s| !s.preview) => {
+                        self.set_menu(false);
+                        if let Err(e) = self.enter_photo() {
+                            self.menu.error(format!("Photo mode: {e}"));
                         }
-                        KeyCode::F6 if !self.menu.open => return self.toggle_steering_feel(),
-                        KeyCode::F7 if !self.menu.open => return self.cycle_overlay(),
-                        _ => {}
+                        return;
                     }
+                    Some(Shortcut::Theirs | Shortcut::Fullscreen) => return,
+                    Some(Shortcut::Photo) | None => {}
                 }
                 self.game_key(code, pressed, event.repeat, to_menu);
             }
@@ -11423,6 +12305,14 @@ impl Play {
             values_for: String::new(),
             session: None,
             games: Vec::new(),
+            found: Vec::new(),
+            entries: Vec::new(),
+            m3: None,
+            m3_count: 0,
+            m3_pending: None,
+            m3_cover: None,
+            m3_only: false,
+            m3_music: HashMap::new(),
             start: Default::default(),
             menu: menu::Menu::default(),
             slot_cache: None,
@@ -11435,6 +12325,7 @@ impl Play {
             previews: preview::Previews::default(),
             preview_roms: None,
             preview: PreviewState::default(),
+            m3_preview: None,
             launcher_bindings: None,
             splash,
             surround: Default::default(),
@@ -11456,7 +12347,7 @@ impl Play {
             pointing: false,
             view_tap: Default::default(),
             navs: Vec::new(),
-            scripted_triggers: [false; 2],
+            triggers: Default::default(),
             gate: pad::Gate::default(),
             operator: None,
             operator_armed: None,
@@ -11469,9 +12360,8 @@ impl Play {
             shoulders: Default::default(),
             players: None,
             players_held: None,
-            lost: None,
+            lost: Default::default(),
             held_back: Default::default(),
-            waived: Vec::new(),
             players_bindings: None,
             epoch: Instant::now(),
             smooth_at: Instant::now(),
@@ -11494,20 +12384,12 @@ impl Play {
             net_wake_at: None,
             net_feed: Default::default(),
             net_op_toast: false,
-            overlay_fed: false,
-            net_log_at: None,
-            net_peer_at: u64::MAX,
             sync: sync::Sync::default(),
             emulate_cost: 0.0,
             overhead_cost: 0.0,
             draw_cost: 0.0,
             cost_frames: 0,
-            last_draw: Duration::ZERO,
-            overlay_set,
-            overlay_data: overlay::Collector::default(),
-            overlay_audio: None,
-            last_gpu: None,
-            last_gpu_at: Instant::now(),
+            perf_overlay: overlay::State::new(overlay_set),
             gpu_timed: false,
             filter_watch: Default::default(),
             drawn_filter: Default::default(),
@@ -11517,6 +12399,9 @@ impl Play {
             sound_log: None,
             ff: None,
             ff_log: None,
+            m3_ff_values: None,
+            ff_log_m3: false,
+            m3_ff_raw: false,
             stick_log: None,
             rec: None,
             rec_used: false,
@@ -11532,7 +12417,6 @@ impl Play {
             proxy: None,
             real_emulate: Duration::ZERO,
             stats: Stats::new(),
-            present_rate: Default::default(),
             started: Instant::now(),
             stress,
             pack: PackState::default(),
@@ -11563,9 +12447,9 @@ impl Play {
             walk: None,
             tell_picture,
             was_windowed,
-            skip_kept: Vec::new(),
+            lift: Default::default(),
             cues: Default::default(),
-            menu_was_open: false,
+            menu_sound: Default::default(),
             launcher_calm: false,
             launcher_unseen: 0,
             game_unseen: 0,
@@ -11624,6 +12508,10 @@ fn main() {
             gpustart::probe_main(&a.next().unwrap_or_default());
         }
     }
+    model3::save::set_made_by(remodel_version::VERSION);
+    // `--model3 SET ...`: the player with that Model 3 set and nothing else
+    // (`remodel-play-m3` runs this), its options the player's (`args`).
+    let model3_cli = std::env::args().nth(1).as_deref() == Some("--model3");
     // `--joy-dump [SECS]`: no game, no window, no settings.
     {
         let mut a = std::env::args().skip(1);
@@ -11682,22 +12570,32 @@ fn main() {
         }
     }
     let mut settings = Settings::load();
-    let opts = match options(&mut settings) {
+    // One command line for both boards, checked against the game's board
+    // (`args`).
+    let given: Vec<String> = std::env::args().skip(1 + usize::from(model3_cli)).collect();
+    let opts = match options(&mut settings, given.clone()).and_then(|mut o| {
+        if !model3_cli {
+            opened_file(&mut o, &mut settings, &given)?;
+        }
+        args::check(&given, &o, &settings, model3_cli)?;
+        Ok(o)
+    }) {
         Ok(o) => o,
         Err(e) => {
             if !e.is_empty() {
                 eprintln!("error: {e}\n");
             }
-            eprint!("{USAGE}");
+            eprint!("{}", args::usage(USAGE));
             std::process::exit(2);
         }
     };
+    let m3_args = model3_cli.then(|| args::model3(&opts, &settings, args::model3_launch(&opts)));
     let mut opts = opts;
     let live = match opts.replay.clone() {
         None => None,
         Some(path) => {
             let r = live::Live::open(&path, opts.events).and_then(|l| {
-                if !opts.replay_here && settings::is_users_data() {
+                if !l.is_model3() && !opts.replay_here && settings::is_users_data() {
                     return Err("--replay changes and saves settings, and this is the data folder you play with; \
                                 run it with a folder of its own (make replay-live, or XDG_DATA_HOME=DIR from a folder with no out/) \
                                 or pass --replay-here"
@@ -11714,7 +12612,8 @@ fn main() {
                         let stamp = perf::utc_name("live", std::time::SystemTime::now());
                         opts.perf_log_file = Some(l.dir().join(format!("{}.{stamp}.perf.log", l.name())));
                     }
-                    Some(l)
+                    // (A Model 3 set's is its session's: `m3::taped`.)
+                    Some(l).filter(|l| !l.is_model3())
                 }
                 Err(e) => {
                     eprintln!("error: --replay {}: {e}", path.display());
@@ -11740,6 +12639,20 @@ fn main() {
         log_path.map_or(String::new(), |p| format!(", log {}", p.display())),
         settings.made_by()
     );
+    // `--model3`: the set made ready now (an error is the command line's),
+    // its window and pacing options the player's.
+    let m3_prepared = m3_args.map(|a| {
+        m3::prepare(a).unwrap_or_else(|e| {
+            eprintln!("error: {e}");
+            log::finish();
+            std::process::exit(2)
+        })
+    });
+    if let Some(p) = &m3_prepared {
+        opts.splash = false;
+        opts.vrr = p.vrr();
+        opts.overlay = p.overlay();
+    }
     report::facts().settings_made = settings.made_by();
     log::step("controllers");
     // gilrs' force feedback thread refreshes zero rumble 20 times a second on
@@ -11771,12 +12684,15 @@ fn main() {
         let _ = std::fs::create_dir_all(&play.settings.rom);
     }
     play.start.kit.set_source(kit::Source::Pad);
+    // (`--model3` plays its set and quits: no launcher to list games for.)
     // A named game, a scripted run or a replay waits for the games; else the
     // window opens and the scan shows its progress.
-    if waits_for_games(&play.opts, play.live.is_some()) {
-        play.scan();
-    } else {
-        play.start.scan(play.settings.rom.clone());
+    if m3_prepared.is_none() {
+        if waits_for_games(&play.opts, play.live.is_some()) {
+            play.scan();
+        } else {
+            play.start.scan(play.settings.rom.clone());
+        }
     }
     // `--game`: straight into it (an in-progress game too, which the
     // launcher doesn't list); else the launcher.
@@ -11790,7 +12706,8 @@ fn main() {
     if let Some(card) =
         play.opts.game.as_deref().filter(|s| !play.games.iter().any(|g| g.id == *s)).and_then(romset::games::title)
     {
-        let versions = library::versions(card, &play.games);
+        let card = romset::catalogue::Entry::model2(card);
+        let versions = library::versions(&card, &play.entries);
         if !versions.is_empty() {
             play.opts.game = Some(library::chosen_version(card, &versions, &play.settings.versions).id.to_string());
         }
@@ -11805,17 +12722,27 @@ fn main() {
                 None => {
                     play.start_game_n(&set, play.opts.start_from, players);
                     play.live_begin();
+                    play.cli_game_started();
                     if let Some(name) = play.opts.scene.clone() {
                         play.load_scene(&set, &name);
                     }
                 }
             }
         }
+        // A Model 3 set: in this window once it opens (`open_m3`); a network
+        // session's lobby first, as a Model 2 game's.
+        Some(set) if play.found.iter().any(|e| e.id == set && romset::catalogue::model3(&set).is_some()) => {
+            match play.opts.net.clone() {
+                Some(NetMode::Join(addr)) => play.net_lobby_for(&set, None, Some(addr)),
+                Some(host) => play.net_lobby_for(&set, Some(host), None),
+                None => play.start_m3(&set, play.opts.start_from),
+            }
+        }
         Some(set) => {
             println!("no {set} in {}: choose a game", play.settings.rom.display());
             let why = format!("No {set} in {}", play.settings.rom.display());
             // (With no games the start page is up: it says so there.)
-            match play.games.is_empty() {
+            match play.found.is_empty() {
                 true => play.start.why = Some(format!("{why}.")),
                 false => play.menu.error(why),
             }
@@ -11824,9 +12751,19 @@ fn main() {
         }
         None => play.launcher.open = true,
     }
+    if let Some(p) = m3_prepared {
+        play.m3_pending = Some(p);
+        play.m3_only = true;
+        report::facts().cli_game = true;
+        play.launcher.open = false;
+    }
     // A scripted run (`--frames`) ends on a game frame: with no game started
     // (a set that isn't there, a bad `--input`) it would wait for ever.
-    if (play.opts.frames.is_some() || play.live.is_some()) && play.opts.net.is_none() && play.session.is_none() {
+    if (play.opts.frames.is_some() || play.live.is_some())
+        && play.opts.net.is_none()
+        && play.session.is_none()
+        && play.m3_pending.is_none()
+    {
         eprintln!("--frames/--replay: no game started, nothing to run");
         log::finish();
         std::process::exit(1);
@@ -11911,8 +12848,7 @@ fn write_backup(dir: &Path, loaded: &[u8], now: &[u8]) -> std::io::Result<()> {
     if now == loaded || now.len() != romset::kept::SRAM_BYTES {
         return Ok(());
     }
-    std::fs::create_dir_all(dir)?;
-    std::fs::write(dir.join(romset::kept::Kept::BackupRam.file()), now)
+    saves::write_whole(&dir.join(romset::kept::Kept::BackupRam.file()), now)
 }
 
 #[cfg(test)]
@@ -12049,7 +12985,7 @@ mod tests {
         assert!(fit > a);
     }
 
-    use super::{motion_change, refresh_divisor, refreshes_gone, runs_alone, ResumeWatch};
+    use super::{motion_change, refresh_divisor, runs_alone, ResumeWatch};
 
     #[test]
     fn the_bezel_flag_takes_off_auto_a_file_or_a_built_in_frame() {
@@ -12112,6 +13048,19 @@ mod tests {
         assert!(!draws_surround(true, false), "launcher preview");
         // A network game has no same-screen link: `Session::draws_surround` passes `link.is_some()` only.
         assert!(!runs_alone(false, true) && draws_surround(false, false), "a network game is drawn for");
+    }
+
+    /// A launcher preview has its bezel (frame, strips, glow) only beside its
+    /// game's settings, as the screen would show the game: either board's
+    /// preview, by the one rule (`Session::plain_preview`, and the Model 3
+    /// session's surround scene, `m3::surround`).
+    #[test]
+    fn a_preview_has_its_bezel_beside_its_settings_only() {
+        use super::{draws_surround, plain_preview};
+        assert!(!draws_surround(plain_preview(true, false), false), "a channel's preview: flat");
+        assert!(draws_surround(plain_preview(true, true), false), "beside its settings");
+        assert!(draws_surround(plain_preview(false, false), false), "a game played");
+        assert!(!draws_surround(plain_preview(true, true), true), "a same-screen link never");
     }
 
     /// With no surface copy the spill beside a frame goes dark (only where the
@@ -12179,33 +13128,9 @@ mod tests {
         assert_eq!(ended_at, Some(ResumeWatch::SECONDS * 60));
         assert_eq!(w.second, ResumeWatch::SECONDS);
     }
-
-    #[test]
-    fn counts_refreshes_gone() {
-        let mut part = 0.0;
-        let ms = |t: f64| t / 1000.0;
-        // 60 Hz: on time, late by a vblank, a jittery pair, an extra early one.
-        let n: Vec<u64> = [16.7, 16.6, 33.4, 50.0, 24.0, 9.4, 4.0, 12.7]
-            .iter()
-            .map(|&t| refreshes_gone(&mut part, ms(t), 60.0))
-            .collect();
-        assert_eq!(n, [1, 1, 2, 3, 1, 1, 0, 1]);
-        // Over a long run with jitter none are lost or made up.
-        let mut total = 0;
-        for i in 0..6000 {
-            total += refreshes_gone(&mut part, ms(if i % 2 == 0 { 12.0 } else { 21.333 }), 60.0);
-        }
-        assert!((5999..=6001).contains(&total), "{total}");
-        // A stall counts as one.
-        assert_eq!(refreshes_gone(&mut part, 0.5, 60.0), 1);
-        assert_eq!(part, 0.0);
-    }
 }
 
 /// The audio device's underruns so far (0 without sound).
-fn s_underruns(sound: &Option<sound::Sound>) -> u64 {
-    sound.as_ref().map_or(0, |snd| snd.queue.lock().unwrap().underruns)
-}
 /// Every way out of the settings screen, through the player's own handlers:
 /// the pad's (`Play::pad_event`, Guide included), Esc's (`Play::escape`) and
 /// the menu's frame. A field that is open closes first.
@@ -12263,6 +13188,8 @@ mod menu_close_tests {
             let view = menu::View {
                 playing: None,
                 game: self.game,
+                set: None,
+                offers: menu::Offers::ALL,
                 saves: &[],
                 max_anisotropy: 16,
                 temporal_supported: true,
@@ -12346,7 +13273,15 @@ mod menu_close_tests {
         /// Esc as `window_event` takes it: egui gets the key too.
         fn esc(&mut self) {
             if !self.play.menu.holds_keys() {
-                self.play.escape();
+                let over = shortcuts::Over {
+                    menu: self.play.menu.open,
+                    pages: self.play.menu.on_pages(),
+                    ..Default::default()
+                };
+                let held = ModifiersState::empty();
+                if shortcuts::of(KeyCode::Escape, held, false, over) == Some(Shortcut::Menu) {
+                    self.play.set_menu(!self.play.menu.open);
+                }
             }
             self.frame(Some(egui::Key::Escape));
             self.frame(None);
@@ -12773,7 +13708,7 @@ mod menu_close_tests {
         let view = model2::video::View::new(384, 4.0 / 3.0, model2::video::Hud::Center);
         let mut slot = None;
         let mut frame = |size| {
-            let live = live_slot(&mut slot, &device, &mut egui, format, size, &view, (64, 0));
+            let live = live_slot(&mut slot, &device, &mut egui, format, size, view_rect(&view, (64, 0)));
             let held = slot.as_ref().map(|t| (t.id, t.size));
             (live, held, held.is_some_and(|(id, _)| egui.texture(&id).is_some()))
         };
@@ -12829,7 +13764,7 @@ mod menu_close_tests {
         let mut r = Rig::new();
         r.play.open_players("vcop2", None, true);
         r.frame(None);
-        let game = romset::games::find("vcop2").unwrap();
+        let game = romset::catalogue::find("vcop2").unwrap();
         assert!(r.play.screen_bindings(game).is_some());
     }
 
@@ -13103,6 +14038,25 @@ mod menu_close_tests {
         assert_eq!((dead(&mut r, "daytona"), dead(&mut r, "srallyc")), (n + 4, n));
     }
 
+    /// From the launcher, a Model 3 set's tuning is for its kind too, as a
+    /// Model 2 game's: the kind by the catalogue's entry (a Model 3 set's
+    /// place, `model3/SET`, is no Model 2 game), as in a Model 3 game.
+    #[test]
+    fn a_tuning_changed_from_the_launcher_is_for_the_kind_on_both_boards() {
+        for (set, other) in [("model3/scud", "daytona"), ("daytona", "model3/scud")] {
+            let mut r = Rig::new();
+            let dead = |r: &mut Rig, set: &str| r.play.settings.resolve(set).0.wheel.dead;
+            r.play.use_values(set);
+            let mut v = r.play.values.clone();
+            v.wheel.dead = 7;
+            r.play.menu.pages.kept = vec!["wheel_dead"];
+            r.play.keep_values(set, v);
+            assert_eq!((dead(&mut r, set), dead(&mut r, other), dead(&mut r, "vf2")), (7, 7, 0), "{set}");
+            let at = KEYS.iter().position(|k| *k == "wheel_dead").unwrap();
+            assert_eq!(r.play.sources[at], settings::Source::Cabinet, "{set}: no line of its own");
+        }
+    }
+
     /// Taken back where it was set, the kind's first, it is gone there, and
     /// not saved again for the game.
     #[test]
@@ -13208,6 +14162,17 @@ mod menu_close_tests {
         let state = start_joy(d.clone()).files()[0].1.clone();
         assert!(matches!(state, joy::FileState::Unreadable(_)), "{state:?}");
         std::fs::remove_dir_all(d).unwrap();
+    }
+
+    /// Out of the full screen the player started in, the window stands in the
+    /// middle of its screen, and at its corner where it is no smaller.
+    #[test]
+    fn a_window_out_of_the_full_screen_is_in_the_middle() {
+        let size = |w, h| winit::dpi::PhysicalSize::new(w, h);
+        let at = |x, y| winit::dpi::PhysicalPosition::new(x, y);
+        assert_eq!(middle((1920, 0), (2560, 1440), size(1280, 720)), at(2560, 360));
+        assert_eq!(middle((0, 0), (1280, 800), size(1920, 1080)), at(0, 0));
+        assert_eq!(title_of("Daytona USA 2 (Power Edition)"), "Daytona USA 2 (Power Edition) - reModel");
     }
 
     /// Settings closed in the middle of a drag holds nothing back.
@@ -13849,12 +14814,12 @@ mod lost_controller_tests {
             play.who.join(Who::Pad(pad(n)), players::presses::SHOULDERS, &seating.ctx(), at);
         }
         play.watch_players(Instant::now());
-        assert!(play.lost.is_none(), "everyone is here");
+        assert!(!play.lost.is_up(), "everyone is here");
         Some(play)
     }
 
     fn gone(play: &Play) -> Option<Vec<usize>> {
-        play.lost.as_ref().map(|l| l.players.clone())
+        play.lost.up.as_ref().map(|l| l.players.clone())
     }
 
     /// Controller `n` says `said`, heard by `poll_pads`; `ago`: how long since.
@@ -13896,7 +14861,7 @@ mod lost_controller_tests {
     fn shoulders(play: &mut Play, n: usize) {
         let ago = Duration::from_secs(2) + Duration::from_millis(200 * n as u64);
         // (A box takes no join in its first second.)
-        if let Some(lost) = &mut play.lost {
+        if let Some(lost) = &mut play.lost.up {
             lost.age();
         }
         for b in [gilrs::Button::LeftTrigger, gilrs::Button::RightTrigger] {
@@ -13940,7 +14905,7 @@ mod lost_controller_tests {
         }
         play.who.end_setting();
         play.poll_pads();
-        assert!(play.lost.is_none(), "everyone is here");
+        assert!(!play.lost.is_up(), "everyone is here");
         Some(play)
     }
 
@@ -13958,10 +14923,10 @@ mod lost_controller_tests {
                 screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 720.0))),
                 ..Default::default()
             };
-            let lost = play.lost.as_mut()?;
+            let lost = play.lost.up.as_mut()?;
             let who = &mut play.who;
             let mut full = ctx.run_ui(input, |ui| {
-                out = out.or(box_frame(lost, who, ui.ctx(), navs, &seating.ctx(), later));
+                out = out.or(lost.frame(who, ui.ctx(), navs, &seating.ctx(), later));
             });
             full.textures_delta.clear();
         }
@@ -14079,7 +15044,7 @@ mod lost_controller_tests {
 
         // Keys and clicks, held over the answer and repeating after it.
         hear(&mut p, 2, PadEv::Here);
-        p.waived.clear();
+        p.lost.waived.clear();
         p.who.start_setting();
         for n in [1, 2] {
             let seating = p.seating();
@@ -14089,7 +15054,7 @@ mod lost_controller_tests {
         p.who.end_setting();
         p.watch_players(Instant::now());
         hear(&mut p, 2, PadEv::Gone);
-        assert!(p.lost.is_some());
+        assert!(p.lost.is_up());
         p.game_key(KeyCode::Enter, true, false, false);
         p.game_button(0, true);
         assert!(p.keys.is_empty() && p.mouse_buttons == [false; 2], "nothing under the box");
@@ -14105,7 +15070,7 @@ mod lost_controller_tests {
     fn a_run_nobody_sits_at_has_no_box() {
         let Some(mut p) = running("vf2", &[1, 2], |o| o.frames = Some(100)) else { return };
         hear(&mut p, 2, PadEv::Gone);
-        assert!(p.lost.is_none());
+        assert!(!p.lost.is_up());
     }
 
     #[test]
@@ -14191,7 +15156,7 @@ mod lost_controller_tests {
         hear(&mut p, 2, PadEv::Here);
         p.set_menu(false);
         p.watch_players(Instant::now());
-        assert!(p.lost.is_none(), "it is back: {:?}", gone(&p));
+        assert!(!p.lost.is_up(), "it is back: {:?}", gone(&p));
     }
 
     #[test]
@@ -14308,14 +15273,14 @@ mod lost_controller_tests {
         assert_eq!(gone(&p), Some(vec![]));
         p.lost_answer(lost::Answer::Resume);
         p.watch_players(now);
-        assert!(p.lost.is_none());
+        assert!(!p.lost.is_up());
 
         // Lost under a menu: the box once the menu is closed, both at once.
         p.set_menu(true);
         says(&mut p, 1, PadEv::Gone);
         says(&mut p, 2, PadEv::Gone);
         p.watch_players(now);
-        assert!(p.lost.is_none(), "not under the menu");
+        assert!(!p.lost.is_up(), "not under the menu");
         p.set_menu(false);
         p.watch_players(now);
         assert_eq!(gone(&p), Some(vec![0, 1]));
@@ -14333,7 +15298,7 @@ mod lost_controller_tests {
         says(&mut p, 1, PadEv::Gone);
         says(&mut p, 2, PadEv::Gone);
         p.watch_players(now);
-        assert!(p.lost.is_none(), "not over photo mode");
+        assert!(!p.lost.is_up(), "not over photo mode");
         p.photo = None;
         p.watch_players(now);
         assert_eq!(gone(&p), Some(vec![0, 1]));
@@ -14347,7 +15312,7 @@ mod lost_controller_tests {
         // Playing on without them: not asked again, everything plays.
         p.lost_answer(lost::Answer::PlayOn);
         p.watch_players(now);
-        assert!(p.lost.is_none());
+        assert!(!p.lost.is_up());
         let seating = p.seating();
         assert_eq!(p.who.plays(Who::Desk, &seating.ctx()), Some(0), "nobody whole: every device plays");
 
@@ -14360,13 +15325,13 @@ mod lost_controller_tests {
         p.launcher.open = false;
         p.start_game_n(SET, library::Start::New, 0);
         p.watch_players(now);
-        assert!(p.lost.is_none());
+        assert!(!p.lost.is_up());
         says(&mut p, 2, PadEv::Gone);
         p.watch_players(now);
         p.lost_answer(lost::Answer::Players);
         assert!(p.menu.open && p.players.is_some());
         p.watch_players(now);
-        assert!(p.lost.is_none(), "not over the page");
+        assert!(!p.lost.is_up(), "not over the page");
         p.set_menu(false);
         p.watch_players(now);
         assert_eq!(gone(&p), Some(vec![1]));
@@ -14374,7 +15339,7 @@ mod lost_controller_tests {
         // Play on without one: the other stays theirs alone.
         p.lost_answer(lost::Answer::PlayOn);
         p.watch_players(now);
-        assert!(p.lost.is_none());
+        assert!(!p.lost.is_up());
         let seating = p.seating();
         assert_eq!(p.who.plays(Who::Desk, &seating.ctx()), None);
         assert_eq!(p.who.plays(Who::Pad(pad(1)), &seating.ctx()), Some(0));
@@ -14385,6 +15350,6 @@ mod lost_controller_tests {
         p.session.as_mut().unwrap().script = Some(Default::default());
         says(&mut p, 2, PadEv::Gone);
         p.watch_players(now);
-        assert!(p.lost.is_none());
+        assert!(!p.lost.is_up());
     }
 }

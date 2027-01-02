@@ -338,13 +338,21 @@ fn aim_guns<I: Copy>(
 }
 
 /// The keys of the game's keyboard layout in a few words ("Arrows, X V Z"), for the
-/// keyboard's line on a seat.
+/// keyboard's line on a seat: those of player 1's buttons that player 2 has too.
 pub fn keys_summary(base: &Bindings) -> String {
+    let c = base.controls();
+    keys_of(base, |name| counterpart(c, name).is_some() && !matches!(name, "coin1" | "start"))
+}
+
+/// The keys of the buttons `named` picks of `base`'s, in a few words: the arrows as one,
+/// then up to four others ("Arrows, X V Z"). A Model 3 set's names its own
+/// (`m3::binds::keys_summary`).
+pub fn keys_of(base: &Bindings, named: impl Fn(&str) -> bool) -> String {
     let c = base.controls();
     let mut arrows = false;
     let mut keys: Vec<String> = Vec::new();
     for (i, b) in c.buttons.iter().enumerate() {
-        if counterpart(c, b.name).is_none() && !is_second(c, b.name) || matches!(b.name, "coin1" | "start") {
+        if !named(b.name) {
             continue;
         }
         for input in base.button(i) {
@@ -353,10 +361,17 @@ pub fn keys_summary(base: &Bindings) -> String {
                 arrows = true;
             } else {
                 let short = k.strip_prefix("Key").or_else(|| k.strip_prefix("Digit")).unwrap_or(k).to_string();
-                if !keys.contains(&short) && !is_second(c, b.name) {
+                if !keys.contains(&short) {
                     keys.push(short);
                 }
             }
+        }
+    }
+    // An analog's keys (a racer's wheel and pedals) count as its arrows.
+    for (i, a) in c.analogs.iter().enumerate() {
+        if named(a.name) {
+            let mut each = base.neg(i).iter().chain(base.pos(i));
+            arrows |= each.any(|k| matches!(k, romset::bindings::Input::Key(k) if k.starts_with("Arrow")));
         }
     }
     keys.truncate(4);
@@ -448,6 +463,13 @@ pub(super) mod tests {
     use crate::players::wiring::{self, PadEv};
     use crate::players::PadKey;
     use std::time::Instant;
+
+    /// The keyboard's line on a seat: player 1's keys that player 2 has too.
+    #[test]
+    fn the_keys_of_a_seat_in_a_few_words() {
+        let vf = &romset::games::find("vf2").unwrap().controls;
+        assert_eq!(keys_summary(&Bindings::defaults(vf)), "Arrows, X V Z");
+    }
 
     /// Every game with a second player's buttons pairs them one to one, and a pair's
     /// second is never itself the first of another.

@@ -7,7 +7,7 @@ use crate::kit::motion::Choice;
 use crate::kit::spec::{Entry, Row};
 use crate::kit::Value;
 use crate::look::Look;
-use crate::menu::{Action, Folder, Page};
+use crate::menu::{Action, Folder, Page, EXPERIMENTAL_HELP};
 use crate::starting;
 use std::path::Path;
 
@@ -111,7 +111,14 @@ pub(super) fn build(cx: &Cx, out: &mut Out) {
                 t.actions.extend(starting::Setting::ALL.get(*i).map(|s| Action::Startup(*s)));
             }
         });
-        out.group("Launcher", vec![look, floor, motion, startup]);
+        let id = ("experimental", "Show experimental games");
+        let mut experimental = out.switch(cx, id, &[], v.experimental, EXPERIMENTAL_HELP, |t, on| {
+            t.actions.push(Action::ShowExperimental(on))
+        });
+        if let Entry::Row(r) = &mut experimental {
+            *r = r.clone().every_game();
+        }
+        out.group("Launcher", vec![look, floor, motion, startup, experimental]);
     }
     let row = Row::link("report", "Report a problem", "").help("Writes a report you can send with a bug.");
     let mut rows = vec![out.goto(cx, row, Page::Report)];

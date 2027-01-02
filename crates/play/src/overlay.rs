@@ -277,6 +277,11 @@ pub struct Collector {
     pub late: u32,
     /// Game frames that fell due on the game's clock and never ran.
     pub dropped: u32,
+    /// Game frames since the last sample for which the game drew no picture
+    /// of its own accord (the caller's to say, before a sample): a gap
+    /// that long is the game's, not late. And how many there were in all.
+    pub quiet: u32,
+    pub quiet_all: u64,
     /// Frames due less frames run since the clock started (or last
     /// paused), less those counted dropped: the carried fraction.
     owed: f64,
@@ -295,6 +300,8 @@ impl Default for Collector {
             recent: VecDeque::new(),
             late: 0,
             dropped: 0,
+            quiet: 0,
+            quiet_all: 0,
             owed: 0.0,
             speed_from: 0.0,
             trouble_until: None,
@@ -314,6 +321,7 @@ impl Collector {
     /// clock begin again from the next redraw, so the pause is in neither.
     pub fn pause(&mut self) {
         self.last = None;
+        self.quiet = 0;
         self.owed = 0.0;
         self.speed_from = f64::INFINITY;
     }
@@ -355,10 +363,13 @@ impl Collector {
             draw: draw.as_secs_f64() as f32 * 1000.0,
             gpu,
         };
-        if interval > pacing.late_ms() {
+        let quiet = std::mem::take(&mut self.quiet).min(ran);
+        self.quiet_all += u64::from(quiet);
+        let waited = interval - f64::from(quiet) * pacing.frame_ms();
+        if waited > pacing.late_ms() {
             self.late += 1;
         }
-        if interval > pacing.stall_ms() {
+        if waited > pacing.stall_ms() {
             self.trouble_until = Some(at + TROUBLE_SECS);
         }
         self.frames.push(s);
@@ -413,6 +424,13 @@ impl Collector {
     }
 }
 
+impl Setting {
+    /// As it is drawn now: off while it is not `up` (the menu over the game).
+    pub fn drawn(self, up: bool) -> Setting {
+        Setting { mode: if up { self.mode } else { Mode::Off }, ..self }
+    }
+}
+
 /// The audio's side of the facts.
 #[derive(Clone, Copy, Debug)]
 pub struct Audio {
@@ -432,7 +450,7 @@ pub struct Facts {
     pub target_fps: f64,
     /// The longest healthy gap between pictures, ms ([`Pacing::late_ms`]).
     pub late_ms: f64,
-    /// "Exact", "Smooth" or "Run-ahead N".
+    /// What paces the game ([`mode_text`]).
     pub mode: String,
     /// "Fifo 120 Hz".
     pub present: String,
@@ -441,8 +459,195 @@ pub struct Facts {
     pub audio: Option<Audio>,
     /// Whether the GPU's time is being measured.
     pub gpu_measured: bool,
+    /// More facts for Full, as rows under Late / dropped (the Model 3
+    /// player's lister time); none in the Model 2 player.
+    pub extra: Vec<(String, String)>,
     /// A network game's panel (the Network section, and D and the held share in Compact).
     pub net: Option<std::sync::Arc<crate::netverdict::Panel>>,
+}
+
+/// The performance overlay as a player keeps it, the Model 2 player's and
+/// the Model 3 player's alike (one type, so F7, the menu's setting, what is
+/// saved, when it samples and when it shows are the same on both boards):
+/// what is shown now (`--overlay` over the saved setting until F7 or the
+/// menu changes it), what it has collected, and the measurements of the
+/// redraws before that it shows.
+#[derive(Default)]
+pub struct State {
+    pub set: Setting,
+    pub data: Collector,
+    /// The audio's state as of the last sample.
+    pub audio: Option<Audio>,
+    /// Presents in the last second (the overlay's present rate; the Model 2
+    /// player's `--perf-log` reads it too).
+    pub presents: crate::pacing::PresentRate,
+    /// The last redraw's host time drawing.
+    pub last_draw: Duration,
+    /// The GPU's time for the latest frame measured (`gputime`).
+    pub gpu: crate::gputime::Latest,
+    /// The last redraw took a sample; if not (the launcher, photo mode, a
+    /// preview drew it instead), the next resumes rather than counting
+    /// the gap.
+    fed: bool,
+}
+
+impl State {
+    /// Showing `set` (the overlay's setting as the run starts).
+    pub fn new(set: Setting) -> State {
+        State { set, ..Default::default() }
+    }
+
+    /// On (whether shown now or not).
+    pub fn on(&self) -> bool {
+        self.set.mode != Mode::Off
+    }
+
+    /// Whether it is drawn now: on, and the menu not open over the game
+    /// (its notices go over the overlay, which stays up beneath them).
+    pub fn shown(&self, menu_open: bool) -> bool {
+        self.on() && !menu_open
+    }
+
+    /// The setting as the menu or F7 left it: it replaces `--overlay`, and
+    /// only the part that changed is saved in the player-wide setting (a
+    /// corner changed in a `--overlay full` run must not save Full, which
+    /// was never chosen).
+    pub fn change(&mut self, o: Setting, settings: &mut crate::settings::Settings) {
+        if o == self.set {
+            return;
+        }
+        if o.mode == Mode::Off || self.set.mode == Mode::Off {
+            self.data.reset();
+        }
+        if o.mode != self.set.mode {
+            settings.overlay.mode = o.mode;
+        }
+        if o.corner != self.set.corner {
+            settings.overlay.corner = o.corner;
+        }
+        self.set = o;
+        settings.save();
+    }
+
+    /// F7: Off, Compact, Full, Off, kept as [`State::change`] keeps it;
+    /// the notice that says so (`linked`: link play, which shows none).
+    pub fn cycle(&mut self, settings: &mut crate::settings::Settings, linked: bool) -> String {
+        let mut o = self.set;
+        o.mode = o.mode.next();
+        self.change(o, settings);
+        let note = if linked && o.mode != Mode::Off { " (not shown in link play)" } else { "" };
+        format!("Performance overlay: {}{note}", o.mode.label())
+    }
+
+    /// A redraw starts: if the one before took no sample, the collector
+    /// resumes from this one.
+    pub fn redraw_begins(&mut self) {
+        if !std::mem::take(&mut self.fed) {
+            self.data.pause();
+        }
+    }
+
+    /// A redraw that shows something else (the launcher, photo mode) and
+    /// returns before [`State::redraw_begins`]: the next game redraw resumes.
+    pub fn skipped(&mut self) {
+        self.fed = false;
+    }
+
+    /// One redraw's sample (only while the overlay is on): `ran` frames
+    /// run since the last in `emulate`, under `pacing`. `live` is false
+    /// while the game is not what the window shows (the menu open, a
+    /// preview, link play): the collector then pauses, so the pause is in
+    /// neither the speed nor the frames dropped. `audio` is read only when
+    /// a sample is taken.
+    pub fn sample(
+        &mut self,
+        live: bool,
+        ran: u32,
+        emulate: Duration,
+        pacing: Pacing,
+        audio: impl FnOnce() -> Option<Audio>,
+    ) {
+        if !self.on() {
+            return;
+        }
+        if !live {
+            self.data.pause();
+            self.fed = false;
+            return;
+        }
+        self.fed = true;
+        self.audio = audio();
+        if let Some(a) = &self.audio {
+            self.data.underruns(a.underruns);
+        }
+        self.data.record(Instant::now(), ran, emulate, self.last_draw, self.gpu.ms(), pacing);
+    }
+
+    /// What it shows besides its samples, the same rows on both boards:
+    /// the pacing and its mode, the present mode, the present rate with
+    /// variable refresh on, the audio as last sampled. `extra` and `net`
+    /// are left for the caller.
+    pub fn facts(
+        &self,
+        fps: f64,
+        pacing: Pacing,
+        mode: String,
+        present: String,
+        vrr: bool,
+        gpu_measured: bool,
+    ) -> Facts {
+        Facts {
+            target_fps: fps,
+            late_ms: pacing.late_ms(),
+            mode,
+            present,
+            vrr: vrr.then(|| self.presents.rate(Instant::now())),
+            audio: self.audio,
+            gpu_measured,
+            extra: Vec::new(),
+            net: None,
+        }
+    }
+}
+
+/// How the game is paced now, on either board: the display-locked rate
+/// Smooth follows (the refresh times the game frames a refresh,
+/// `per_refresh`), else the board's own rate `fps`.
+pub fn pacing(per_refresh: Option<f64>, refresh: Option<f64>, fps: f64) -> Pacing {
+    let rate = match (per_refresh, refresh) {
+        (Some(k), Some(hz)) => hz * k,
+        _ => fps,
+    };
+    Pacing { rate, refresh }
+}
+
+/// What paces the game now, the Mode row (both boards' players): Fast with
+/// `--fast`; Run-ahead N while run-ahead runs `run_ahead` frames ahead;
+/// Smooth when the game follows the display (`per_refresh`, from
+/// `pacing::follow`); else Exact (the board's clock), said so when it is
+/// only because the board model is slower than a refresh (`behind`).
+pub fn mode_text(run_ahead: u32, per_refresh: bool, fast: bool, behind: bool) -> String {
+    match () {
+        _ if fast => "Fast".into(),
+        _ if run_ahead > 0 => format!("Run-ahead {run_ahead}"),
+        _ if per_refresh => "Smooth".into(),
+        _ if behind => "Exact (board slow)".into(),
+        _ => "Exact".into(),
+    }
+}
+
+/// The present mode and the refresh rate, "Fifo 120 Hz" (the automatic
+/// modes are what the driver picks: "Vsync", "No vsync").
+pub fn present_text(mode: wgpu::PresentMode, refresh: Option<f64>) -> String {
+    let pm = match mode {
+        wgpu::PresentMode::AutoVsync => "Vsync".to_string(),
+        wgpu::PresentMode::AutoNoVsync => "No vsync".to_string(),
+        m => format!("{m:?}"),
+    };
+    match refresh {
+        Some(hz) => format!("{pm} {hz:.0} Hz"),
+        None => pm,
+    }
 }
 
 /// With variable refresh on: "VRR 57.5 Hz", the rate the player presents at
@@ -599,7 +804,7 @@ fn paint_full(
     let height_full = pad
         + 1.6 * em        // title
         + 0.7 * em + 3.0 * em   // big fps
-        + 0.7 * em + 3.0 * 1.25 * em // kv: Mode, Display, Late/dropped
+        + 0.7 * em + (3 + f.extra.len()) as f32 * 1.25 * em // kv: Mode, Display, Late/dropped, extra
         + 0.7 * em + sec_h + graph_h + 0.5 * em + 1.1 * em // graph, legend
         + hist_block
         + if audio.is_some() { 0.7 * em + sec_h + 0.9 * em + 0.7 * em + 3.0 * 1.25 * em } else { 0.0 }
@@ -669,7 +874,12 @@ fn paint_full(
         pal().text
     };
     kv(y + 2.5 * em, "Late / dropped", format!("{} / {}", c.late, c.dropped), both);
-    y += 3.75 * em + 0.7 * em;
+    y += 3.75 * em;
+    for (k, v) in &f.extra {
+        kv(y, k, v.clone(), pal().text);
+        y += 1.25 * em;
+    }
+    y += 0.7 * em;
 
     // Frame-time graph.
     let mean = {
@@ -1021,6 +1231,57 @@ fn hist(p: &Painter, em: f32, r: Rect, intervals: &[f32], frame_ms: f64, late_ms
 mod tests {
     use super::*;
 
+    /// Both players' state: shown only with the menu closed; a redraw that
+    /// took no sample (or a skipped one) makes the next a resume, so the
+    /// gap is neither late nor dropped frames.
+    #[test]
+    fn the_shared_state_samples_and_shows_alike_on_both_boards() {
+        let mut s = State::new(Setting { mode: Mode::Compact, corner: Corner::default() });
+        assert!(s.shown(false) && !s.shown(true));
+        let p = pacing(None, Some(60.0), 60.0);
+        s.redraw_begins();
+        s.sample(true, 1, Duration::ZERO, p, || None);
+        s.redraw_begins();
+        s.sample(true, 1, Duration::ZERO, p, || None);
+        assert_eq!(s.data.frames().len(), 1, "the first only starts the clock");
+        // The menu open: no sample, and the next redraw resumes.
+        s.redraw_begins();
+        s.sample(false, 1, Duration::ZERO, p, || panic!("no audio read while paused"));
+        s.redraw_begins();
+        s.sample(true, 1, Duration::ZERO, p, || None);
+        assert_eq!(s.data.frames().len(), 1);
+        // The launcher drew one: the same.
+        s.skipped();
+        s.redraw_begins();
+        s.sample(true, 1, Duration::ZERO, p, || None);
+        assert_eq!(s.data.frames().len(), 1);
+        let off = State::default();
+        assert!(!off.on() && !off.shown(false));
+    }
+
+    /// Smooth's rate is the refresh times the frames a refresh; else the
+    /// board's own.
+    #[test]
+    fn pacing_follows_the_display_only_when_smooth_does() {
+        assert_eq!(pacing(Some(0.5), Some(120.0), 57.5).rate, 60.0);
+        assert_eq!(pacing(None, Some(120.0), 57.5).rate, 57.5);
+        assert_eq!(pacing(Some(0.5), None, 57.5).rate, 57.5);
+    }
+
+    /// Both boards' Mode row: a Model 3 set's (Smooth, Exact, the board
+    /// model too slow, `--fast`) and a Model 2 game's run-ahead (either
+    /// board's, which shows over what paces it).
+    #[test]
+    fn the_mode_says_what_paces_the_board_model() {
+        assert_eq!(mode_text(0, true, false, false), "Smooth");
+        assert_eq!(mode_text(0, false, false, false), "Exact");
+        assert_eq!(mode_text(0, false, false, true), "Exact (board slow)");
+        assert_eq!(mode_text(0, true, true, false), "Fast");
+        // A Model 2 game with run-ahead, following the display or not.
+        assert_eq!(mode_text(2, true, false, false), "Run-ahead 2");
+        assert_eq!(mode_text(1, false, false, true), "Run-ahead 1");
+    }
+
     #[test]
     fn the_ring_keeps_the_newest() {
         let mut r = Ring::new(3);
@@ -1233,6 +1494,27 @@ mod tests {
         assert_eq!((c.frames().len(), c.late, c.dropped), (1, 0, 0));
     }
 
+    /// A game that draws every second frame is not late, and one picture
+    /// that is late beyond that is.
+    #[test]
+    fn a_picture_the_game_did_not_draw_is_not_late() {
+        let mut c = Collector::default();
+        let p = Pacing { rate: 60.0, refresh: Some(120.0) };
+        let (mut t, d) = (Instant::now(), ms(1.0));
+        c.record(t, 1, d, d, None, p);
+        for _ in 0..10 {
+            t += ms(33.3);
+            c.quiet = 1;
+            c.record(t, 2, d, d, None, p);
+        }
+        assert_eq!((c.late, c.dropped, c.quiet_all), (0, 0, 10));
+        c.record(t + ms(33.3), 2, d, d, None, p);
+        assert_eq!((c.late, c.quiet_all), (1, 10), "drawn, and late");
+        c.quiet = 1;
+        c.record(t + ms(100.0), 4, d, d, None, p);
+        assert_eq!(c.late, 2, "later than the one it did not draw");
+    }
+
     #[test]
     fn the_speed_after_a_pause_uses_only_what_came_after() {
         let mut c = Collector::default();
@@ -1270,6 +1552,13 @@ mod tests {
         assert!(!c.trouble());
         c.underruns(3);
         assert!(c.trouble());
+    }
+
+    #[test]
+    fn the_present_mode_reads_as_the_driver_picks_it() {
+        assert_eq!(present_text(wgpu::PresentMode::AutoVsync, Some(59.951)), "Vsync 60 Hz");
+        assert_eq!(present_text(wgpu::PresentMode::AutoNoVsync, None), "No vsync");
+        assert_eq!(present_text(wgpu::PresentMode::Fifo, Some(120.0)), "Fifo 120 Hz");
     }
 
     #[test]

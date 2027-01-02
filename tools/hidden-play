@@ -3,6 +3,7 @@
 # (a Hyprland special workspace), and wait for it to end.
 #
 #   tools/hidden-play SECONDS [PLAYER ARGS...]
+#   tools/hidden-play SECONDS --model3 SET [PLAYER ARGS...]
 #
 # The only way agents open a player window unseen. The window cannot be left
 # behind: SECONDS is required (at most 600), the player gets --seconds, an
@@ -15,7 +16,14 @@
 # The player runs in a fresh folder of its own (out/scratch/hidden-play/),
 # with its own data folder: never the checkout's out/ (the user's settings,
 # saves and EEPROMs) nor ~/.local/share/remodel. --rom defaults to the
-# checkout's rom/. HIDDEN_KEEP=1 keeps the folder afterwards.
+# checkout's rom/. HIDDEN_KEEP=1 keeps the folder afterwards. HIDDEN_DATA=DIR
+# (absolute, under out/scratch/) gives the run that data folder instead, so a
+# run can start from what an earlier one left (the launcher's recent games,
+# a Model 3 set's saves); it is the player's XDG_DATA_HOME, its files in
+# DIR/remodel/.
+# XDG_CACHE_HOME=DIR does the same for the cache folder (the JITs' hot-block
+# lists, ~/.cache/remodel/jit/ otherwise): a run that measures a list keeps
+# its own and leaves the user's alone.
 #
 # Hyprland gives a hidden window about one redraw a second, so this checks
 # behaviour and pictures (--nav, --shot), not speed or pacing.
@@ -35,18 +43,39 @@ shift
 play=${PLAY:-target/release/remodel-play}
 [[ $play = /* ]] || play=$root/$play
 if [[ ! -x $play ]]; then
-    echo "hidden-play: no player at $play (cargo build --release -p remodel-play builds one)" >&2
+    echo "hidden-play: no player at $play (make hidden-play builds it first)" >&2
     exit 2
 fi
 
 mkdir -p out/scratch/hidden-play
 work=$(mktemp -d "$root/out/scratch/hidden-play/work-XXXXXX")
-mkdir -p "$work/data"
+data=${HIDDEN_DATA:-$work/data}
+case $data in
+"$root"/out/scratch/*) ;;
+*) echo "hidden-play: HIDDEN_DATA must be an absolute path under $root/out/scratch/" >&2; exit 2 ;;
+esac
+mkdir -p "$data"
 rom=()
 case " $* " in
 *" --rom "*) ;;
 *) rom=(--rom "$root/rom") ;;
 esac
+# `--model3 SET` plays a Model 3 set with no launcher behind it: the player
+# takes it only as its first argument, so it goes first wherever it was
+# given (the set after it); the rest are the player's options, one command
+# line for both boards.
+m3=()
+args=()
+while (( $# )); do
+    if [[ $1 = --model3 && $# -ge 2 ]]; then
+        m3=(--model3 "$2")
+        shift 2
+    else
+        args+=("$1")
+        shift
+    fi
+done
+set -- "${m3[@]}" "${rom[@]}" "${args[@]}"
 log=${HIDDEN_LOG:-$(mktemp "$root/out/scratch/hidden-play/run-XXXXXX.log")}
 done_file=$(mktemp "$root/out/scratch/hidden-play/done-XXXXXX")
 rm -f "$done_file"
@@ -56,11 +85,22 @@ script=$(mktemp "$root/out/scratch/hidden-play/run-XXXXXX.sh")
     # Not the checkout: the player keeps its data in ./out when there is
     # one, which is the user's.
     printf 'cd %q\n' "$work"
-    printf 'export XDG_DATA_HOME=%q\n' "$work/data"
+    printf 'export XDG_DATA_HOME=%q\n' "$data"
+    # A hidden run never shakes a pad on the desk.
     printf 'export REMODEL_NO_RUMBLE=1\n'
+    # A Model 3 set the launcher (or --game) starts takes more options from
+    # this (docs/play.md, "Model 3 sets"); the window's command has the
+    # desktop's environment, not this one's. The set plays in this same
+    # hidden window.
+    [[ -z ${REMODEL_M3_ARGS:-} ]] || printf 'export REMODEL_M3_ARGS=%q\n' "$REMODEL_M3_ARGS"
+    # A cache folder of the caller's (the JIT's hot-block lists, docs/jit.md),
+    # so a run starts from a list of its own and leaves the user's alone.
+    [[ -z ${XDG_CACHE_HOME:-} ]] || printf 'export XDG_CACHE_HOME=%q\n' "$XDG_CACHE_HOME"
+    # The watchdog's test hang (docs/play.md, "Files"), for the same reason.
+    [[ -z ${REMODEL_TEST_HANG:-} ]] || printf 'export REMODEL_TEST_HANG=%q\n' "$REMODEL_TEST_HANG"
     # The outer limit: the player's own --seconds plus time to start and quit.
     printf 'timeout -k 5 %d %q %q' "$((secs + 30))" "$root/tools/capped" "$play"
-    printf ' %q' "${rom[@]}" "$@" --seconds "$secs"
+    printf ' %q' "$@" --seconds "$secs"
     printf ' > %q 2>&1\n' "$log"
     printf 'echo $? > %q\n' "$done_file"
 } > "$script"

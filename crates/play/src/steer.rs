@@ -270,13 +270,50 @@ impl OneEuro {
     }
 }
 
+/// One steering axis through a feel: its filter, and where the rate limit
+/// has the steering. The Model 3 player steps one for each wheel on a
+/// stick; [`SteerFilter`] holds one for each stick axis of a pad.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SteerAxis {
+    euro: OneEuro,
+    pos: f32,
+}
+
+impl SteerAxis {
+    pub fn reset(&mut self) {
+        *self = SteerAxis::default();
+    }
+
+    /// One frame of the stick at `raw` (-1 to 1, before any tuning) through
+    /// `shaping`: the response, the smoothing, then the rates.
+    pub fn step(&mut self, raw: f32, shaping: &Shaping) -> f32 {
+        let tuned = shaping.response.apply(raw);
+        let smoothed = match shaping.smooth.params() {
+            Some(p) => self.euro.step(tuned, p),
+            None => {
+                self.euro.reset();
+                tuned
+            }
+        };
+        // A stick let go into the dead zone: the filter's tail is not
+        // movement, and with the game's dead band skipped it would show
+        // (a few steps for a dozen frames); it is at rest under this.
+        let smoothed = if shaping.skip && tuned == 0.0 && smoothed.abs() < REST_SNAP {
+            self.euro.rest();
+            0.0
+        } else {
+            smoothed
+        };
+        self.pos = slew(self.pos, smoothed, shaping.turn, shaping.back);
+        self.pos
+    }
+}
+
 /// The filters of one player's stick axes (the four sticks', in
 /// `PadAxis::ALL` order of the stick ones).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SteerFilter {
-    axes: [OneEuro; 4],
-    /// Where the rate limit has the steering of each stick axis.
-    pos: [f32; 4],
+    axes: [SteerAxis; 4],
 }
 
 /// The stick axes a filter holds.
@@ -299,28 +336,9 @@ impl SteerFilter {
             return out;
         };
         let shaping = tuning.shaping();
-        let params = shaping.smooth.params();
         for (i, a) in PadAxis::ALL.into_iter().enumerate() {
             let Some(k) = STICKS.iter().position(|s| *s == a) else { continue };
-            let tuned = shaping.response.apply(raw[i]);
-            let smoothed = match params {
-                Some(p) => self.axes[k].step(tuned, p),
-                None => {
-                    self.axes[k].reset();
-                    tuned
-                }
-            };
-            // A stick let go into the dead zone: the filter's tail is not
-            // movement, and with the game's dead band skipped it would show
-            // (a few steps for a dozen frames); it is at rest under this.
-            let smoothed = if shaping.skip && tuned == 0.0 && smoothed.abs() < REST_SNAP {
-                self.axes[k].rest();
-                0.0
-            } else {
-                smoothed
-            };
-            self.pos[k] = slew(self.pos[k], smoothed, shaping.turn, shaping.back);
-            out[i] = self.pos[k];
+            out[i] = self.axes[k].step(raw[i], &shaping);
         }
         out
     }

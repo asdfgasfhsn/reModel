@@ -2,7 +2,9 @@
 //! each JIT translated, by chip and program hash, kept between runs so
 //! that the workers translate them at boot, before the game reaches
 //! them. Addresses only: no game code and no machine code, and it lives
-//! only on the user's machine (the front end says where).
+//! only on the user's machine (the front end says where). The PowerPC's
+//! entries are pairs, the block's (effective) address and where its code
+//! was (`get_pairs`).
 //!
 //! Every entry is a hint. One that is stale (another version of the
 //! program, code that moved in RAM) or bad (it doesn't decode) costs a
@@ -30,6 +32,9 @@ pub enum Chip {
     Mb86235,
     /// Model 2B's SHARCs, copro and geometrizer (their programs differ).
     Adsp2106x,
+    /// Model 3's PowerPC 603e: the starts are the processor's (effective)
+    /// addresses.
+    Ppc,
 }
 
 impl Chip {
@@ -39,17 +44,19 @@ impl Chip {
             Chip::Mb86234 => "mb86234",
             Chip::Mb86235 => "mb86235",
             Chip::Adsp2106x => "adsp2106x",
+            Chip::Ppc => "ppc",
         }
     }
 
     fn parse(s: &str) -> Option<Chip> {
-        [Chip::I960, Chip::Mb86234, Chip::Mb86235, Chip::Adsp2106x].into_iter().find(|c| c.name() == s)
+        [Chip::I960, Chip::Mb86234, Chip::Mb86235, Chip::Adsp2106x, Chip::Ppc].into_iter().find(|c| c.name() == s)
     }
 }
 
 #[derive(Default)]
 struct Inner {
-    starts: BTreeMap<(Chip, u64), BTreeSet<u32>>,
+    /// Addresses; a pair's first above bit 32.
+    starts: BTreeMap<(Chip, u64), BTreeSet<u64>>,
     /// Changed since loaded or saved.
     dirty: bool,
 }
@@ -81,7 +88,7 @@ impl HotList {
             }
             _ => return Err("not a reModel JIT hot-block list".into()),
         }
-        let mut starts: BTreeMap<(Chip, u64), BTreeSet<u32>> = BTreeMap::new();
+        let mut starts: BTreeMap<(Chip, u64), BTreeSet<u64>> = BTreeMap::new();
         // The section the address lines belong to (`None`: a chip this
         // build doesn't know, skipped).
         let mut at: Option<Option<(Chip, u64)>> = None;
@@ -93,7 +100,7 @@ impl HotList {
             if line.starts_with(' ') {
                 let Some(section) = at else { return Err(bad()) };
                 for a in line.split_whitespace() {
-                    let a = u32::from_str_radix(a, 16).map_err(|_| bad())?;
+                    let a = u64::from_str_radix(a, 16).map_err(|_| bad())?;
                     if let Some(key) = section {
                         starts.entry(key).or_default().insert(a);
                     }
@@ -157,11 +164,34 @@ impl HotList {
 
     /// The starts listed for `chip` running the program `hash`.
     pub fn get(&self, chip: Chip, hash: u64) -> Vec<u32> {
-        self.lock().starts.get(&(chip, hash)).map(|s| s.iter().copied().collect()).unwrap_or_default()
+        let g = self.lock();
+        g.starts
+            .get(&(chip, hash))
+            .map(|s| s.iter().filter_map(|&a| u32::try_from(a).ok()).collect())
+            .unwrap_or_default()
     }
 
     /// Note blocks translated at `starts`.
     pub fn add(&self, chip: Chip, hash: u64, starts: impl IntoIterator<Item = u32>) {
+        self.add_wide(chip, hash, starts.into_iter().map(u64::from));
+    }
+
+    /// The pairs listed for `chip` running the program `hash` (as
+    /// `add_pairs` noted them).
+    pub fn get_pairs(&self, chip: Chip, hash: u64) -> Vec<(u32, u32)> {
+        let g = self.lock();
+        g.starts
+            .get(&(chip, hash))
+            .map(|s| s.iter().map(|&a| ((a >> 32) as u32, a as u32)).collect())
+            .unwrap_or_default()
+    }
+
+    /// Note blocks translated, each by a pair of addresses.
+    pub fn add_pairs(&self, chip: Chip, hash: u64, pairs: impl IntoIterator<Item = (u32, u32)>) {
+        self.add_wide(chip, hash, pairs.into_iter().map(|(a, b)| u64::from(a) << 32 | u64::from(b)));
+    }
+
+    fn add_wide(&self, chip: Chip, hash: u64, starts: impl IntoIterator<Item = u64>) {
         let mut g = self.lock();
         let set = g.starts.entry((chip, hash)).or_default();
         let before = set.len();
@@ -223,6 +253,11 @@ mod tests {
         assert!(HotList::parse(&format!("{HEADER}\ni960 zz 1\n 10\n")).is_err());
         let other = HotList::parse(&format!("{HEADER}\nsh4 0 2\n 10 20\ni960 1 1\n 30\n")).unwrap();
         assert_eq!(other.len(), 1);
+        // The PowerPC's pairs.
+        let p = HotList::new();
+        p.add_pairs(Chip::Ppc, 9, [(0x10_2000, 0x2000), (0x10_2000, 0x8000_2000), (5, 6)]);
+        let q = HotList::parse(&p.text()).unwrap();
+        assert_eq!(q.get_pairs(Chip::Ppc, 9), vec![(5, 6), (0x10_2000, 0x2000), (0x10_2000, 0x8000_2000)]);
     }
 
     #[test]

@@ -224,6 +224,11 @@ pub fn inflate(data: &[u8]) -> Result<Vec<u8>, String> {
     inflate_counted(data, usize::MAX).map(|(out, _)| out)
 }
 
+/// [`inflate`], stopping at `most` bytes: for data whose size is known.
+pub fn inflate_within(data: &[u8], most: usize) -> Result<Vec<u8>, String> {
+    inflate_counted(data, most).map(|(out, _)| out)
+}
+
 /// `inflate`, also returning how many input bytes the stream used: None when
 /// it was cut at `most` bytes of output, with more to come.
 fn inflate_counted(data: &[u8], most: usize) -> Result<(Vec<u8>, Option<usize>), String> {

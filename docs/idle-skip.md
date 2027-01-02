@@ -189,3 +189,17 @@ Longer runs agree too: 3.5G-instruction coin-start runs give the same state hash
 off for `srallyc` (`5e5b61ae015148e9`, 46.5 s against 188.0 s),
 `topskatr` (`964ed5b62a19c876`, 187 s against 218 s) and `indy500`
 (`9b92c79e79c7dc49`, 401 s against 421 s).
+
+## Model 3
+
+The Model 3 board model (`crates/model3`: `make
+m3-boot`) skips its games' waits the same way, to the bit, with two
+differences. It has no list of loops: it finds them as it runs, taking
+any short branch back that goes where the one before it went for a
+loop's and running a pass with the bus watching, which is as safe as a
+list since a pass is credited only when it is checked. And it has a
+second rule for one loop that reads the clock, `scudj`'s wait on the
+decrementer's sign. The rules, the checks and the figures are in
+`docs/hw/model3.md` ("The wait for the next frame is skipped");
+`--no-idle-skip` turns it off there too, and `m3-boot` prints a state
+hash and what was skipped.

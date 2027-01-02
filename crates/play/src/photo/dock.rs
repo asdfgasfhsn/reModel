@@ -188,7 +188,7 @@ impl Mode {
             let span = self.live.saturating_sub(a).max(1) as f32;
             let at = self.wanted.unwrap_or(self.frame);
             let strip = Control::Strip {
-                oldest: format!("−{:.1} s", self.live.saturating_sub(a) as f64 / model2::pacing::FPS),
+                oldest: format!("−{:.1} s", self.live.saturating_sub(a) as f64 / self.fps),
                 at: (at.saturating_sub(a) as f32 / span).clamp(0.0, 1.0),
                 value: self.text(Row::Frame).1,
             };

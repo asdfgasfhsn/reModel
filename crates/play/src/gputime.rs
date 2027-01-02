@@ -19,6 +19,47 @@ const SLOTS: usize = 6;
 
 pub use gpu::stamps::features;
 
+/// [`features`] if `adapter` has them, else none.
+pub fn available(adapter: &wgpu::Adapter) -> wgpu::Features {
+    let want = features();
+    if adapter.features().contains(want) {
+        want
+    } else {
+        wgpu::Features::empty()
+    }
+}
+
+/// The GPU's time for the latest frame measured, as the performance
+/// overlay shows it: the newest result, dropped a second after results
+/// stop (timing turned off), so the last is not shown as current.
+#[derive(Clone, Copy, Debug)]
+pub struct Latest {
+    ms: Option<f32>,
+    at: Instant,
+}
+
+impl Default for Latest {
+    fn default() -> Self {
+        Latest { ms: None, at: Instant::now() }
+    }
+}
+
+impl Latest {
+    /// A redraw's results (`GpuTimer::finish`), at `now`.
+    pub fn note(&mut self, results: &[f32], now: Instant) {
+        if let Some(&ms) = results.last() {
+            self.ms = Some(ms);
+            self.at = now;
+        } else if self.ms.is_some() && now.saturating_duration_since(self.at) > std::time::Duration::from_secs(1) {
+            self.ms = None;
+        }
+    }
+
+    pub fn ms(&self) -> Option<f32> {
+        self.ms
+    }
+}
+
 pub struct GpuTimer {
     device: wgpu::Device,
     queue: wgpu::Queue,
@@ -77,6 +118,18 @@ impl GpuTimer {
         done.into_iter().map(|d| d.1).collect()
     }
 
+    /// After a frame's last pass: its mark and the results that are ready
+    /// when it was `timed` (begun with [`Self::begin`]), else
+    /// [`Self::collect_idle`] (which still reads the frames in flight).
+    pub fn finish(&mut self, timed: bool) -> Vec<f32> {
+        if timed {
+            self.end();
+            self.collect()
+        } else {
+            self.collect_idle()
+        }
+    }
+
     /// Timing is off for this frame: no submissions, no map, and no poll
     /// unless a frame is still in flight; results that are ready are read.
     pub fn collect_idle(&mut self) -> Vec<f32> {
@@ -112,5 +165,27 @@ impl GpuTimer {
         self.stamps.end(&mut enc, i);
         self.queue.submit([enc.finish()]);
         self.stamps.ask();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    /// The newest result is shown, and dropped a second after results stop.
+    #[test]
+    fn the_latest_gpu_time_goes_a_second_after_results_stop() {
+        let t0 = Instant::now();
+        let mut l = Latest::default();
+        assert_eq!(l.ms(), None);
+        l.note(&[2.0, 3.5], t0);
+        assert_eq!(l.ms(), Some(3.5));
+        l.note(&[], t0 + Duration::from_millis(900));
+        assert_eq!(l.ms(), Some(3.5));
+        l.note(&[], t0 + Duration::from_millis(1100));
+        assert_eq!(l.ms(), None);
+        l.note(&[1.25], t0 + Duration::from_millis(1200));
+        assert_eq!(l.ms(), Some(1.25));
     }
 }

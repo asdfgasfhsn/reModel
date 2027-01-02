@@ -26,7 +26,7 @@ pub fn link_play(id: &str) -> Option<&'static LinkPlay> {
         "skisuprg" => Some(&SKISUPRG),
         "sgt24h" => Some(&SGT24H),
         "overrev" => Some(&OVERREV),
-        _ => None,
+        _ => super::model3_link::link_play(id),
     }
 }
 

@@ -31,9 +31,9 @@ pub struct Opened {
 }
 
 /// The settings shown are one game's, opened from its page (not over it
-/// running).
+/// running): either board's set (`View::entry`), as both have the same page.
 pub(super) fn applies(view: &View) -> bool {
-    view.system.is_none() && view.playing.is_none() && !view.running && view.game.is_some()
+    view.system.is_none() && view.playing.is_none() && !view.running && view.entry().is_some()
 }
 
 /// Make `page` that page; returns what draws the box at the right (Controls
@@ -46,7 +46,7 @@ pub(super) fn dress(
     art: Option<poster::Tile>,
     note: String,
 ) -> Option<DrawFigure> {
-    let game = view.game?;
+    let game = view.entry()?;
     // (The box shows the picture, and the rows' own titles stand.)
     page.sheet = None;
     // (The crosshairs go on the box.)

@@ -106,6 +106,86 @@ Subject:
 
 Edge: `the water breaks up into spray and falling droplets`
 
+### `scud.webp` (Scud Race), 1 try
+
+Idea: Two GT cars burst side by side out of a brick tunnel under a great arched stone arena.
+
+Subject:
+
+> Two low, wide grand touring racing cars with tall rear wings bursting side by side out of the mouth of a dark brick tunnel into an old city street, large in the upper middle of the frame, coming toward the viewer, sparks spraying where their noses scrape, seen from a very low camera at the road's edge just ahead of them; behind and above them rises the curved wall of a huge ruined stone arena with tier on tier of round arches, a row of old brick houses with terracotta roofs on the other side, blank direction boards along the kerb, a bright blue sky with tall white clouds, hard midday sun. The cars are invented simple shapes, a smooth bubble canopy, a short rounded nose and a boxy tail with a tall wing, one in plain solid orange and one in plain solid dark blue, with no stripes, numbers or decals, not resembling any real car.
+
+Edge: `the street's cobbles break loose and tumble away with the sparks`
+
+### `srally2.webp` (Sega Rally 2), 2 tries
+
+Idea: A rally car landing nose-down off a crest between stone village houses, gravel bursting.
+
+Subject:
+
+> A rally car landing hard off a crest, nose down and front wheels just touching the gravel, a burst of stones and dust flying up around it, large and filling the upper middle of the frame, seen from low beside the road just past the crest; a narrow mountain gravel road running between old grey stone village houses with small windows, a low stone wall and a wooden fence with tiny faceless spectators behind it, red and white corner boards with blank faces, green hills and grey crags beyond, bright morning sun under a pale blue sky with thin clouds. Every person is a plain low-polygon training mannequin with a smooth blank head, no face and no hair, in plain clothes of solid colours. The car is an invented simple shape, a short rounded two-door coupe with a smooth sloping fastback, bulging wheel arches, narrow slit headlamps and a plain flat rear wing, in plain solid yellow with no stripes, numbers or decals, not resembling any real car model or maker.
+
+Edge: `the gravel sprays down and scatters into loose stones`
+
+### `daytona2.webp` (Daytona USA 2), 1 try
+
+Idea: A stock car tumbling through the air in a red-sky canyon, the pack streaming beneath.
+
+Subject:
+
+> A stock racing car flipping end over end through the air above the track, large in the upper middle of the frame, panels and sparks flying off it, while three more stock cars stream underneath it through a curve, seen from a low camera on the inside of the bend; the track runs through a canyon of tall orange and rust rock walls, a long steel girder bridge for a railway crossing high overhead, an orange run-off strip at the edge of the asphalt, under a blazing red sky. The cars are invented simple boxy two-door shapes with a high rear spoiler, the tumbling one in plain solid green and the others in plain solid white, yellow and blue, with no stripes, numbers or decals, not resembling any real car.
+
+Edge: `broken panels and sparks rain down off the asphalt`
+
+### `lemans24.webp` (Le Mans 24), 1 try
+
+Idea: Two open prototypes braking side by side into a country bend in afternoon sun, an airship overhead.
+
+Subject:
+
+> Two open-top endurance prototype racing cars braking side by side into a tight right-hand bend, large and close, the nearer one's front brake discs glowing orange and a puff of tyre smoke at its inside front wheel, seen from kerb level on the outside of the bend; a tree-lined country circuit with a red-roofed stone farmhouse and a barn behind the fence, a white airship floating above the trees, blank advertising boards along the barrier, a warm afternoon sun in a clear blue sky with long shadows. The cars are invented simple shapes, long and low with a long tail fin and a small open cockpit, one in plain solid white and one in plain solid dark blue, with no stripes, numbers or decals, not resembling any real car.
+
+Edge: `the kerb's red and white blocks break off and fall away in the tyre smoke`
+
+### `harley.webp` (Harley-Davidson & L.A. Riders), 1 try
+
+Idea: A cruiser leaned through a sunny city avenue, rear tyre smoking, trees along the kerb.
+
+Subject:
+
+> A heavy cruiser motorcycle and its rider leaned over in a wide fast turn across a broad city avenue, large in the upper middle of the frame, the rear tyre smoking, seen from low on the road at the outside of the turn; wide pale sidewalks lined with leafy trees and tall palm trees, low concrete buildings and a tall glass office tower, blank shop signs, a blank overhead road gantry ahead, bright hard sun under a hazy pale blue sky. Every person is a plain low-polygon training mannequin with a smooth blank head, no face and no hair, in plain clothes of solid colours. The rider wears a plain black leather jacket, plain blue jeans, plain black gloves and a plain black full-face helmet with a dark visor; no face, no hair, no sunglasses and no goggles show anywhere. The motorcycle is an invented simple shape, low and long with a raked front fork, wide high handlebars, a teardrop tank and lots of chrome, in plain solid black with no stripes, numbers, emblems or decals, not resembling any real motorcycle.
+
+Edge: `the tyre smoke and the asphalt's edge crumble away`
+
+### `eca.webp` (Emergency Call Ambulance), 1 try
+
+Idea: An ambulance van leaping a downtown hill crest, beacons flashing, traffic swerving.
+
+Subject:
+
+> An ambulance van leaping off the crest of a steep downtown street with all four wheels in the air, large in the upper middle of the frame, its roof beacons flashing red, two saloon cars swerving aside below it, seen from low in the road ahead of it; tall brick office buildings and plain stone apartment blocks close on both sides, a double yellow centre line, street trees and tiny faceless pedestrians on the sidewalks, blank shop signs, bright midday sun under a clear blue sky. The ambulance is an invented simple boxy van with a tall square box body and a short sloped nose, in plain solid white with no lettering, stripes, crosses, numbers or decals; the cars are invented simple shapes in plain solid grey and dark green; none resembles any real vehicle.
+
+Edge: `the street's asphalt cracks apart and falls away`
+
+### `dirtdvls.webp` (Dirt Devils), 1 try
+
+Idea: An open-framed buggy crashing through a canyon creek, two wings of muddy water thrown up.
+
+Subject:
+
+> An open-framed desert buggy crashing at full speed through a shallow creek on a dirt course, large in the upper middle of the frame, its front wheels bouncing up out of the water and two great wings of muddy water thrown up on either side, seen from just above the water at a front three-quarter angle; a second buggy sliding down the banked dirt slope close behind in a cloud of dust; a deep canyon of striped orange and brown rock with flat-topped cliffs, loose boulders and a line of plain red and white marker poles along the bank, hard midday sun, blue sky with white clouds. The driver wears a plain helmet with a dark visor and plain overalls. The buggy is an invented simple shape: a narrow wedge nose, a bare tube cage over one seat, long suspension arms standing out to the sides, four huge knobbly tyres and one round spare wheel on the back, in plain solid turquoise with no stripes, numbers or decals, not resembling any real vehicle; the second buggy is the same invented shape in plain solid red.
+
+Edge: `the creek's muddy water spills over the edge in sheets and falling pebbles`
+
+### `magtruck.webp` (Magical Truck Adventure), 2 tries
+
+Idea: Two riders pumping a handcar flat out, a steam engine bursting from the tunnel behind them.
+
+Subject:
+
+> Two riders pumping the seesaw lever of a small wooden railway handcar flat out, one standing high with the lever up and the other crouched low with it down, the handcar rocking up on two wheels round a bend with sparks at its wheels, large in the upper middle of the frame, seen from low beside the track at a front three-quarter angle; close behind them a big old steam engine bursting out of a stone tunnel in a green hill in a great cloud of white steam; a storybook valley with fields of pink flowers, round trees, a windmill, small stone cottages and a castle on a far hill, a bright blue sky with soft white clouds. Every person is a plain low-polygon training mannequin with a smooth blank head, no face and no hair, in plain clothes of solid colours. One rider wears plain solid orange overalls, the other a plain solid purple jumper and plain white trousers. The handcar is a plain flat wooden deck on four small iron wheels with one iron post and one long two-ended lever with a cross handle at each end, each rider facing the other with both hands on a handle. The steam engine is an invented simple shape in plain solid copper brown with a plain round dark iron front, a tall flared chimney, one round lamp low on the front and a wide plain iron plough at its foot, with no numbers, no nameplate and no face, not resembling any real engine.
+
+Edge: `the track's gravel and sleepers break loose and fall away with pink petals`
+
 ### `vf2.webp` (Virtua Fighter 2), 2 tries
 
 Idea: A flying side kick straight at you, the opponent knocked off the stone ring.
@@ -175,6 +255,46 @@ Subject:
 > One giant battle robot caught in a fast sideways dash, skating low across a floating platform of grey concrete slabs on bright turquoise water, spray and chips flying from its feet, leaning into the dash while two box launchers on its shoulders fire a spread of small missiles on white smoke trails toward the right edge, seen from low and close so it towers, large, against a bright blue sky with white clouds, concrete ramps and pylons far behind. The robot is an invented stocky design in plain solid orange and charcoal grey: a low rounded dome head with one wide dark visor band and no horns, crests or antennae, broad square shoulders, thick forearms with plain fists, no hand-held weapon; it does not resemble any robot from an existing game, show, film or toy.
 
 Edge: `turf and clods of earth fly up and scatter`
+
+### `vf3a.webp` (Virtua Fighter 3), 1 try
+
+Idea: A low spinning sweep on a white beach, a fan of sand flung at you, the opponent toppling into the surf.
+
+Subject:
+
+> A fighter crouched low spinning a sweeping kick along the ground, large in the upper middle of the frame, flinging a wide fan of white sand toward the viewer, the opponent knocked off both feet and toppling backward toward the surf, seen from sand level close in; a white sand beach at the edge of a clear turquoise sea, a log raft floating in the bay, palm trees on a far green spit, gulls overhead, bright hard sun and a deep blue sky with towering white clouds. Every person is a plain low-polygon training mannequin with a smooth blank head, no face and no hair, in plain clothes of solid colours. The sweeping fighter wears a plain teal vest and plain black trousers with bare feet; the toppling one a plain mustard yellow shirt and plain grey trousers.
+
+Edge: `the sand pours down off the beach's edge in streams`
+
+### `fvipers2.webp` (Fighting Vipers 2), 2 tries
+
+Idea: Armour plates bursting off under an uppercut, flying at you, a rooftop cage at blood-red dusk.
+
+Subject:
+
+> A fighter's armoured breastplate bursting into flying plates under a rising uppercut, large in the upper middle of the frame, the plates and bolts flying toward the viewer, the struck fighter lifted off the ground, seen from a low camera to one side, both fighters whole and standing well above the bottom quarter, nothing of them cut by the picture's lower edge; a rooftop arena fenced by tall green iron railings with spiked tops, a drain grate in the concrete floor, beyond the railings a city of old buildings with flames rising from their windows, a blood-red dusk sky with dark streaked clouds. Every person is a plain low-polygon training mannequin with a smooth blank head, no face and no hair, in plain clothes of solid colours. Both wear chunky invented plate armour in plain solid colours, the puncher steel grey, the struck one deep blue, with no emblems.
+
+Edge: `the rooftop's concrete breaks off in slabs and falls away`
+
+### `spikeout.webp` (SpikeOut), 1 try
+
+Idea: A brawler swinging a man by the ankles through a street gang under a steel bridge.
+
+Subject:
+
+> A powerful street brawler spinning round with both hands locked on an opponent's ankles, swinging him through the air like a hammer straight across the front of the picture, large in the upper middle of the frame, while the swung man's shoulders knock two more gang members flying off their feet to either side, seen from knee height close in front; a run-down back street in hard daylight, a green steel girder bridge crossing overhead, rusty roll-up garage shutters, brick walls with an iron fire escape, a chain-link fence, a dented metal bin spilling over, deep blue sky with white clouds. Every person is a plain low-polygon training mannequin with a smooth blank head, no face and no hair, in plain clothes of solid colours. The brawler wears a plain solid green sleeveless vest, plain sand-coloured trousers and plain dark boots; the gang members wear plain solid purple jackets and plain grey trousers, with no prints or patches. Each person has exactly two arms and two legs.
+
+Edge: `the street's cracked asphalt and kerbstones break off and tumble away`
+
+### `von2.webp` (Cyber Troopers Virtual-On Oratorio Tangram), 2 tries
+
+Idea: A tall one-eyed machine whirling a wrecking ball on a cable over its head in a teal arena.
+
+Subject:
+
+> A tall long-legged fighting machine in mid-leap toward the viewer, its whole body in plain view from head to foot and by far the largest thing in the picture, filling the upper middle of the frame, whirling a plain steel wrecking ball on a long thick cable round its head with both hands; the ball is about the size of the machine's chest, swings out to the upper right and hides no part of the machine; blue-white jets of thrust from its heels and back, seen from low on the arena floor looking up; behind it, farther off, a squat grey rival machine skidding backward with sparks at its feet and a smashed crater in the deck beside it; a vast enclosed arena of bright turquoise haze, a dark green metal deck of large panels, low bunkers and angular cover blocks, plain pylons at the far wall, cold bright light from above. The machine is an original design: a head like a short upright drum with one single round lens and no horns, crests, fins or visor, a narrow waist, broad flat shoulders like two plain slabs, thin thighs and heavy bell-shaped lower legs, in plain solid lemon yellow with charcoal joints and no markings; it does not resemble any robot from an existing game, show, film or toy. The rival is a plain grey dome on thick legs, also an original design.
+
+Edge: `the deck's metal panels shear off and drift down`
 
 ### `hotd.webp` (The House of the Dead), 1 try
 
@@ -276,6 +396,46 @@ Subject:
 
 Edge: `the floorboards end in a scatter of toy blocks and corks`
 
+### `lostwsga.webp` (The Lost World), 1 try
+
+Idea: An invented armoured beast charging through a shallow stream at you on a grassy plain, spray flying, the player's gun in the foreground.
+
+Subject:
+
+> A huge invented four-legged beast charging straight at the viewer through a shallow stream, large and filling the upper middle of the frame, its broad shovel-shaped head lowered and its mouth open, a great wall of water spray and flying clods of mud bursting up round its legs; in the lower right foreground the barrel of the player's plain grey rifle aimed at it, seen from the eye level of someone kneeling on the stream bank; a wide rolling grassy plain behind, clumps of tall ferns, a dark line of jungle trees along the horizon and a calm lake far off, bright sun under a deep blue sky with big white clouds. The beast is like a giant horned lizard crossed with an armadillo: a low wide body, its back covered in rows of rounded bony plates, a fan-shaped frill of long quills behind its head, thick bowed legs and a short club tail, plain rust-red skin with mustard-yellow bands across the plates and small pale eyes; it stands on four legs, has no horns over its eyes and no long neck, and does not resemble any dinosaur or any creature from an existing game, film or show. The rifle is plain grey steel with no markings.
+
+Edge: `the stream's spray and the muddy bank fall away in drops and clods`
+
+### `oceanhun.webp` (The Ocean Hunter), 1 try
+
+Idea: A giant invented sea creature lunging out of a sunken ship's hull at you, a harpoon gun in the foreground.
+
+Subject:
+
+> A giant invented sea creature with a broad armoured head, many short thick tentacles and one great glowing eye, lunging out of a breach in the hull of a sunken wooden ship straight at the viewer, large in the upper middle of the frame, a cloud of bubbles and splinters bursting round it; in the lower foreground the barrel of the player's heavy harpoon gun aimed at it; green-teal water lit by shafts of light from above, coral, rocks and sea fans on the seabed, a pair of sharks circling. The creature is plain dark violet with pale bands, and does not resemble any creature from an existing game, film or show. The gun is plain brass and steel with no markings.
+
+Edge: `the seabed's sand and coral crumble away in drifting bubbles`
+
+### `swtrilgy.webp` (Star Wars Trilogy), 2 tries
+
+Idea: Two invented fighters in a twisting dogfight low through a frozen canyon, ice spray thrown up by bolts.
+
+Subject:
+
+> An invented fighter banking hard on its side, large in the upper middle of the frame, skimming barely above a frozen river at the bottom of a narrow ice canyon, a burst of ice and snow thrown up where a bolt of red light has just struck beside it; close behind it an enemy fighter of another shape chases it, its guns flashing, more bolts streaking past; seen from low just behind and beside the lead fighter, as from a wingman's craft; jagged walls of blue-white glacier ice on both sides, frozen waterfalls hanging from them, snowy ridges and a far white mountain range ahead, a hard low sun in a clear pale turquoise sky with one small pale moon. The lead fighter is an invented shape: one broad flat flying wing shaped like a manta ray, with wide rounded wingtips curling down, no tail and no separate fuselage, a raised bubble canopy in its middle and two round engines glowing blue at its rear edge, in plain solid sand orange; seen from any angle its outline is a single rounded wing, never a cross or an X. The enemy fighter is an invented shape: a short blunt body with three short fins spaced round its tail and a ring-shaped wing round its middle, in plain solid dark violet. Both have no markings, stripes or decals; neither has four wings, a hexagonal or panelled wing, a ball cockpit or a wedge shape, and neither resembles any craft from an existing film, show or game.
+
+Edge: `the frozen river's ice cracks apart into floes and drifting snow`
+
+### `lamachin.webp` (L.A. Machineguns), 1 try
+
+Idea: A flying gun platform banking at you over a palm boulevard at night, its gunner firing, a robot blown apart.
+
+Subject:
+
+> A one-man flying gun platform banking hard toward the viewer over a wide city boulevard at night, large in the upper middle of the frame, its gunner standing braced behind a big mounted machine gun and firing a stream of bright yellow tracers past the viewer, seen from just below and in front at a three-quarter angle; close on the left a robot with a jet pack bursting apart in an orange explosion, plates and bolts flying; below, tall palm trees lit from beneath, a broad empty road with street lamps, tall invented hotel towers with rows of warm lit windows and no signs on them, a starry black sky with a band of violet cloud at the horizon. Every person is a plain low-polygon training mannequin with a smooth blank head, no face and no hair, in plain clothes of solid colours. The gunner wears plain solid navy overalls and a plain white helmet with a dark visor. The flying platform is an invented simple shape: a short blunt open boat-like hull with a low rail and two round ducted fans on stubby arms at its sides, in plain solid red with no stripes, numbers, flags or decals, not resembling any real aircraft. The robot is an invented plain pale grey machine with a smooth egg-shaped head and no face, and does not resemble any robot from an existing game, show, film or toy. The towers do not resemble any real building.
+
+Edge: `the boulevard's asphalt cracks and drops away with glowing spent cartridge cases tumbling down`
+
 ### `topskatr.webp` (Top Skater), 1 try
 
 Idea: A skater in mid-air off a giant ramp, board grabbed, evening city.
@@ -325,6 +485,36 @@ Subject:
 > A baseball batter at the end of a full swing, seen from low in front and to the side, large, the bat wrapped round and the plain white ball leaving it straight toward the viewer with a streak, large in the foreground, dirt flying from the back foot; a floodlit stadium at night with a packed faceless crowd, the catcher and umpire crouched small behind. Every person is a plain low-polygon training mannequin with a smooth blank head, no face and no hair, in plain clothes of solid colours. The batter wears a plain white uniform and a plain blue helmet with no number, letters or crest.
 
 Edge: `the infield dirt scatters in clods and dust`
+
+### `vs2.webp` (Virtua Striker 2), 1 try
+
+Idea: A goalkeeper flying full stretch for the top corner, seen from behind the net.
+
+Subject:
+
+> A goalkeeper flying at full stretch across the goal to tip the ball toward the top corner, large in the upper middle of the frame, seen from just behind the net through the white mesh; beyond him the green pitch mown in light and dark stripes with white lines, two attackers sprinting in, a deep tiered grandstand packed with tiny faceless spectators far off, a row of blank advertising boards, bright afternoon sun under a pale blue sky. Every person is a plain low-polygon training mannequin with a smooth blank head, no face and no hair, in plain clothes of solid colours. The keeper wears a plain solid yellow jersey and black shorts; the attackers plain solid red shirts and white shorts. The ball is plain white with simple faceted panels, and no kit has numbers, crests or stripes.
+
+Edge: `the pitch's turf tears off in clods and falls away`
+
+### `bass.webp` (Sega Bass Fishing), 1 try
+
+Idea: A big bass leaping clear of the lake shaking a lure, a log cabin and jetty behind.
+
+Subject:
+
+> A big green bass leaping clear of the water, large in the upper middle of the frame, its body curved and its wide mouth open shaking a small lure on the line, a crown of spray and droplets around it, seen from just above the water's surface close in; behind it a calm lake with a log cabin on stilts and a long wooden jetty on the far shore, a dark line of trees, reflections in the still water, a soft late-afternoon light with purple and gold clouds. The lure is a plain small fish shape with no markings.
+
+Edge: `the lake's water drips and falls away in streams`
+
+### `skichamp.webp` (Ski Champ), 1 try
+
+Idea: A skier airborne off a ridge, poles out, craggy peaks behind, seen from below.
+
+Subject:
+
+> A skier launched high off a snow ridge, large in the upper middle of the frame, skis parallel and poles thrown out wide, a plume of powder trailing behind, seen from low in the snow below the ridge looking up; a wide bright downhill run between tall craggy grey rock peaks streaked with snow, a valley of dark pines and small chalets far below, ski tracks in the snow, bright sun under a pale blue sky. Every person is a plain low-polygon training mannequin with a smooth blank head, no face and no hair, in plain clothes of solid colours. The skier wears a plain solid orange and navy ski suit and a plain helmet with dark goggles, with no markings.
+
+Edge: `the snow falls away in powder and flying crystals`
 
 ## Three inks look
 
@@ -440,6 +630,102 @@ Paper `very dark teal blue`; inks `bright turquoise` and `pale cream`; bare fift
 
 > two steep headlands with their rocky shores in hatched lines, wave ripples in halftone dots, three palm trees in thin line, a bare wooden pier on stilts in thin line, and tall cumulus clouds in thin line
 
+### `scud.webp` (Scud Race), 1 try
+
+Idea: The arena's tiers of arches as one great curved wall, a GT car small at its foot.
+
+Subject:
+
+> The curved wall of a huge ruined stone arena, tier upon tier of round arches, as one great orange crescent sweeping across the poster from edge to edge, the largest shape in the picture; at its foot a single low grand touring car with a tall rear wing races past as a small flat cream silhouette with little inner detail, an invented shape not resembling any real car.
+
+Paper `very dark brown`; inks `burnt orange` and `pale cream`; bare fifth `top`. Behind:
+
+> the arches' shadowed insides in hatched lines, a row of terracotta roofs in halftone, a brick tunnel mouth in thin line, tall clouds as halftone dots
+
+### `srally2.webp` (Sega Rally 2), 3 tries
+
+Idea: A wooden spectators' fence as one bold diagonal of posts, gravel bursting over it.
+
+Subject:
+
+> A rough wooden spectators' fence of tall posts and two rails as one bold ochre diagonal running from the bottom left corner up to the right edge, the largest shape in the picture, with a fan of gravel and dust bursting over it from the road beyond; above the fence a small flat cream silhouette of a car slides past sideways in a spray of gravel, seen side-on: a crude angular wedge like a toy made of blocks, flat roof, square wheel arches and a tall rear wing, a plain outline with no lamps, grille or inner detail, an invented shape not resembling any real car of any age.
+
+Paper `very dark olive green`; inks `warm ochre` and `pale cream`; bare fifth `top`. Behind:
+
+> grey stone village houses with small windows in thin line, a hillside of crags in hatched lines, a crowd far off as halftone dots, a low morning sun
+
+### `daytona2.webp` (Daytona USA 2), 1 try
+
+Idea: A glass roof's steel lattice as one great arched web over the track, cars small beneath.
+
+Subject:
+
+> The steel lattice of a vast glass roof arching over a racetrack, its girders as one great curving web in white-blue lines spanning the poster from side to side, the largest shape in the picture; beneath it, three small stock cars in flat red silhouette race round a curve, invented boxy shapes with little inner detail, not resembling any real car.
+
+Paper `deep navy blue`; inks `signal red` and `pale cream`; bare fifth `bottom`. Behind:
+
+> a sweeping grandstand far off as rows of halftone dots, green cliffs in hatched lines beyond the roof, the curve's kerbs in thin line, a tall tower with blank faces
+
+### `lemans24.webp` (Le Mans 24), 1 try
+
+Idea: A clock dial with one sweeping hand, a prototype racing round its rim.
+
+Subject:
+
+> A great round clock dial with tick marks only and no numbers, its single hand as one bold blue wedge sweeping across it, the largest shape in the picture; round its rim the small flat cream silhouette of a long low open-top prototype racing car speeds along, an invented shape not resembling any real car.
+
+Paper `near-black navy`; inks `bright blue` and `pale cream`; bare fifth `bottom`. Behind:
+
+> a tree-lined country road in thin line, a farmhouse and barn in hatched lines, a floating airship in halftone, the sun and moon as two small halftone discs
+
+### `harley.webp` (Harley-Davidson & L.A. Riders), 1 try
+
+Idea: Wide cruiser handlebars and a round headlamp head-on, a boulevard of palms behind.
+
+Subject:
+
+> A cruiser motorcycle's front seen head-on, its wide high handlebars spread as one bold orange shape across the poster from edge to edge with the round headlamp and the raked fork below them, the largest shape in the picture; the rider's gloved hands on the grips in cream, an invented shape not resembling any real motorcycle.
+
+Paper `very dark brown`; inks `sunset orange` and `pale cream`; bare fifth `top`. Behind:
+
+> a long boulevard running back to the horizon in thin line, rows of palm trees on both sides in hatched lines, low buildings in halftone, a hazy sun as a halftone disc
+
+### `eca.webp` (Emergency Call Ambulance), 1 try
+
+Idea: A roof beacon's fan of rays sweeping a night street.
+
+Subject:
+
+> A rotating roof beacon's light as one great fan of bold red rays sweeping out from the lower left across the poster, the largest shape in the picture; at its source the small flat cream silhouette of the boxy rear of an emergency van with two square rear windows, an invented shape not resembling any real vehicle, with no lettering or symbols.
+
+Paper `near-black blue`; inks `signal red` and `pale cream`; bare fifth `top`. Behind:
+
+> a canyon of tall brick buildings with rows of windows in thin line, street lamps in halftone, a road's centre lines in hatched lines, a distant tower block
+
+### `dirtdvls.webp` (Dirt Devils), 1 try
+
+Idea: One huge knobbly tyre flinging clods, a small buggy on the mesa road behind.
+
+Subject:
+
+> One huge knobbly off-road tyre seen from the side, tilted and cropped by the right edge, as one bold orange disc of chunky tread blocks with a plain round hub, the largest shape in the picture, tearing at the ground and flinging a fan of clods and grit out to the left; small in the distance to the left, an open-framed buggy as a flat cream silhouette with little inner detail climbs a dirt track, not resembling any real vehicle.
+
+Paper `very dark plum purple`; inks `burnt orange` and `pale cream`; bare fifth `top`. Behind:
+
+> flat-topped canyon cliffs in hatched lines, a winding dirt track in thin line, marker poles along it, a dust cloud as halftone dots, a few thin clouds
+
+### `magtruck.webp` (Magical Truck Adventure), 2 tries
+
+Idea: The handcar's lever as one great seesaw across the moon, a rider at each end.
+
+Subject:
+
+> The long two-ended pump lever of a railway handcar seen exactly from the side as one bold coral-pink seesaw bar tilted across the whole poster, on a tall triangular post on a small four-wheeled flat car, the largest shape in the picture; at its low end a rider crouching and pressing the handle down, at its high end a rider stretched up on tiptoe holding the handle, each end of the bar with a short cross handle; the riders are two identical plain featureless figures in flat cream silhouette with smooth round bald heads, no faces, no hair, plain overalls and boots, and no inner drawing, facing each other with their boots on the deck and both hands on their handle.
+
+Paper `very dark forest green`; inks `coral pink` and `pale cream`; bare fifth `top`. Behind:
+
+> a big full moon as halftone dots, a tall stone viaduct with arches in thin line, a windmill and a castle on far hills in hatched lines, a plume of steam from a distant train, flowers beside the rails
+
 ### `vf2.webp` (Virtua Fighter 2), 3 tries
 
 Idea: The ring as a diamond, two fighters and one long shadow.
@@ -523,6 +809,54 @@ Subject:
 Paper `very dark teal`; inks `bright orange` and `pale cream`; bare fifth `bottom`. Behind:
 
 > a floating platform of concrete slabs on water with ripples in halftone, ramps and pylons in thin line, heaped clouds, and panel lines on the robot's armour
+
+### `vf3a.webp` (Virtua Fighter 3), 2 tries
+
+Idea: A spiral of scuffed footprints in wet sand, the surf curling round it.
+
+Subject:
+
+> Two sets of bare footprints scuffed and circling in wet sand as one bold spiral, the edge of the surf curling round it in a single great turquoise curve that sweeps across the poster from edge to edge, the largest shape in the picture; in the middle of the spiral one small fighter leaps, knee raised, as a flat cream silhouette of a plain mannequin with a smooth blank round head, no hair and no face, in plain loose clothes.
+
+Paper `deep indigo blue`; inks `bright turquoise` and `pale cream`; bare fifth `top`. Behind:
+
+> a log raft floating in the bay in thin line, palm trees on a far spit in hatched lines, gulls as small marks, tall clouds as halftone dots
+
+### `fvipers2.webp` (Fighting Vipers 2), 1 try
+
+Idea: A row of spiked rooftop railings against one huge red sun, a fighter leaping over.
+
+Subject:
+
+> One huge setting sun as a single great red disc filling most of the poster, the largest shape in the picture, cut across low by a row of tall spiked iron railings in cream; above the railings one small fighter in chunky plate armour leaps over in flat cream silhouette, a knee raised.
+
+Paper `near-black brown`; inks `blood red` and `pale cream`; bare fifth `bottom`. Behind:
+
+> rooftops and chimneys in thin line, flames from windows in hatched lines, smoke as halftone dots, a water tower on a roof
+
+### `spikeout.webp` (SpikeOut), 2 tries
+
+Idea: A fire escape's zigzag down a wall, a brawl on every landing.
+
+Subject:
+
+> An iron fire escape zigzagging down the whole side of a tall brick building as one bold electric-blue zigzag of stairs and landings from the top of the picture to the bottom, the largest shape in the picture; on its landings small brawlers in flat cream silhouette with smooth round bald heads, no hair and no faces, one throwing a punch, one kicking, one tumbling over the rail into the air.
+
+Paper `near-black charcoal`; inks `electric blue` and `pale cream`; bare fifth `bottom`. Behind:
+
+> the brick wall in hatched lines with dark windows, a plain low railway viaduct on straight steel posts behind in thin line, with no towers and no cables, rooftop water tanks and chimneys, a chain-link fence and bins at the foot of the wall, low clouds as halftone dots
+
+### `von2.webp` (Cyber Troopers Virtual-On Oratorio Tangram), 1 try
+
+Idea: A machine leaping up out of a great hexagonal launch hatch.
+
+Subject:
+
+> A great hexagonal launch hatch seen from below, its thick toothed rim as one bold bright violet hexagon ring filling the width of the poster, the largest shape in the picture, and through its opening a fighting machine leaping upward and away as a flat cream silhouette with little inner detail: a drum-shaped head with no horns or crests, broad slab shoulders, a narrow waist, bell-shaped lower legs, two cones of thrust under its feet; an original design that does not resemble any robot from an existing game, show, film or toy.
+
+Paper `very dark indigo`; inks `bright orchid violet` and `pale cream`; bare fifth `bottom`. Behind:
+
+> the shaft's walls below the hatch in hatched lines with ladders and pipes in thin line, gantry arms swung open, steam as halftone dots, a few stars beyond the opening
 
 ### `hotd.webp` (The House of the Dead), 2 tries
 
@@ -644,6 +978,54 @@ Paper `deep warm teal`; inks `toy orange` and `pale cream`; bare fifth `bottom`.
 
 > floorboards in perspective in thin line, a ball and a toy train, and window light falling in halftone bars
 
+### `lostwsga.webp` (The Lost World), 2 tries
+
+Idea: A hangar's great corrugated door buckled outward by something inside, torn half off its rail.
+
+Subject:
+
+> A great corrugated metal hangar door as one bold rust-orange shape filling the middle of the poster from side to side, the largest shape in the picture, bulging outward in one huge dent as if struck from inside, torn half off its top rail and hanging askew, a dark gap at its corner; in the foreground a small figure in flat cream silhouette with a rifle stands braced before it, a plain mannequin with no face, clothed in plain overalls.
+
+Paper `very dark olive green`; inks `rust orange` and `pale cream`; bare fifth `bottom`. Behind:
+
+> the hangar's low roof line and rivets in thin line, stacked wooden crates beside the door in hatched lines, a steel lattice watchtower and jungle treetops above the roof in thin line, rain as fine slanted halftone dots
+
+### `oceanhun.webp` (The Ocean Hunter), 1 try
+
+Idea: An anchor chain plunging into the deep, a huge eye glinting below.
+
+Subject:
+
+> A ship's anchor chain as one bold teal diagonal plunging from the top corner down into the deep, the largest shape in the picture, a heavy anchor at its end, and below it in the dark one huge round creature's eye glinting in cream.
+
+Paper `very dark teal blue`; inks `sea teal` and `pale cream`; bare fifth `bottom`. Behind:
+
+> a sunken ship's ribs in thin line, coral and sea fans in hatched lines, rising bubbles as halftone dots, a shark's silhouette far off
+
+### `swtrilgy.webp` (Star Wars Trilogy), 1 try
+
+Idea: A vast planet's rim as one great orange arc, a flight of dart fighters crossing above it.
+
+Subject:
+
+> The curved rim of a vast planet as one great orange arc rising from the bottom edge and spanning the poster from side to side, the largest shape in the picture; above it a flight of five small dart-shaped fighters crosses diagonally in flat cream silhouette, each a slim forked dart with two swept fins, invented shapes not resembling any craft from an existing film, show or game.
+
+Paper `near-black blue`; inks `burnt orange` and `pale cream`; bare fifth `top`. Behind:
+
+> a starfield as fine halftone dots, a small pale moon in hatched lines, thin red bolt streaks in line, the planet's cloud bands in halftone
+
+### `lamachin.webp` (L.A. Machineguns), 1 try
+
+Idea: Spent cartridge cases pouring down over a night city.
+
+Subject:
+
+> A stream of spent cartridge cases tumbling down out of the sky across the poster from the top right corner to the lower left, growing from tiny at the top to one enormous case in front, as bold brass-yellow cylinders with plain smooth sides and plain ends, the largest shapes in the picture; far below, a small hovering gun platform with a standing gunner as a flat cream silhouette with little inner detail, not resembling any real aircraft.
+
+Paper `deep midnight blue`; inks `brass yellow` and `pale cream`; bare fifth `bottom`. Behind:
+
+> a city seen from above at night as blocks of halftone dots for lit windows with no signs, a boulevard running to the horizon in thin line, rows of tall palms in hatched lines, a few stars, a band of cloud
+
 ### `topskatr.webp` (Top Skater), 1 try
 
 Idea: A skateboard from underneath, filling the sky.
@@ -703,6 +1085,42 @@ Subject:
 Paper `deep night blue`; inks `pale cream` and `signal red`; bare fifth `bottom`. Behind:
 
 > floodlight towers with halftone glare, the stands as bands of dots, the infield's base paths in thin line, and a motion streak behind the ball
+
+### `vs2.webp` (Virtua Striker 2), 1 try
+
+Idea: A corner flag bent in the wind, the ball curling from it in a dotted arc.
+
+Subject:
+
+> A corner flag on its tall thin pole bent over in the wind as one bold yellow diagonal, its plain flag snapping, the largest shape in the picture; from its foot the ball curls away across the poster as a cream disc trailing a dotted arc toward a small goal.
+
+Paper `very dark green`; inks `sunny yellow` and `pale cream`; bare fifth `top`. Behind:
+
+> the corner arc and touchlines in thin line, the stripes of the pitch in hatched lines, a grandstand far off as halftone dots, a few players far off as small silhouettes
+
+### `bass.webp` (Sega Bass Fishing), 1 try
+
+Idea: A rod bent into one great arc, the line plunging into rings on the water.
+
+Subject:
+
+> A fishing rod bent into one great green arc from the bottom corner across the poster, the largest shape in the picture, its line running taut down into a set of rings spreading on the water where a fish's tail breaks the surface in cream.
+
+Paper `very dark teal`; inks `lily-pad green` and `pale cream`; bare fifth `top`. Behind:
+
+> a log cabin on stilts and a jetty in thin line, a far tree line in hatched lines, reeds at the water's edge, reflections as halftone dots
+
+### `skichamp.webp` (Ski Champ), 1 try
+
+Idea: A chairlift cable across the sky with one chair, peaks behind.
+
+Subject:
+
+> A chairlift's cable as one bold pink line sagging across the poster from edge to edge between two tall pylons, the largest shape in the picture, a single chair hanging from it with a small skier in flat cream silhouette, skis dangling.
+
+Paper `deep blue-black`; inks `hot pink` and `pale cream`; bare fifth `bottom`. Behind:
+
+> craggy peaks streaked with snow in hatched lines, a valley of pines in halftone, small chalets in thin line, ski tracks curving down a slope
 
 ## Ink bezels
 

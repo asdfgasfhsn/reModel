@@ -13,7 +13,8 @@ mod copro_jit;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod dirpack;
 pub mod drive;
-pub mod eeprom;
+/// The 93C46 serial EEPROM (its own crate: Model 3 has one too).
+pub use ::eeprom;
 pub mod enhance;
 pub mod geo;
 pub mod geo_native;
@@ -683,17 +684,6 @@ fn too_new(what: &str, made_by: Option<&str>, format: u32, reads: u32) -> String
     format!("this {what} was made by {by} with format {format}; this build reads format {reads} (and older): update reModel")
 }
 
-/// The refusal of a save state from another set or version than the machine's.
-fn another_version(saved: &str, this: &str) -> String {
-    let same_title = romset::variants::title_of(saved) == romset::variants::title_of(this);
-    format!(
-        "this save state is from {}: it is for {}, this is {}; states only load into the version they were saved in",
-        if same_title { "another version of the game" } else { "another game" },
-        romset::variants::display_name(saved),
-        romset::variants::display_name(this)
-    )
-}
-
 /// A save file: the machine's state and, if given, the sound boards' (see
 /// [`audio::Live`]), compressed (about 1 MB for topskatr).
 pub fn save_session(machine: &mut Machine, live: Option<&audio::Live>) -> Vec<u8> {
@@ -796,7 +786,7 @@ pub fn load_session_parts(machine: &mut Machine, data: &[u8]) -> Result<Vec<u8>,
             .ok_or("save file damaged: no `game` line")?;
         let saved = String::from_utf8_lossy(line.0);
         if saved != machine.game_id {
-            return Err(another_version(&saved, machine.game_id));
+            return Err(romset::catalogue::another_version(&saved, machine.game_id));
         }
         line.1
     } else {
@@ -1065,14 +1055,6 @@ mod tests {
             }) + 1..],
         );
         load_session(&mut other, None, &old).unwrap();
-    }
-
-    #[test]
-    fn another_variants_state_is_refused_by_name() {
-        let m = another_version("topskatrj", "topskatru");
-        assert!(m.contains("another version of the game") && m.contains("Top Skater (Japan)"), "{m}");
-        assert!(m.contains("Top Skater (USA)"), "{m}");
-        assert!(another_version("topskatr", "vcop").contains("another game"));
     }
 
     /// A divide by zero in each set whose fault table was looked at, given

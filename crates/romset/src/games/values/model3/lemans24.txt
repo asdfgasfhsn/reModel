@@ -1,0 +1,7 @@
+# Le Mans 24 (Model 3) named values: NAME|ADDR:b|w|l[:signed|:float]|note
+# Big-endian, as the PowerPC reads them (docs/cheats-model3.md). Frames are
+# counted from power-on with the play-through script (tools/m3-playthrough.sh),
+# the cabinet kept set to NO LINK.
+time-left|0x17fd70:l:float|The race's time left in seconds: 120.0 at the start, 101.05 at frame 7000 (the HUD's 101), 67.7 at 9000. Found with `make m3-ram-search`; the poke table's hold-clock holds it.
+position|0x17fe60:l|The race position, 1 for first: 0x14 (20th of 40) from the start of the script's race, 0x15 from frame 11,800.
+hud-position|0x1799d4:w|The position the HUD shows: 0xffff before the race, then as `position`, moved with it as a car passes.

@@ -93,10 +93,6 @@ struct Second {
     power_on: Vec<u8>,
 }
 
-fn gain(db: f32) -> f32 {
-    10f32.powf(db / 20.0)
-}
-
 impl Live {
     /// The boards `roms` has: none, the sound board, or the sound board and
     /// a music board (DSB2 or DSB1) or a second sound board (the deluxe
@@ -132,14 +128,14 @@ impl Live {
             Second { board, power_on }
         });
         let volume_db = roms.game.volume_db;
-        let gains = (gain(DEFAULT_MIX.0 + volume_db), gain(DEFAULT_MIX.1 + volume_db));
+        let gains = sound::mix_gains(DEFAULT_MIX.0, DEFAULT_MIX.1, volume_db);
         Live { sound, music, second, samples: 0, a: Vec::new(), b: Vec::new(), c: Vec::new(), gains, volume_db }
     }
 
     /// Set the mix: sound board and music board gains in dB (the game's
     /// own level is added to both).
     pub fn set_mix(&mut self, sound_db: f32, music_db: f32) {
-        self.gains = (gain(sound_db + self.volume_db), gain(music_db + self.volume_db));
+        self.gains = sound::mix_gains(sound_db, music_db, self.volume_db);
     }
 
     /// Replace music tracks with the files of a custom soundtrack.
@@ -213,7 +209,7 @@ impl Live {
             None => self.c.resize(n * 2, 0),
         }
         let (ga, gb) = self.gains;
-        let gc = ga * gain(SECOND_BOARD_DB);
+        let gc = ga * sound::gain(SECOND_BOARD_DB);
         out.extend(self.a.iter().zip(&self.b).zip(&self.c).map(|((&x, &y), &z)| {
             (x as f32 * ga + y as f32 * gb + z as f32 * gc).round().clamp(-32768.0, 32767.0) as i16
         }));

@@ -399,6 +399,38 @@ where the menu, settings, `saves.rs` and window handlers already act
    sway output mode; on a real display only the current rate, other cells
    skipped with a note).
 
+## Model 3 sets
+
+Built 2027-01-02. `make record GAME=srally2`, `make replay`, `make
+replay-check` and `make replay-live` take a Model 3 set as they take a Model 2
+game; its recordings are in `out/model3/SET/recordings/`. The recorder
+(`rec.rs`, its `Subject`) and the live replay (`live.rs`) are the same code;
+`crates/play/src/m3/taped.rs` has the board's part, and
+`crates/cli/src/m3_replay.rs` the headless replay. What differs:
+
+- The first line says version 4 and the header has `board model3`.
+- An `i` line has 13 bytes: the four bytes of switches (the cabinet's, the
+  board's, the two players'), the DIP switches, and the eight dials. A gun's
+  aim is two dials, so the gun games are recorded too.
+- It always starts from a state, one made at power-on too (`start state
+  NAME.start.save frame 0 ...`): the state holds the EEPROM, the backup memory
+  and the clock, so there is no `eeprom` line and the cabinet's own settings
+  are always the recording's. A replay writes nothing of the cabinet's.
+- The states kept have the sound boards in them, so a replay in the player
+  sounds as the game did.
+- Start the game over is an `l` line: the new machine's state at frame 0.
+- Only cheats are in the `e` lines. The menu's, settings' and window's events
+  are not recorded, so `--events` is refused.
+- Not with run-ahead or in link play (refused), as on Model 2.
+
+The board reads nothing of the computer's own clock (*from the code*), which is
+what lets a replay be exact. `make m3-replay-test` records three scripted games
+in the hidden player (a race; a gun game with a save, a load and a restart; a
+race with a cheat on) and replays each headless and in the player to the same
+hashes, and checks that a recording with one input changed is caught.
+*Confirmed (by running it, 2027-01-02).* No recording of a game played by hand
+has been replayed yet.
+
 ## Matrix output (design, not built)
 
 A table to stdout, `out/GAME/recordings/NAME.matrix.tsv` (a row a cell) and

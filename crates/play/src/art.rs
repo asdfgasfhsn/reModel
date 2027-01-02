@@ -47,15 +47,16 @@ pub fn crop_2_3(p: Picture) -> egui::ColorImage {
 }
 
 /// `game`'s built-in poster without the placeholder: its own, else its
-/// parent set's.
-pub fn own_poster(game: &romset::Game) -> Option<&'static [u8]> {
+/// parent set's (either board's: a Model 3 version wears its title's,
+/// `vf3c` `vf3a`'s).
+pub fn own_poster(game: &romset::catalogue::Entry) -> Option<&'static [u8]> {
     std::iter::once(game.id).chain(game.parent).find_map(|s| POSTERS.iter().find(|p| p.0 == s)).map(|p| p.1)
 }
 
 /// `game`'s poster in `look`, and the look it is from (whose titles it
 /// takes): the look's own, else the default's. No placeholder.
-pub fn poster_in(look: Look, game: &romset::Game) -> Option<(&'static [u8], Look)> {
-    let sets = [Some(game.id), game.parent, Some(romset::variants::title_of(game.id))];
+pub fn poster_in(look: Look, game: &romset::catalogue::Entry) -> Option<(&'static [u8], Look)> {
+    let sets = [Some(game.id), game.parent, Some(romset::catalogue::title_of(game.id))];
     let ink = || sets.into_iter().flatten().find_map(|s| INK_POSTERS.iter().find(|p| p.0 == s));
     match look {
         Look::ThreeInks => ink().map(|p| (p.1, Look::ThreeInks)),
@@ -125,16 +126,18 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let px: Vec<u8> = (0..300 * 200).flat_map(|_| [90u8, 90, 90, 255]).collect();
         std::fs::write(dir.join("daytona.png"), png::encode_rgba(300, 200, &px)).unwrap();
-        let theirs = |g| crate::own_cover::load(g, &dir).filter(|c| c.1 == crate::own_cover::Letter::None);
-        let g = romset::games::find("daytona").unwrap();
-        let (img, _) = theirs(g).expect("found");
+        let theirs = |g: &romset::catalogue::Entry| {
+            crate::own_cover::load(g, &dir).filter(|c| c.1 == crate::own_cover::Letter::None)
+        };
+        let g = romset::catalogue::find("daytona").unwrap();
+        let (img, _) = theirs(&g).expect("found");
         assert!((img.size[0] * 3).abs_diff(img.size[1] * 2) <= 3, "{:?}", img.size);
-        assert!(theirs(romset::games::find("srallyc").unwrap()).is_none());
+        assert!(theirs(&romset::catalogue::find("srallyc").unwrap()).is_none());
         // A version of a title takes the title's cover.
         let v = romset::variants::all().first().expect("a variant");
         std::fs::copy(dir.join("daytona.png"), dir.join(format!("{}.png", v.parent))).unwrap();
         let c = romset::variants::resolve(v).expect("resolves");
-        assert!(theirs(c).is_some(), "{} uses its parent's", c.id);
+        assert!(theirs(&romset::catalogue::Entry::model2(c)).is_some(), "{} uses its parent's", c.id);
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -146,9 +149,15 @@ mod tests {
             assert_eq!(img.size[0] * 3, img.size[1] * 2, "{set}: 2:3");
         }
         // Every game has one, a clone its parent's.
-        for g in romset::games::ALL {
+        for g in romset::games::ALL.iter().map(|g| romset::catalogue::Entry::model2(g)) {
             let set = g.parent.unwrap_or(g.id);
-            assert!(super::own_poster(g).is_some(), "{}: {set}", g.id);
+            assert!(super::own_poster(&g).is_some(), "{}: {set}", g.id);
+        }
+        // Every Model 3 title wears its own in both looks, versions their title's (assets/posters/README.md).
+        for e in romset::games::model3::SETS {
+            let ink = super::poster_in(crate::look::Look::ThreeInks, e);
+            assert!(ink.is_some_and(|p| p.1 == crate::look::Look::ThreeInks), "{}: no Three inks poster", e.id);
+            assert!(super::own_poster(e).is_some(), "{}: none of its own", e.id);
         }
     }
 }

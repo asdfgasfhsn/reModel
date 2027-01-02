@@ -1,0 +1,20 @@
+# Sega Rally 2 (Model 3, `srally2x`, its own program on the same board) bezel signals
+# (docs/games/srally2.md, "Bezel signals"), in the format of crates/romset/src/games/signals.rs.
+# Wired: `games::m3_signals_text`, read through the Model 3 board's signal port (`model3::signals`).
+# BYTE ORDER: big-endian. Every ADDR is as the PowerPC sees it and every word (the floats too) is read
+# most significant byte first; the port says so
+# (`SignalPort::big_endian`) and the reader turns each word.
+# LAMPS: REG is the offset of Model 3's one lamps port from the control latch (0xF004_0014, a byte),
+# not a Model 2 output register; MASK its bit. It fits the Model 2 limits (REG below 64, MASK a byte).
+# None of `srally2`'s words hold anything here (all 0 through the stage). Found 2026-12-28 with
+# `make m3-ram-search` and `m3-ram-show` (pictures with `--shots`), frames from power-on with the
+# play-through keys (tools/m3-playthrough.sh srally2x, the same as `srally2`'s).
+gate|0x240dac:l|gt 0|The stage clock, derived, not a flag the game keeps: 0 before the stage (to 3990), counted up to 0xBB8 (3000) over frames 4000 to 4050 as the HUD's clock rolls up, then falling by 1 a frame from the start, 0 again at time up (7500 on). Evidence (2026-12-28): a 20000-frame run from power-on with no input, read every 100 frames, read it, the speed and the place all 0 at all 200 samples
+game.speed|0x243150:l:float|56|The car's speed in metres a second, an IEEE single: km/h = v * 3.6. Confirmed against the HUD: 83 and 49 km/h at frames 4500 and 5500 read 23.12 and 13.71 (the only longs between 81.5 and 84.5, then 47.5 and 50.5 km/h; a copy at 0x1c5cf4). MAX 56 as `srally2`'s
+game.rpm|0x243110:l:float|0 9000|The rev counter's needle as an IEEE single in revs a minute (the dial is x100, 0 to 80), 0x40 before the speed as in `srally2`'s slot. Confirmed against the needle: about 5200 and 3000 at frames 4500 and 5500 read 5161 and 3026; 0x243108 beside it reads 8500 through the stage, as `srally2`'s 0x22f360 does
+game.time_left|0x240dac:l|0 3000|The stage clock in frames, 0xBB8 (3000, 50 s) at the start of the first stage. Confirmed against the HUD: 0xA72 (44.6 s) at 4500 with the HUD at 44, 0x68A (27.9 s) at 5500 with 27 (the only long to fall by 500 and 500 over 4500, 5000, 5500). It counts up from 0 over the 50 frames before the start (the clock's roll-up), so it reads rising then
+game.position|0x240e38:l|field 16 from0|The place counted from 0 (0 first), in a field of 16. Confirmed by holding it: 0 from frame 4300 and the HUD says 1st/16 at 5000 (three of the eight other longs that read 15 through the stage, held the same way, left it at 16th/16); unheld it read 15 (16th/16) all through the blind stage. UNCONFIRMED: the places between, and the field on other stages
+lamp.start|0x14|0x04|Lamps port bit 2. Confirmed by the OUTPUT TEST (test menu, five services from EXIT, test), whose cursor moves between START and VIEW CHANGE every 60 frames and lights that lamp: 0x24 with START marked (frame 760), 0x28 with VIEW CHANGE (700), as `srally2`'s
+lamp.view1|0x14|0x08|Bit 3, the VIEW CHANGE lamp. Confirmed by the OUTPUT TEST (above); lit through most of the race (0x78 from 4000), off for moments (0x70)
+# Bits 4 to 6 change in the race (0x70, 0x78), bit 7 is not seen in the race here (`srally2`'s is):
+# the moving cabinet's, not lamps; left out, as `srally2`'s. Not found: the gear (AT 1 throughout), the lap.

@@ -146,7 +146,9 @@ pub(super) fn show(
     };
     cx.foot = body_bottom;
     if let Some(panel) = panel {
-        let r = Rect::from_x_y_ranges(panel.x_range(), y..=low);
+        // (Beside the title and the tabs, which are the list's: started under
+        // them the device's picture left no room for what stands below it.)
+        let r = Rect::from_x_y_ranges(panel.x_range(), sheet.top() + 16.0 * s..=low);
         ui.scope_builder(UiBuilder::new().max_rect(r), |ui| {
             ui.set_clip_rect(r);
             detail::panel(cx, ui, page, row, r);

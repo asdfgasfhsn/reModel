@@ -105,6 +105,9 @@ pub fn run(o: &crate::Opts) -> ExitCode {
         Ok(r) => r,
         Err(e) => return fail(e),
     };
+    if rec.is_model3() {
+        return crate::m3_replay::run(&rec, path, &o.rom_dir, crate::JIT.get().is_some());
+    }
     let game = match romset::games::find(&rec.game) {
         Ok(g) => g,
         Err(e) => return fail(format!("{file}: {e}")),

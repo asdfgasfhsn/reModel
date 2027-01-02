@@ -1,7 +1,7 @@
 # The ROM sets in `rom/`
 
-What's in `rom/`, which board each game runs on, and which game to support
-after `topskatr`. Nothing here quotes ROM contents; set names, chip names,
+What's in `rom/`, which board each game runs on (Model 2 and Model 3), and
+which game to support after `topskatr`. Nothing here quotes ROM contents; set names, chip names,
 sizes and CRCs are metadata.
 
 The clones listed in the sets tables below (revisions, regions, other boards,
@@ -250,6 +250,76 @@ Clones on another board than their parent: 2A `doaa`, `pltkidsa`,
 `zeroguna`, `zerogunaj`; 2B `overrevb`, `dynmcopb`, `dyndek2b`; 2C
 `dynmcopc`. So `doa.zip`, `dynamcop.zip`, `overrev.zip`, `pltkids.zip` and
 `zerogun.zip` each hold two or three boards' sets.
+
+### Model 3
+
+Model 3 sets go in the same ROM folder as the Model 2 sets, or in a
+`model3/` folder inside it (`rom/model3/vf3a.zip`); `SET.zip` and
+`SET.7z` both work. Each set's chips are listed by name, size and CRC-32
+in `crates/romset/src/games/model3_files.rs` (made by `make m3-manifest`
+from the zips; no SHA-1 yet), and a set is checked against its list
+before it starts, with a message that names what is missing ("add
+vf3a.zip"). Details: [hw/model3.md](hw/model3.md), "The sets and their
+chips".
+
+**Merged, split and non-merged zips.** A chip is found by its size and
+CRC, not its name: first in the zip of the set its list names, then in
+the set's own zip and the zips of the sets it borrows from, then in the
+zips of the other sets of its title. So a split set (a version's own
+chips in its zip, the rest in its parent's), a merged one (the parent's
+zip holding its versions' chips; the version needs no zip of its own)
+and a non-merged one (every chip in the version's zip) all open, and a
+zip named for another version of the same game works as it is (a
+`vf3.zip` that holds `vf3d`'s program). A chip of the right size with
+another CRC is used with a warning; a missing chip, or one of another
+size, is an error.
+
+**Known bad dumps.** Two kinds are named in
+`crates/romset/src/games/model3.rs`:
+
+- `OTHER_DUMPS`: `magtruck`'s `epr-21433.18` with CRC `60aa9d76` is a bad
+  dump (58 bytes off by one bit, two of them in code; its HOW TO PLAY
+  demonstration draws black), and its `epr-21434.20` with CRC `e028d7ca`
+  is one bit from the listed dump. The list names the good dumps,
+  `b3b124fa` and `18f8626a`; a zip with the older ones opens with a
+  warning for each and still plays ([games/magtruck.md](games/magtruck.md),
+  "The two dumps of its program").
+- `SUSPECT`: `vs298`'s `epr-20917.17` is thought a bad dump (one byte
+  stops the game 1,567 frames in), so `vs298` is experimental
+  ([games/vs2.md](games/vs2.md)).
+
+**The sets.** 59 sets of 19 titles. A version marked "borrows" takes
+the chips it lacks from the set named (its zip, or the parent's zip if
+that is merged); the others are full sets of their own. The board is
+the first Model 3 board or the later one, from each game's page.
+"Ready" titles are listed by the launcher by default; the rest only
+with System settings' "Show experimental games" on.
+
+| Title | Parent | Versions | Board | Ready |
+|---|---|---|---|---|
+| Virtua Fighter 3 | `vf3a` | `vf3`, `vf3tb`; `vf3c`, `vf3d` (borrow `vf3a`) | first | yes |
+| Scud Race | `scud` | `scuda`, `scudj`; `scudplus`, `scudplusa` (borrow `scud`) | first | yes |
+| Sega Rally 2 | `srally2` | `srally2x`; `srally2p`, `srally2pa` (borrow `srally2`; experimental) | later | yes |
+| The Lost World | `lostwsga` | `lostwsgo` (borrows `lostwsga`) | first | yes |
+| Virtua Striker 2 | `vs2` | `vs215`, `vs29815`, `vs299a`, `vs299b`, `vs2v991`, `vs298` (experimental); `vs215o` (borrows `vs215`); `vs299`, `vs29915` (borrow `vs2v991`) | both | yes |
+| Harley-Davidson & L.A. Riders | `harley` | `harleya`, `harleyb` (borrow `harley`) | later | yes |
+| Fighting Vipers 2 | `fvipers2` | `fvipers2o` (borrows `fvipers2`) | later | yes |
+| Daytona USA 2 | `daytona2` | `dayto2pe` (Power Edition) | later | yes |
+| Le Mans 24 | `lemans24` | none | first | yes |
+| Emergency Call Ambulance | `eca` | `ecau`, `ecaj`, `ecap` (borrow `eca`) | later | yes |
+| Star Wars Trilogy | `swtrilgy` | `swtrilgya`, `swtrilgyp` | later | yes |
+| The Ocean Hunter | `oceanhun` | `oceanhuna` (borrows `oceanhun`) | later | yes |
+| Ski Champ | `skichamp` | none | later | yes |
+| Sega Bass Fishing | `bass` | `getbass`, `bassdx` (borrow `bass`) | first | yes |
+| Dirt Devils | `dirtdvls` | `dirtdvlsa`; `dirtdvlsg`, `dirtdvlsj` (borrow `dirtdvls`) | later | experimental |
+| L.A. Machineguns | `lamachin` | none | later | experimental |
+| SpikeOut | `spikeout` | `spikeofe` (Final Edition) | later | experimental |
+| Cyber Troopers Virtual-On Oratorio Tangram | `von2` | `von2a`, `von2o`, `von254g` (borrow `von2`) | later | experimental |
+| Magical Truck Adventure | `magtruck` | none | later | experimental |
+
+Chips some zips carry that no set's list holds (drive and lamp boards'
+Z80 programs, a link board's) are passed over: the board models do not
+read them.
 
 ## Second game
 

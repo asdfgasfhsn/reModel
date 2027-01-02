@@ -1,5 +1,6 @@
 #!/bin/sh
-# make replay-check: replay every recording (out/GAME/recordings/*.rmrec, or
+# make replay-check: replay every recording (out/GAME/recordings/*.rmrec and
+# out/model3/SET/recordings/*.rmrec, or
 # the files named as arguments) exactly and fail if any diverges. Recordings
 # are a person's own play and never committed, so with none it skips with a
 # note and succeeds. Needs REMODEL (the CLI), ROM and CAP (tools/capped) from
@@ -8,7 +9,7 @@ set -u
 n=0
 bad=0
 if [ $# -eq 0 ]; then
-	set -- out/*/recordings/*.rmrec
+	set -- out/*/recordings/*.rmrec out/model3/*/recordings/*.rmrec
 fi
 for f in "$@"; do
 	[ -f "$f" ] || continue

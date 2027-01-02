@@ -267,10 +267,13 @@ fn operator_default(b: &crate::controls::ButtonInput) -> Option<(&'static [&'sta
     }
 }
 
-/// The kind of cabinet of the game whose controls these are.
+/// The kind of cabinet of the game whose controls these are, either
+/// board's: a Model 3 title's manifest is held to its kind as a Model 2
+/// game's (`cabinet_tests`), so one profile is under both boards' games.
 fn kind_of(c: &'static Controls) -> Option<crate::Cabinet> {
     let variants = crate::variants::all().iter().filter_map(|v| crate::games::find(v.id).ok());
-    crate::games::ALL.iter().copied().chain(variants).find(|g| std::ptr::eq(&g.controls, c)).map(|g| g.cabinet)
+    let model2 = crate::games::ALL.iter().copied().chain(variants).find(|g| std::ptr::eq(&g.controls, c));
+    model2.map(|g| g.cabinet).or_else(|| crate::games::model3_controls::kind_of(c))
 }
 
 /// After the name of a second player's input, where nothing else says whose.
@@ -370,12 +373,12 @@ impl Bindings {
             if let Some(tokens) = joy::parse_list(value) {
                 if os != here {
                     b.foreign.keep(&os, line);
-                } else if let (Some(slot), Some(tokens)) = (b.slot_named(name.trim()), tokens) {
+                } else if let (Some(slot), Some(tokens)) = (b.slot_read(name.trim()), tokens) {
                     b.set_joy(slot, Some(tokens));
                 }
                 continue;
             }
-            let Some(slot) = b.slot_named(name.trim()) else { continue };
+            let Some(slot) = b.slot_read(name.trim()) else { continue };
             if let Some(v) = b.parse_value(slot, value.trim(), reserved) {
                 if Some(slot) == b.view_slot() {
                     b.own_view.extend_from_slice(v.inputs());
@@ -653,6 +656,18 @@ impl Bindings {
     /// The slot called `name` ([`Bindings::slot_name`]), if this game has it.
     pub fn slot_named(&self, name: &str) -> Option<Slot> {
         self.slots.iter().map(|s| s.0).find(|&s| self.slot_name(s) == name)
+    }
+
+    /// The slot a stored line called `name` sets: [`Self::slot_named`]'s,
+    /// or for the bare name of an analog that goes one way (a pedal) its
+    /// pressed end. A Model 3 driving game's pedals were buttons before
+    /// they were analogs (0.30), and a player's lines for them still bind
+    /// what presses them in.
+    fn slot_read(&self, name: &str) -> Option<Slot> {
+        self.slot_named(name).or_else(|| {
+            let i = self.controls.analogs.iter().position(|a| a.name == name)?;
+            (self.controls.axis_use(i) == crate::controls::AxisUse::OneWay).then_some(Slot::Pos(i))
+        })
     }
 
     /// What players see the button or analog of a slot called: a second

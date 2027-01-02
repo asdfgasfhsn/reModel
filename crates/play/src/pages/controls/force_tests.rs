@@ -756,6 +756,8 @@ fn a_preview_is_turned_on_by_itself() {
     d.rig.j.set_wheel(key, ready).unwrap();
     d.run(20);
     d.open_force();
+    d.act(Event::Activate("wheel-previews".into()));
+    assert_eq!(crate::kit::limits::problems(&[d.screen()], &[]), Vec::<String>::new());
     for (i, g) in games::PREVIEWS.iter().enumerate() {
         assert!(!saved(&d).previews.has(g.id), "{}", g.id);
         d.act(Event::Set(format!("wheel-preview-{}", g.id), Value::Index(1)));
@@ -764,8 +766,10 @@ fn a_preview_is_turned_on_by_itself() {
     }
     d.act(Event::Set("wheel-preview-daytona".into(), Value::Index(0)));
     d.run(20);
-    assert_eq!(saved(&d).previews.text(), "stcc srallyc sgt24h overrev");
-    for (title, there) in [("Daytona USA", true), ("Top Skater", false)] {
+    assert_eq!(saved(&d).previews.text(), "stcc srallyc sgt24h overrev scud daytona2 lemans24 srally2 dirtdvls eca");
+    assert_eq!(d.act(Event::Back), [Outcome::Focus("wheel-previews".into())], "back on the wheel's page");
+    let model3 = [("Scud Race", true), ("Sega Rally 2", true), ("Harley-Davidson & L.A. Riders", false)];
+    for (title, there) in [("Daytona USA", true), ("Top Skater", false)].into_iter().chain(model3) {
         d.game = Some(title);
         assert_eq!(super::force::row(&d.view()).is_some(), there, "{title}");
     }

@@ -107,7 +107,7 @@ pub enum RoleKind {
 }
 
 /// How an analog input moves.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum AxisUse {
     /// Both ways from its middle, and it points a vehicle.
     Steering,
@@ -150,7 +150,8 @@ pub const fn role(name: &'static str, player: u8, kind: RoleKind) -> (&'static s
 pub struct Shifter {
     /// Button names of the gears, lowest first.
     pub gears: &'static [&'static str],
-    /// Button that puts the lever in neutral.
+    /// Button that puts the lever in neutral ("": none, a Model 3
+    /// manifest's lever, which only steps).
     pub neutral: &'static str,
     /// Buttons that step to the next gear up and down.
     pub up: &'static str,
@@ -335,10 +336,32 @@ pub struct KeyRamp {
     pub release: u8,
 }
 
+impl KeyRamp {
+    /// One frame of an input at `at` (-1 to 1) toward `target` (where the
+    /// keys hold it: -1, 0 or 1, or a stick's push bound as a key): out
+    /// from the centre at `attack` frames for the whole way, back to it
+    /// (and through it, toward the other side) at `release`. Both players
+    /// move their dials by it, Model 2's (`model2::input`) and Model 3's.
+    pub fn step(self, at: &mut f32, target: f32) -> f32 {
+        let out = target != 0.0 && (*at == 0.0 || (*at > 0.0) == (target > 0.0)) && target.abs() > at.abs();
+        let frames = if out { self.attack } else { self.release };
+        let step = 1.0 / frames.max(1) as f32;
+        *at += (target - *at).clamp(-step, step);
+        // Steps of 1/n add up to the ends only nearly: land on them.
+        for end in [-1.0, 0.0, 1.0] {
+            if (*at - end).abs() < 1e-4 {
+                *at = end;
+            }
+        }
+        *at
+    }
+}
+
 impl AnalogInput {
-    /// What players see it called: the name, capitalised.
+    /// What players see it called: the name, capitalised (a Model 3
+    /// racer's `accelerator`, as its remaps are kept, is Gas as Model 2's).
     pub fn label(&self) -> String {
-        capitalise(self.name)
+        capitalise(if self.name == "accelerator" { "gas" } else { self.name })
     }
 
     /// The channel value for an axis deflection (-1 to 1; 0 to 1 for a
@@ -743,15 +766,36 @@ impl Controls {
         self.analogs.iter().any(|a| a.channel == x || a.channel == y)
     }
 
+    /// Whether the guns are pairs of dials and not [`Self::guns`]: a Model 3
+    /// gun game (`games::model3_controls`).
+    pub fn aims_dials(&self) -> bool {
+        self.guns.is_empty() && self.analog("aimx").is_some()
+    }
+
+    /// Whether the game is aimed at the screen with a gun.
+    pub fn has_guns(&self) -> bool {
+        !self.guns.is_empty() || self.aims_dials()
+    }
+
     /// Whether a gamepad's sticks aim a crosshair: some gun is not itself a
     /// stick ([`Self::gun_has_stick`]).
     pub fn stick_aims_gun(&self) -> bool {
-        (0..self.guns.len()).any(|p| !self.gun_has_stick(p))
+        self.aims_dials() || (0..self.guns.len()).any(|p| !self.gun_has_stick(p))
+    }
+
+    /// Whether the game draws the crosshair of player `player`'s gun itself;
+    /// None in a game without guns. (Each Model 3 gun game draws its own, as
+    /// seen by running it: `lostwsga` a dot, `oceanhun` and `lamachin` a ring.)
+    pub fn own_sight(&self, player: usize) -> Option<bool> {
+        if self.aims_dials() {
+            return Some(true);
+        }
+        self.guns.get(player).or(self.guns.first()).map(|g| g.own_sight)
     }
 
     /// Whether the game draws every gun's crosshair itself.
     pub fn draws_own_sight(&self) -> bool {
-        !self.guns.is_empty() && self.guns.iter().all(|g| g.own_sight)
+        self.aims_dials() || !self.guns.is_empty() && self.guns.iter().all(|g| g.own_sight)
     }
 
     /// The gun called `name`, with its player index (0 for the first).

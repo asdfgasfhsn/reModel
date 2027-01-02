@@ -46,10 +46,106 @@ pub fn unpack(w: u16) -> i32 {
     }
 }
 
+/// A step of the program with its fields taken out (`Dsp::steps`).
+#[derive(Clone, Copy, Default)]
+struct Step {
+    tra: u32,
+    twa: u32,
+    ira: u32,
+    iwa: u8,
+    ysel: u8,
+    ewa: u8,
+    shift: u8,
+    cra: u8,
+    masa: u8,
+    twt: bool,
+    xsel: bool,
+    iwt: bool,
+    table: bool,
+    mwt: bool,
+    mrd: bool,
+    ewt: bool,
+    adrl: bool,
+    frcl: bool,
+    yrl: bool,
+    negb: bool,
+    zero: bool,
+    bsel: bool,
+    nofl: bool,
+    adreb: bool,
+    nxadr: bool,
+    /// What this step leaves in ACC is read: by the next step (its B, or
+    /// its shifter's output stored somewhere), or, for the last, kept
+    /// for the next sample. When not, the product is not made.
+    acc_live: bool,
+}
+
+impl Step {
+    /// Whether this step reads ACC, as B or through the shifter.
+    fn reads_acc(&self) -> bool {
+        (!self.zero && self.bsel) || self.twt || self.frcl || self.mwt || self.adrl || self.ewt
+    }
+
+    fn of(op: u64) -> Step {
+        let f = |hi: u32, n: u32| (op >> hi) as u32 & ((1 << n) - 1);
+        Step {
+            tra: f(56, 7),
+            twt: f(55, 1) != 0,
+            twa: f(48, 7),
+            xsel: f(47, 1) != 0,
+            ysel: f(45, 2) as u8,
+            ira: f(38, 6),
+            iwt: f(37, 1) != 0,
+            iwa: f(32, 5) as u8,
+            table: f(31, 1) != 0,
+            mwt: f(30, 1) != 0,
+            mrd: f(29, 1) != 0,
+            ewt: f(28, 1) != 0,
+            ewa: f(24, 4) as u8,
+            adrl: f(23, 1) != 0,
+            frcl: f(22, 1) != 0,
+            shift: f(20, 2) as u8,
+            yrl: f(19, 1) != 0,
+            negb: f(18, 1) != 0,
+            zero: f(17, 1) != 0,
+            bsel: f(16, 1) != 0,
+            cra: f(9, 6) as u8,
+            nofl: f(8, 1) != 0,
+            masa: f(2, 5) as u8,
+            adreb: f(1, 1) != 0,
+            nxadr: f(0, 1) != 0,
+            acc_live: true,
+        }
+    }
+}
+
+/// The program's steps taken apart, made again from `mpro` when it has
+/// changed: not state (it saves nothing, and a load marks it stale).
+#[derive(Clone)]
+struct Steps {
+    steps: [Step; 128],
+    stale: bool,
+}
+
+impl Default for Steps {
+    fn default() -> Steps {
+        Steps { steps: [Step::default(); 128], stale: true }
+    }
+}
+
+impl state::State for Steps {
+    fn save(&self, _: &mut state::Writer) {}
+    fn load(&mut self, _: &mut state::Reader) -> Result<(), state::Error> {
+        self.stale = true;
+        Ok(())
+    }
+}
+
 pub struct Dsp {
     pub coef: [u16; 64],
     pub madrs: [u16; 32],
-    pub mpro: [u64; 128],
+    mpro: [u64; 128],
+    steps: Steps,
     temp: [i32; 128],
     mems: [i32; 32],
     mixs: [i32; 16],
@@ -78,6 +174,7 @@ impl Dsp {
             coef: [0; 64],
             madrs: [0; 32],
             mpro: [0; 128],
+            steps: Steps::default(),
             temp: [0; 128],
             mems: [0; 32],
             mixs: [0; 16],
@@ -96,6 +193,11 @@ impl Dsp {
     /// True once a program has been loaded.
     pub fn enabled(&self) -> bool {
         self.len != 0
+    }
+
+    /// The program, a 64-bit word a step.
+    pub fn mpro(&self) -> &[u64; 128] {
+        &self.mpro
     }
 
     /// Steps up to and including the last non-zero instruction.
@@ -160,6 +262,7 @@ impl Dsp {
                 let sh = 48 - 16 * ((addr >> 1) & 3);
                 let w = merge((self.mpro[i] >> sh) as u16);
                 self.mpro[i] = self.mpro[i] & !(0xffff << sh) | (w as u64) << sh;
+                self.steps.stale = true;
                 self.len = self.mpro.iter().rposition(|&x| x != 0).map_or(0, |p| p + 1);
             }
             TEMP..MEMS => {
@@ -184,17 +287,47 @@ impl Dsp {
         self.efreg = [0; 16];
         let ring_mask = (0x2000u32 << rbl) - 1;
         let ram_words = (ram.len() / 2) as u32;
-        for step in 0..self.len {
-            let op = self.mpro[step];
-            let f = |hi: u32, n: u32| (op >> hi) as u32 & ((1 << n) - 1);
-            let (tra, twt, twa) = (f(56, 7), f(55, 1) != 0, f(48, 7));
-            let (xsel, ysel, ira) = (f(47, 1) != 0, f(45, 2), f(38, 6));
-            let (iwt, iwa) = (f(37, 1) != 0, f(32, 5) as usize);
-            let (table, mwt, mrd, ewt, ewa) = (f(31, 1) != 0, f(30, 1) != 0, f(29, 1) != 0, f(28, 1) != 0, f(24, 4));
-            let (adrl, frcl, shift, yrl) = (f(23, 1) != 0, f(22, 1) != 0, f(20, 2), f(19, 1) != 0);
-            let (negb, zero, bsel) = (f(18, 1) != 0, f(17, 1) != 0, f(16, 1) != 0);
-            let (cra, nofl, masa) = (f(9, 6) as usize, f(8, 1) != 0, f(2, 5) as usize);
-            let (adreb, nxadr) = (f(1, 1) != 0, f(0, 1) != 0);
+        if self.steps.stale {
+            for (step, &op) in self.steps.steps.iter_mut().zip(&self.mpro) {
+                *step = Step::of(op);
+            }
+            for k in 0..self.len.saturating_sub(1) {
+                self.steps.steps[k].acc_live = self.steps.steps[k + 1].reads_acc();
+            }
+            self.steps.stale = false;
+        }
+        // The ring's words: a power of two for every RAM there is.
+        let wrap = |a: u32| if ram_words.is_power_of_two() { a & (ram_words - 1) } else { a % ram_words };
+        for k in 0..self.len {
+            let Step {
+                tra,
+                twt,
+                twa,
+                xsel,
+                ysel,
+                ira,
+                iwt,
+                iwa,
+                table,
+                mwt,
+                mrd,
+                ewt,
+                ewa,
+                adrl,
+                frcl,
+                shift,
+                yrl,
+                negb,
+                zero,
+                bsel,
+                cra,
+                nofl,
+                masa,
+                adreb,
+                nxadr,
+                acc_live,
+            } = self.steps.steps[k];
+            let (iwa, cra, masa) = (iwa as usize, cra as usize, masa as usize);
 
             let mut inputs = match ira {
                 0x00..=0x1f => self.mems[ira as usize],
@@ -208,35 +341,37 @@ impl Dsp {
                     inputs = self.memval;
                 }
             }
-            let temp_r = self.temp[(tra.wrapping_add(self.dec) & 0x7f) as usize];
-            let b = if zero {
-                0
-            } else {
-                let b = if bsel { sext(self.acc, 24) } else { temp_r };
-                if negb {
-                    -b
-                } else {
-                    b
-                }
-            };
-            let x = if xsel { inputs } else { temp_r };
-            let y = match ysel {
-                0 => self.frc_reg,
-                1 => sext((self.coef[cra] >> 3) as i32, 13),
-                2 => sext(self.y_reg >> 11 & 0x1fff, 13),
-                _ => sext(self.y_reg >> 4 & 0xfff, 13),
-            };
-            if yrl {
-                self.y_reg = inputs;
-            }
             let shifted = match shift {
                 0 => self.acc.clamp(-0x80_0000, 0x7f_ffff),
                 1 => (self.acc * 2).clamp(-0x80_0000, 0x7f_ffff),
                 2 => sext(self.acc * 2, 24),
                 _ => sext(self.acc, 24),
             };
-            // The adder wraps, as release builds always did; sext keeps its 26 bits.
-            self.acc = sext(((((x as i64) * (y as i64)) >> 12) as i32).wrapping_add(b), 26);
+            if acc_live {
+                let temp_r = self.temp[(tra.wrapping_add(self.dec) & 0x7f) as usize];
+                let b = if zero {
+                    0
+                } else {
+                    let b = if bsel { sext(self.acc, 24) } else { temp_r };
+                    if negb {
+                        -b
+                    } else {
+                        b
+                    }
+                };
+                let x = if xsel { inputs } else { temp_r };
+                let y = match ysel {
+                    0 => self.frc_reg,
+                    1 => sext((self.coef[cra] >> 3) as i32, 13),
+                    2 => sext(self.y_reg >> 11 & 0x1fff, 13),
+                    _ => sext(self.y_reg >> 4 & 0xfff, 13),
+                };
+                // The adder wraps, as release builds always did; sext keeps its 26 bits.
+                self.acc = sext(((((x as i64) * (y as i64)) >> 12) as i32).wrapping_add(b), 26);
+            }
+            if yrl {
+                self.y_reg = inputs;
+            }
             if twt {
                 self.temp[(twa.wrapping_add(self.dec) & 0x7f) as usize] = shifted;
             }
@@ -255,7 +390,7 @@ impl Dsp {
                     a = a.wrapping_add(1);
                 }
                 a &= if table { 0xffff } else { ring_mask };
-                let i = ((a + rbp) % ram_words) as usize * 2;
+                let i = wrap(a + rbp) as usize * 2;
                 if mrd {
                     let w = u16::from_be_bytes([ram[i], ram[i + 1]]);
                     self.memval = if nofl { (w as i16 as i32) << 8 } else { unpack(w) };
@@ -280,6 +415,7 @@ state::fields!(Dsp {
     coef,
     madrs,
     mpro,
+    steps,
     temp,
     mems,
     mixs,
@@ -297,6 +433,166 @@ state::fields!(Dsp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    impl Dsp {
+        /// `run` as it was before the steps were taken apart once and the
+        /// products no step reads were left out: what `run` must give.
+        fn run_plain(&mut self, ram: &mut [u8], rbp: u32, rbl: u32) {
+            self.efreg = [0; 16];
+            let ring_mask = (0x2000u32 << rbl) - 1;
+            let ram_words = (ram.len() / 2) as u32;
+            for step in 0..self.len {
+                let op = self.mpro[step];
+                let f = |hi: u32, n: u32| (op >> hi) as u32 & ((1 << n) - 1);
+                let (tra, twt, twa) = (f(56, 7), f(55, 1) != 0, f(48, 7));
+                let (xsel, ysel, ira) = (f(47, 1) != 0, f(45, 2), f(38, 6));
+                let (iwt, iwa) = (f(37, 1) != 0, f(32, 5) as usize);
+                let (table, mwt, mrd, ewt, ewa) =
+                    (f(31, 1) != 0, f(30, 1) != 0, f(29, 1) != 0, f(28, 1) != 0, f(24, 4));
+                let (adrl, frcl, shift, yrl) = (f(23, 1) != 0, f(22, 1) != 0, f(20, 2), f(19, 1) != 0);
+                let (negb, zero, bsel) = (f(18, 1) != 0, f(17, 1) != 0, f(16, 1) != 0);
+                let (cra, nofl, masa) = (f(9, 6) as usize, f(8, 1) != 0, f(2, 5) as usize);
+                let (adreb, nxadr) = (f(1, 1) != 0, f(0, 1) != 0);
+
+                let mut inputs = match ira {
+                    0x00..=0x1f => self.mems[ira as usize],
+                    0x20..=0x2f => sext(self.mixs[ira as usize - 0x20] << 4, 24),
+                    0x30 | 0x31 => (self.exts[ira as usize - 0x30] as i32) << 8,
+                    _ => 0,
+                };
+                if iwt {
+                    self.mems[iwa] = self.memval;
+                    if ira as usize == iwa {
+                        inputs = self.memval;
+                    }
+                }
+                let temp_r = self.temp[(tra.wrapping_add(self.dec) & 0x7f) as usize];
+                let b = if zero {
+                    0
+                } else {
+                    let b = if bsel { sext(self.acc, 24) } else { temp_r };
+                    if negb {
+                        -b
+                    } else {
+                        b
+                    }
+                };
+                let x = if xsel { inputs } else { temp_r };
+                let y = match ysel {
+                    0 => self.frc_reg,
+                    1 => sext((self.coef[cra] >> 3) as i32, 13),
+                    2 => sext(self.y_reg >> 11 & 0x1fff, 13),
+                    _ => sext(self.y_reg >> 4 & 0xfff, 13),
+                };
+                if yrl {
+                    self.y_reg = inputs;
+                }
+                let shifted = match shift {
+                    0 => self.acc.clamp(-0x80_0000, 0x7f_ffff),
+                    1 => (self.acc * 2).clamp(-0x80_0000, 0x7f_ffff),
+                    2 => sext(self.acc * 2, 24),
+                    _ => sext(self.acc, 24),
+                };
+                // The adder wraps, as release builds always did; sext keeps its 26 bits.
+                self.acc = sext(((((x as i64) * (y as i64)) >> 12) as i32).wrapping_add(b), 26);
+                if twt {
+                    self.temp[(twa.wrapping_add(self.dec) & 0x7f) as usize] = shifted;
+                }
+                if frcl {
+                    self.frc_reg = if shift == 3 { shifted & 0xfff } else { shifted >> 11 & 0x1fff };
+                }
+                if mrd || mwt {
+                    let mut a = self.madrs[masa] as u32;
+                    if !table {
+                        a = a.wrapping_add(self.dec);
+                    }
+                    if adreb {
+                        a = a.wrapping_add(self.adrs_reg as u32 & 0xfff);
+                    }
+                    if nxadr {
+                        a = a.wrapping_add(1);
+                    }
+                    a &= if table { 0xffff } else { ring_mask };
+                    let i = ((a + rbp) % ram_words) as usize * 2;
+                    if mrd {
+                        let w = u16::from_be_bytes([ram[i], ram[i + 1]]);
+                        self.memval = if nofl { (w as i16 as i32) << 8 } else { unpack(w) };
+                    }
+                    if mwt {
+                        let w = if nofl { (shifted >> 8) as u16 } else { pack(shifted) };
+                        ram[i..i + 2].copy_from_slice(&w.to_be_bytes());
+                    }
+                }
+                if adrl {
+                    self.adrs_reg = if shift == 3 { shifted >> 12 & 0xfff } else { inputs >> 16 };
+                }
+                if ewt {
+                    self.efreg[ewa as usize] += shifted >> 8;
+                }
+            }
+            self.dec = self.dec.wrapping_sub(1);
+        }
+    }
+
+    /// Random programs, with random registers and inputs, run sample after
+    /// sample by `run` and by `run_plain` from the same state: the same
+    /// registers and RAM after each, through a program changed half way.
+    #[test]
+    fn steps_taken_apart_run_as_the_words_do() {
+        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        for program in 0..40 {
+            let mut d = Dsp::new();
+            let fill = |d: &mut Dsp, next: &mut dyn FnMut() -> u64| {
+                for i in 0..128u32 {
+                    // Some steps all zero, and some programs short.
+                    let op = if next().is_multiple_of(4) || i > 40 + program as u32 * 2 { 0 } else { next() };
+                    for w in 0..4u32 {
+                        d.write(MPRO + 8 * i + 2 * w, (op >> (48 - 16 * w)) as u16, 0xffff);
+                    }
+                }
+                for i in 0..64u32 {
+                    d.write(COEF + 2 * i, next() as u16, 0xffff);
+                }
+                for i in 0..32u32 {
+                    d.write(MADRS + 2 * i, next() as u16, 0xffff);
+                }
+            };
+            fill(&mut d, &mut next);
+            let mut ram = vec![0u8; 0x80000];
+            ram.iter_mut().for_each(|b| *b = next() as u8);
+            let (mut e, mut ram2) = (Dsp::new(), ram.clone());
+            let copy = |from: &Dsp, to: &mut Dsp| {
+                let mut w = state::Writer::default();
+                state::State::save(from, &mut w);
+                state::State::load(to, &mut state::Reader::new(&w.buf)).unwrap();
+            };
+            copy(&d, &mut e);
+            for sample in 0..300 {
+                if sample == 150 {
+                    fill(&mut d, &mut next);
+                    copy(&d, &mut e);
+                }
+                for n in 0..16 {
+                    let v = (next() as i32) >> 12;
+                    d.mix(n, v);
+                    e.mix(n, v);
+                }
+                let (rbp, rbl) = ((next() % 64) as u32 * 0x1000, (next() % 4) as u32);
+                d.run(&mut ram, rbp, rbl);
+                e.run_plain(&mut ram2, rbp, rbl);
+                assert_eq!(state::to_bytes(&d), state::to_bytes(&e), "program {program}, sample {sample}");
+                assert!(ram == ram2, "program {program}, sample {sample}: the RAM");
+                d.clear_inputs();
+                e.clear_inputs();
+            }
+        }
+    }
 
     #[test]
     fn float_round_trip() {

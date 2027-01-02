@@ -156,12 +156,18 @@ impl State {
     }
 
     /// Choose style `p` for `s`: its rows, or for Custom the last ones the
-    /// player made (kept when another style was chosen over them).
-    pub(crate) fn choose_style(&mut self, s: &mut GameSettings, p: Preset, game: Option<&romset::Game>) {
+    /// player made (kept when another style was chosen over them) for set
+    /// `id` ([`View::style_owner`](crate::menu::View::style_owner)).
+    pub(crate) fn choose_style(
+        &mut self,
+        s: &mut GameSettings,
+        p: Preset,
+        game: Option<&romset::Game>,
+        id: &'static str,
+    ) {
         if p == s.preset {
             return;
         }
-        let id = game.map_or("", |g| g.id);
         if s.preset == Preset::Custom {
             self.stash.insert(id, (s.clone(), self.base));
         }

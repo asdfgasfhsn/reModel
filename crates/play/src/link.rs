@@ -68,6 +68,9 @@ pub unsafe trait Board {
     fn load_sound(&self, sound: &mut Self::Sound, saved: Vec<u8>) -> Result<(), String>;
     /// The sound boards' left and right gain.
     fn set_gain(sound: &Self::Sound, left: f32, right: f32);
+    /// The sound boards' levels (dB: the sound board, the music board): the
+    /// menu's Sound tab.
+    fn set_mix(sound: &Self::Sound, sfx_db: f32, music_db: f32);
 }
 
 // SAFETY: `Machine` isn't `Send` only because the JIT's fast-page table holds raw
@@ -146,6 +149,10 @@ unsafe impl Board for Machine {
     fn set_gain(sound: &Self::Sound, left: f32, right: f32) {
         sound.set_gain(left, right)
     }
+
+    fn set_mix(sound: &Self::Sound, sfx_db: f32, music_db: f32) {
+        sound.set_mix(sfx_db, music_db)
+    }
 }
 
 /// The games the player splits the screen for, and the most machines on
@@ -155,20 +162,30 @@ const SPLIT_GAMES: &[&str] = &[
 ];
 pub const MAX_ON_SCREEN: usize = 4;
 
-/// The link data of `id` if it can be played linked on one screen.
+/// The link data of `id` if it can be played linked on one screen (a Model 3
+/// set's: `m3::linked`).
 pub fn play_for(id: &str) -> Option<&'static romset::LinkPlay> {
+    if romset::catalogue::model3(id).is_some() {
+        return crate::m3::linked::play_for(id);
+    }
     SPLIT_GAMES.contains(&romset::variants::title_of(id)).then(|| romset::games::link_play(id)).flatten()
 }
 
 /// Whether the title `id` (a title's set or one of its versions) can link: it
 /// is one the player splits the screen for and has link data.
 pub fn title_links(id: &str) -> bool {
+    if romset::catalogue::model3(id).is_some() {
+        return crate::m3::linked::play_for(id).is_some();
+    }
     let title = romset::variants::title_of(id);
     SPLIT_GAMES.contains(&title) && romset::games::link_play(title).is_some()
 }
 
 /// The most machines the title `id` links over a network, if it links.
 pub fn title_machines(id: &str) -> Option<usize> {
+    if romset::catalogue::model3(id).is_some() {
+        return crate::m3::linked::play_for(id).map(|_| crate::m3::linked::most(id));
+    }
     let title = romset::variants::title_of(id);
     SPLIT_GAMES.contains(&title).then(|| romset::games::link_play(title)).flatten().map(|p| p.max_nodes)
 }
@@ -176,6 +193,16 @@ pub fn title_machines(id: &str) -> Option<usize> {
 /// The most machines of `play`'s game on one screen.
 pub fn max_players(play: &romset::LinkPlay) -> usize {
     play.max_nodes.min(MAX_ON_SCREEN)
+}
+
+/// The most machines of the set `id` on one screen, if it links (a Model 3
+/// set's as far as its cabinets can be set up, `m3::linked::most`).
+pub fn on_screen(id: &str) -> Option<usize> {
+    let play = play_for(id)?;
+    Some(match romset::catalogue::model3(id) {
+        Some(_) => max_players(play).min(crate::m3::linked::most(id)),
+        None => max_players(play),
+    })
 }
 
 /// Machine `i`'s settings image (`base`: the settings the session starts from, see
@@ -510,6 +537,40 @@ impl<B: Board> LinkSet<B> {
         self.machines.len() + 1
     }
 
+    /// The audio mode `audio` (the `link_audio` setting changed): the
+    /// levels it gives, and the sound boards it leaves out stopped. A mode
+    /// that wants a board that isn't running gets it when the game next
+    /// starts. `m0` is seat 0's sound.
+    pub fn set_audio(&mut self, audio: Audio, m0: Option<&B::Sound>) {
+        self.audio = audio;
+        let n = self.n();
+        for (i, slot) in self.sounds.iter_mut().enumerate() {
+            if audio.gains(i + 1, n).is_none() {
+                *slot = None;
+            }
+        }
+        self.apply_audio(m0);
+    }
+
+    /// The sound slots whose boards don't run (bit i: `sounds[i]`), whose
+    /// audio streams a player that keeps them apart closes (Model 3's).
+    pub fn off(&self) -> u64 {
+        self.sounds.iter().enumerate().filter(|(_, s)| s.is_none()).fold(0, |m, (i, _)| m | 1 << i)
+    }
+
+    /// Start the game over: sound boards made again for slots that had none, which
+    /// the audio mode wants (`made`: (slot, sound)), as a new session's
+    /// start makes every board the mode wants (Model 2's Start the game over in link
+    /// play is one); each at its level. `m0` is seat 0's sound.
+    pub fn put_back(&mut self, made: Vec<(usize, B::Sound)>, m0: Option<&B::Sound>) {
+        for (i, snd) in made {
+            if let Some(slot) = self.sounds.get_mut(i).filter(|s| s.is_none()) {
+                *slot = Some(snd);
+            }
+        }
+        self.apply_audio(m0);
+    }
+
     /// Set every sound board's level for the audio mode.
     pub fn apply_audio(&self, m0: Option<&B::Sound>) {
         let n = self.n();
@@ -520,6 +581,14 @@ impl<B: Board> LinkSet<B> {
             if let (Some(snd), Some((l, r))) = (s, self.audio.gains(i + 1, n)) {
                 B::set_gain(snd, l, r);
             }
+        }
+    }
+
+    /// The menu's sound levels changed: the other machines' sound boards
+    /// take them as seat 0's does (each still at its link audio share).
+    pub fn set_mix(&self, sfx_db: f32, music_db: f32) {
+        for snd in self.sounds.iter().flatten() {
+            B::set_mix(snd, sfx_db, music_db);
         }
     }
 
@@ -787,6 +856,98 @@ mod tests {
         assert_eq!(ox, 100 + (900 - 400) / 2);
     }
 
+    /// A board whose sound is the levels and gains it was last given.
+    struct Quiet;
+    type Heard = std::cell::Cell<((f32, f32), (f32, f32))>;
+    // SAFETY: never handed to another thread (the test steps nothing).
+    unsafe impl Board for Quiet {
+        const FPS: f64 = 60.0;
+        type Stop = ();
+        type Sound = Heard;
+        type Script = ();
+        fn frames(&self) -> u64 {
+            0
+        }
+        fn loads(&self) -> u64 {
+            0
+        }
+        fn signal_port(&self) -> &dyn romset::signal_port::SignalPort {
+            unreachable!("no bezel surround reads this machine")
+        }
+        fn run_frame(&mut self) -> Result<(), ()> {
+            Ok(())
+        }
+        fn link_port(&mut self) -> &mut dyn LinkPort {
+            unreachable!("no frames run")
+        }
+        fn join_link(&mut self, _: romset::SettingsStore, _: &[u8]) {}
+        fn save_state(&mut self) -> Vec<u8> {
+            Vec::new()
+        }
+        fn load_state(&mut self, _: &[u8]) -> Result<(), String> {
+            Ok(())
+        }
+        fn state_hash(&mut self) -> u64 {
+            0
+        }
+        fn send_sound(&mut self, _: Option<&mut Heard>) {}
+        fn save_sound(_: &Heard) -> Vec<u8> {
+            Vec::new()
+        }
+        fn load_sound(&self, _: &mut Heard, _: Vec<u8>) -> Result<(), String> {
+            Ok(())
+        }
+        fn set_gain(sound: &Heard, left: f32, right: f32) {
+            sound.set((sound.get().0, (left, right)));
+        }
+        fn set_mix(sound: &Heard, sfx_db: f32, music_db: f32) {
+            sound.set(((sfx_db, music_db), sound.get().1));
+        }
+    }
+
+    /// The menu's levels reach every machine's sound boards, not seat 0's
+    /// alone, and Player 1 only stops the others' (both boards' link play).
+    #[test]
+    fn the_levels_reach_every_machine_and_p1_only_stops_the_others() {
+        let play = play_for("daytona").unwrap();
+        let sounds = (0..2).map(|_| Some(Heard::new(((0.0, 0.0), (1.0, 1.0))))).collect();
+        let mut l = LinkSet::new(vec![Quiet, Quiet], LinkHub::for_game(3, 1, play), sounds, PathBuf::new());
+        l.set_mix(-12.0, 4.0);
+        assert!(l.sounds.iter().flatten().all(|s| s.get().0 == (-12.0, 4.0)));
+        let m0 = Heard::new(((0.0, 0.0), (0.0, 0.0)));
+        l.set_audio(Audio::P1, Some(&m0));
+        assert_eq!(m0.get().1, (1.0, 1.0));
+        assert!(l.sounds.iter().flatten().all(|s| s.get().1 .0 < 0.5));
+        l.set_audio(Audio::P1Only, Some(&m0));
+        assert!(l.sounds.iter().all(Option::is_none), "the others' boards stop");
+        assert_eq!(l.off(), 0b11);
+    }
+
+    /// Start the game over after Player 1 only: a mode that wants the others' boards
+    /// again (here Player 1 loudest) gets them back at the reset, as a new
+    /// session's start makes them, each at the mode's level; a slot that
+    /// has a board keeps it (Model 3's Start the game over, `m3::switches`).
+    #[test]
+    fn a_reset_puts_back_the_boards_the_mode_wants() {
+        let play = play_for("daytona").unwrap();
+        let fresh = || Heard::new(((0.0, 0.0), (1.0, 1.0)));
+        let sounds = (0..2).map(|_| Some(fresh())).collect();
+        let mut l = LinkSet::new(vec![Quiet, Quiet], LinkHub::for_game(3, 1, play), sounds, PathBuf::new());
+        let m0 = fresh();
+        l.set_audio(Audio::P1Only, Some(&m0));
+        assert_eq!(l.off(), 0b11);
+        l.set_audio(Audio::P1, Some(&m0));
+        assert_eq!(l.off(), 0b11, "a mode that wants them does not start them mid-session");
+        l.put_back(vec![(0, fresh()), (1, fresh())], Some(&m0));
+        assert_eq!(l.off(), 0);
+        assert!(l.sounds.iter().flatten().all(|s| s.get().1 == (0.3, 0.3)), "at Player 1 loudest's level");
+        // A slot already running keeps its board.
+        let kept = Heard::new(((5.0, 5.0), (0.0, 0.0)));
+        l.sounds[0] = Some(kept);
+        l.put_back(vec![(0, fresh())], Some(&m0));
+        assert_eq!(l.sounds[0].as_ref().unwrap().get().0, (5.0, 5.0));
+    }
+
     #[test]
     fn audio_modes_set_each_machines_level() {
         assert_eq!(Audio::P1.gains(0, 3), Some((1.0, 1.0)));
@@ -864,6 +1025,7 @@ mod tests {
             Ok(())
         }
         fn set_gain(_: &(), _: f32, _: f32) {}
+        fn set_mix(_: &(), _: f32, _: f32) {}
     }
 
     /// A load keeps the session's hub set-up, which the saved hub state
@@ -941,6 +1103,7 @@ mod tests {
             Ok(())
         }
         fn set_gain(_: &(), _: f32, _: f32) {}
+        fn set_mix(_: &(), _: f32, _: f32) {}
     }
 
     /// The other machines run each frame on a thread of their own, the same

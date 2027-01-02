@@ -36,7 +36,8 @@ impl<'a> Reader<'a> {
     }
 
     pub fn bytes(&mut self, n: usize) -> Result<&'a [u8], Error> {
-        let b = self.buf.get(self.pos..self.pos + n).ok_or_else(|| Error("state truncated".into()))?;
+        let end = self.pos.checked_add(n).ok_or_else(|| Error("state truncated".into()))?;
+        let b = self.buf.get(self.pos..end).ok_or_else(|| Error("state truncated".into()))?;
         self.pos += n;
         Ok(b)
     }
@@ -44,6 +45,11 @@ impl<'a> Reader<'a> {
     /// True if everything has been read.
     pub fn done(&self) -> bool {
         self.pos == self.buf.len()
+    }
+
+    /// How many bytes are left to read.
+    pub fn remaining(&self) -> usize {
+        self.buf.len() - self.pos
     }
 }
 
@@ -130,10 +136,13 @@ impl<T: State, const N: usize> State for [T; N] {
     }
 }
 
+/// A collection's length, which can be no more than the bytes left (each
+/// value saves at least one): a damaged length is an error, not a vast
+/// allocation.
 fn load_len(r: &mut Reader) -> Result<usize, Error> {
     let mut n = 0u64;
     n.load(r)?;
-    usize::try_from(n).map_err(|_| Error("bad length".into()))
+    usize::try_from(n).ok().filter(|&n| n <= r.remaining()).ok_or_else(|| Error("state truncated".into()))
 }
 
 impl<T: State + Default> State for Vec<T> {
@@ -282,6 +291,17 @@ mod tests {
         assert!(r.done());
         assert_eq!(t, S { cache: 42, ..s });
         assert!(S::default().load(&mut Reader::new(&bytes[..5])).is_err());
+    }
+
+    #[test]
+    fn a_damaged_length_is_an_error_not_an_allocation() {
+        let mut bytes = to_bytes(&vec![1u32, 2, 3]);
+        bytes[..8].copy_from_slice(&u64::MAX.to_le_bytes());
+        assert!(Vec::<u32>::new().load(&mut Reader::new(&bytes)).is_err());
+        bytes[..8].copy_from_slice(&(1u64 << 40).to_le_bytes());
+        assert!(Vec::<u32>::new().load(&mut Reader::new(&bytes)).is_err());
+        assert!(VecDeque::<u8>::new().load(&mut Reader::new(&bytes)).is_err());
+        assert!(Reader::new(&[0; 4]).bytes(usize::MAX).is_err());
     }
 
     #[test]

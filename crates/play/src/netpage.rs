@@ -35,8 +35,25 @@ pub enum NetState {
     Failed(String),
 }
 
+/// The game a network page is for, either board's: its set and its title.
+#[derive(Clone, Copy, Debug)]
+pub struct NetGame {
+    pub id: &'static str,
+    pub title: &'static str,
+}
+
+impl NetGame {
+    pub fn model2(game: &'static romset::Game) -> NetGame {
+        NetGame { id: game.id, title: game.title }
+    }
+
+    pub fn of(entry: &romset::catalogue::Entry) -> NetGame {
+        NetGame { id: entry.id, title: entry.title }
+    }
+}
+
 pub struct NetPage {
-    pub game: &'static romset::Game,
+    pub game: NetGame,
     pub cfg: Config,
     pub state: NetState,
     /// Hosts: start by itself when this many have joined (`--net-players`; 0: Start does).
@@ -84,13 +101,7 @@ fn host_row(addr: SocketAddr) -> String {
 }
 
 /// Choosing a host: those found (of any game), an address to type, your name.
-fn choosing(
-    game: &romset::Game,
-    list: &[(Found, Option<String>)],
-    addr: &str,
-    name: &str,
-    note: Option<&str>,
-) -> Screen {
+fn choosing(game: NetGame, list: &[(Found, Option<String>)], addr: &str, name: &str, note: Option<&str>) -> Screen {
     let hosts = list.iter().take(MOST_LISTED).map(|(f, why)| {
         // (One of this game says who is in; another, which game it is.)
         let value = if f.game == game.id { format!("{} of {}", f.players, f.max) } else { game_title(&f.game) };
@@ -184,23 +195,25 @@ fn lobby(
     side(game, "Host a network game", lead, vec![how, players, vec![Entry::Row(start)]])
 }
 
-fn play_of(game: &romset::Game) -> &'static romset::LinkPlay {
+fn play_of(game: NetGame) -> &'static romset::LinkPlay {
     crate::link::play_for(game.id).expect("a game that links")
 }
 
 /// A game's title for a list row (its set name if reModel does not know it).
 fn game_title(set: &str) -> String {
-    romset::games::find(set).map_or_else(|_| set.to_string(), |g| g.title.to_string())
+    romset::catalogue::find(set).map_or_else(|| set.to_string(), |e| e.title.to_string())
 }
 
 /// The master's settings the others start from: the host's own settings file for the store the
 /// game keeps them in (EEPROM, I/O board record or backup SRAM), with free play set as asked. A
 /// file that is not this game's record is left out, with a line saying so.
-fn base_for(play: &romset::LinkPlay, game: &romset::Game, free_play: bool) -> Option<Vec<u8>> {
+fn base_for(play: &romset::LinkPlay, game: NetGame, free_play: bool) -> Option<Vec<u8>> {
     let name = match play.settings.store {
         romset::SettingsStore::Eeprom => "eeprom.bin",
         romset::SettingsStore::IoBoard => romset::kept::Kept::IoBoard.file(),
         romset::SettingsStore::BackupRam => romset::kept::Kept::BackupRam.file(),
+        // A Model 3 cabinet's settings are its kept file, taken as it is.
+        romset::SettingsStore::Model3Kept | romset::SettingsStore::Model3Backup => return None,
     };
     let own = std::fs::read(crate::settings::data_dir().join(game.id).join(name)).ok();
     // A game whose settings image runs on into the backup SRAM (`sgt24h`'s coin settings) also takes the host's `sram.bin`.
@@ -234,7 +247,7 @@ fn parse_addr(text: &str) -> Result<SocketAddr, String> {
 }
 
 impl NetPage {
-    pub fn host(game: &'static romset::Game, cfg: Config, mut host: Host, auto: usize) -> NetPage {
+    pub fn host(game: NetGame, cfg: Config, mut host: Host, auto: usize) -> NetPage {
         match host.advertise() {
             Ok(()) => println!("net link play advertising on mDNS ({})", linknet::mdns::SERVICE),
             Err(e) => println!(
@@ -256,7 +269,7 @@ impl NetPage {
         }
     }
 
-    pub fn pick(game: &'static romset::Game, cfg: Config, addr: String, have: Vec<String>) -> NetPage {
+    pub fn pick(game: NetGame, cfg: Config, addr: String, have: Vec<String>) -> NetPage {
         let discovery = Discovery::broadcast().ok();
         let browser = match Browser::start() {
             Ok(b) => Some(b),
@@ -280,7 +293,7 @@ impl NetPage {
     }
 
     /// Join a host at once (`--join`).
-    pub fn join(game: &'static romset::Game, cfg: Config, addr: &str) -> NetPage {
+    pub fn join(game: NetGame, cfg: Config, addr: &str) -> NetPage {
         let mut p = NetPage::pick(game, cfg, addr.to_string(), vec![game.id.to_string()]);
         println!(
             "net link play: joining {addr} (asks for up to {} s, in case the host is not up yet)",
@@ -533,8 +546,8 @@ mod tests {
         let game = romset::games::find("daytona").unwrap();
         let list: Vec<_> = (1..12).map(|n| (found("daytona", n), (n == 2).then(|| "Full".to_string()))).collect();
         let screens = [
-            choosing(game, &list, "", "Sam", Some("No such address: x")),
-            choosing(game, &[], "", "Sam", None),
+            choosing(NetGame::model2(game), &list, "", "Sam", Some("No such address: x")),
+            choosing(NetGame::model2(game), &[], "", "Sam", None),
             joining(game.title, "Connecting", &["Sam".into(), "Kim".into()]),
             failed(game.title, "The host refused."),
         ];

@@ -51,6 +51,22 @@ impl Hist {
         Some(self.worst)
     }
 
+    /// The samples under `ms`, and over it, to a bucket's width.
+    pub fn count_below(&self, ms: f64) -> u64 {
+        let end = ((ms / STEP_MS) as usize).min(BUCKETS);
+        self.n[..end].iter().map(|&c| u64::from(c)).sum()
+    }
+
+    pub fn count_above(&self, ms: f64) -> u64 {
+        let from = ((ms / STEP_MS) as usize).min(BUCKETS);
+        self.n[from..].iter().map(|&c| u64::from(c)).sum()
+    }
+
+    /// The longest sample (ms).
+    pub fn worst(&self) -> f64 {
+        self.worst
+    }
+
     fn line(&self, name: &str) -> String {
         match (self.percentile(0.5), self.percentile(0.95), self.percentile(0.99)) {
             (Some(m), Some(a), Some(b)) => format!(
@@ -174,6 +190,37 @@ fn clock(d: Duration) -> String {
     }
 }
 
+/// Following the display: a gap between redraws longer than this
+/// (seconds) is a stall (a driver or window-system hitch, or a window the
+/// desktop keeps out of sight), counted as one refresh rather than caught
+/// up (as the audio rate control's `sound::STALL`).
+pub const REFRESH_STALL: f64 = 0.1;
+
+/// The refreshes at `hz` that went by in the `dt` seconds since the last
+/// redraw, with `part` the fraction of one carried between calls: 1 for
+/// the first redraw or after a stall (`REFRESH_STALL`), 0 for an extra
+/// early one.
+pub fn refreshes_gone(part: &mut f64, dt: f64, hz: f64) -> u64 {
+    if dt <= 0.0 || dt > REFRESH_STALL {
+        *part = 0.0;
+        return 1;
+    }
+    let r = *part + dt * hz;
+    let n = r.round().max(0.0);
+    *part = r - n;
+    n as u64
+}
+
+/// Game frames per display refresh when a game of `fps` frames a second
+/// can follow a display of `hz`: 1 within about 5% below to 10% above the
+/// game's rate, 1/2 at about twice that (120 Hz); None for any other rate
+/// (the game then follows the clock). The Model 2 player's 57.524 Hz
+/// games and the Model 3 player's 60 Hz ones both follow a 59.95 or 60 Hz
+/// display a frame a refresh.
+pub fn divisor(hz: f64, fps: f64) -> Option<f64> {
+    [1.0, 0.5].into_iter().find(|k| (0.95..=1.1).contains(&(hz * k / fps)))
+}
+
 /// Variable refresh: how a game follows the display, and when its next
 /// frame is due. Pure, so the decisions are tested without a window.
 ///
@@ -277,6 +324,95 @@ pub fn in_betweens(vrr: bool, smooth: bool, hz: Option<f64>, fps: f64) -> bool {
 pub fn next_frame_at(now: Instant, epoch: Instant, frames: u64, fps: f64) -> Option<Instant> {
     let at = epoch + Duration::from_secs_f64((frames + 1) as f64 / fps);
     (now < at).then_some(at)
+}
+
+/// What the display was given, counted a present at a time: for
+/// `--stats` and the end's report (the Model 3 player's), to see a
+/// stutter as numbers. Counted when the presents are made, not when they
+/// reach the screen (the window system does not say), so a present that
+/// waits in the swapchain is counted as made.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Shown {
+    /// Presents, and those of a picture not presented before.
+    pub presents: u64,
+    pub pictures: u64,
+    /// Refreshes a picture stayed up beyond its first, while the next one
+    /// was awaited: each is a picture seen twice.
+    pub repeats: u64,
+    /// Pictures that never reached the screen: presented in the same
+    /// refresh as the next one (here), or replaced before they were
+    /// presented at all (the player adds those).
+    pub drops: u64,
+    /// Gaps between presents over `REFRESH_STALL`.
+    pub stalls: u64,
+    /// The refreshes the presents covered (by their times: what a
+    /// present queued ahead of its refresh or bunched with another moves
+    /// one way, the next moves back). Less `pictures`: the refreshes that
+    /// showed no new picture, which presents queued in order (Fifo)
+    /// cannot hide, as a present's own time can.
+    pub refreshes: u64,
+}
+
+impl std::ops::Sub for Shown {
+    type Output = Shown;
+    fn sub(self, o: Shown) -> Shown {
+        Shown {
+            presents: self.presents - o.presents,
+            pictures: self.pictures - o.pictures,
+            repeats: self.repeats - o.repeats,
+            drops: self.drops - o.drops,
+            stalls: self.stalls - o.stalls,
+            refreshes: self.refreshes - o.refreshes,
+        }
+    }
+}
+
+/// Counts what each present showed ([`Shown`]): a picture's refreshes on
+/// the screen are the refreshes gone ([`refreshes_gone`]) from its
+/// present to the next new one's.
+#[derive(Default)]
+pub struct Presents {
+    last: Option<Instant>,
+    part: f64,
+    /// Refreshes the picture on the screen has been up.
+    held: u64,
+    pub total: Shown,
+}
+
+impl Presents {
+    /// A present at `now` to a display of `hz`; `new`: of a picture not
+    /// presented before (else the one before again).
+    pub fn present(&mut self, now: Instant, hz: f64, new: bool) {
+        let t = &mut self.total;
+        t.presents += 1;
+        let n = match self.last {
+            Some(l) => {
+                let dt = now.saturating_duration_since(l).as_secs_f64();
+                t.stalls += u64::from(dt > REFRESH_STALL);
+                refreshes_gone(&mut self.part, dt, hz)
+            }
+            None => 1,
+        };
+        self.last = Some(now);
+        self.held += n;
+        t.refreshes += n;
+        if new {
+            t.pictures += 1;
+            match self.held {
+                // The picture before went in the same refresh as this one.
+                0 if t.pictures > 1 => t.drops += 1,
+                h => t.repeats += h.saturating_sub(1),
+            }
+            self.held = 0;
+        }
+    }
+
+    /// The game is paused (the menu): the gap to the next present is
+    /// neither a stall nor a repeat.
+    pub fn pause(&mut self) {
+        self.last = None;
+        self.held = 0;
+    }
 }
 
 /// Presents in the last second, for the overlay's present rate.
@@ -427,6 +563,109 @@ mod tests {
             assert_eq!(presents, frames, "{step_us} us: one present a frame");
             assert!((frames as f64 / 10.0 - FPS).abs() < 0.2, "{step_us} us: {frames} frames in 10 s");
         }
+    }
+
+    #[test]
+    fn counts_refreshes_gone() {
+        let mut part = 0.0;
+        let ms = |t: f64| t / 1000.0;
+        // 60 Hz: on time, late by a vblank, a jittery pair, an extra early one.
+        let n: Vec<u64> = [16.7, 16.6, 33.4, 50.0, 24.0, 9.4, 4.0, 12.7]
+            .iter()
+            .map(|&t| refreshes_gone(&mut part, ms(t), 60.0))
+            .collect();
+        assert_eq!(n, [1, 1, 2, 3, 1, 1, 0, 1]);
+        // Over a long run with jitter none are lost or made up.
+        let mut total = 0;
+        for i in 0..6000 {
+            total += refreshes_gone(&mut part, ms(if i % 2 == 0 { 12.0 } else { 21.333 }), 60.0);
+        }
+        assert!((5999..=6001).contains(&total), "{total}");
+        // A stall counts as one.
+        assert_eq!(refreshes_gone(&mut part, 0.5, 60.0), 1);
+        assert_eq!(part, 0.0);
+    }
+
+    #[test]
+    fn the_divisor_follows_60_and_120_hz_for_either_game_rate() {
+        for fps in [57.524, 60.0] {
+            for (hz, want) in [
+                (50.0, None),
+                (59.95, Some(1.0)),
+                (60.0, Some(1.0)),
+                (75.0, None),
+                (100.0, None),
+                (119.88, Some(0.5)),
+                (144.0, None),
+            ] {
+                assert_eq!(divisor(hz, fps), want, "{hz} Hz, {fps} fps");
+            }
+        }
+    }
+
+    /// A display at `hz` presented at each refresh (times jittered by up to
+    /// `jitter` of a refresh), the newest picture when there is one; pictures
+    /// made at `fps`, each ready `ready` s after its frame starts, give or take
+    /// `spread` s. What was shown, over `secs`.
+    fn shown(hz: f64, fps: f64, ready: f64, spread: f64, secs: f64) -> Shown {
+        let t0 = Instant::now();
+        let at = |s: f64| t0 + Duration::from_secs_f64(s);
+        let mut p = Presents::default();
+        let (mut next, mut made, mut x) = (0u64, 0u64, 7u32);
+        let mut noise = || {
+            x = x.wrapping_mul(1664525).wrapping_add(1013904223);
+            (x >> 8) as f64 / (1u64 << 24) as f64 - 0.5
+        };
+        let mut lost = 0;
+        for r in 1..(secs * hz) as u64 {
+            let t = r as f64 / hz;
+            // The pictures ready by this refresh: all but the newest are lost.
+            let mut ready_now = 0u64;
+            while (next as f64) / fps + ready + spread * noise() <= t {
+                next += 1;
+                ready_now += 1;
+            }
+            lost += ready_now.saturating_sub(1);
+            made += ready_now;
+            p.present(at(t + 0.0005 * noise()), hz, ready_now > 0);
+        }
+        let mut s = p.total;
+        s.drops += lost;
+        assert_eq!(s.pictures + lost, made);
+        s
+    }
+
+    #[test]
+    fn a_60_hz_game_on_a_59_95_hz_display_repeats_and_drops_and_following_it_does_not() {
+        // On its own clock with no jitter: the one picture in 1,200 that has
+        // to go (one every 20 s, 30 in 10 minutes), and nothing seen twice.
+        let steady = shown(59.95, 60.0, 0.008, 0.0, 600.0);
+        assert!((29..=31).contains(&steady.drops) && steady.repeats <= 1, "{steady:?}");
+        // With the board's 4 ms of jitter: the phase between the clocks sweeps a
+        // whole refresh every 20 s, and while it is within the jitter pictures
+        // come two in a refresh or none, for seconds: hundreds of each.
+        let jitter = shown(59.95, 60.0, 0.008, 0.004, 600.0);
+        assert!(jitter.drops > 300 && jitter.repeats > 300, "{jitter:?}");
+        // Following the display (the game at its rate): nothing either way.
+        let follow = shown(59.95, 59.95, 0.008, 0.004, 600.0);
+        assert_eq!((follow.drops, follow.repeats, follow.stalls), (0, 0, 0), "{follow:?}");
+    }
+
+    #[test]
+    fn a_pause_is_neither_a_stall_nor_a_repeat() {
+        let t0 = Instant::now();
+        let mut p = Presents::default();
+        let at = |r: u64| t0 + Duration::from_micros(r * 16_683);
+        p.present(at(0), 59.94, true);
+        p.present(at(1), 59.94, true);
+        p.pause();
+        p.present(at(400), 59.94, true);
+        p.present(at(401), 59.94, false);
+        p.present(at(402), 59.94, true);
+        // The present after a long gap with no pause is a stall.
+        p.present(at(500), 59.94, true);
+        let t = p.total;
+        assert_eq!((t.presents, t.pictures, t.repeats, t.drops, t.stalls), (6, 5, 1, 0, 1), "{t:?}");
     }
 
     #[test]

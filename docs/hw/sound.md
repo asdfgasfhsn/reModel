@@ -584,6 +584,10 @@ Other games' opcodes (`B0`-`B7`, odd player-1 opcodes): not modelled; unconfirme
     mono-right, stereo). reModel models it that way with gain = value/255
     (L for both the matrix and the linear scale);
   - no `B0`-`B7`, no odd (player 1) opcodes.
+- Model 3's DSB2 programs use both players and the `B` registers; what
+  their own tables say of the sixteen gain registers is in
+  `docs/hw/model3.md`, "The music board", and is what `crates/dsb` does
+  for them (`Dsb2::new_two_players`).
 - Data path (M): the decoder **reads MPEG ROM directly** between the
   start/end addresses. The 68k never maps the MPEG ROM (the firmware has no references to
   one). Output

@@ -137,6 +137,26 @@ pub fn synth(cue: Cue, rate: u32) -> Vec<f32> {
 /// The sounds now sounding, shared with the output's callback.
 type Voices = Arc<Mutex<Vec<(Arc<[f32]>, usize)>>>;
 
+/// The sound a menu over a game makes at a redraw, on any board: opening,
+/// closing, or moving about in it. A running game makes none.
+#[derive(Default)]
+pub struct OverGame {
+    /// Whether the menu was open at its last redraw.
+    was_open: bool,
+}
+
+impl OverGame {
+    /// The menu is `open` at this redraw, and `typed` is the sound of what was
+    /// pressed since the last one.
+    pub fn redrawn(&mut self, open: bool, typed: Option<Cue>) -> Option<Cue> {
+        match (std::mem::replace(&mut self.was_open, open), open) {
+            (false, true) => Some(Cue::Select),
+            (true, false) => Some(Cue::Back),
+            _ => typed.filter(|_| open),
+        }
+    }
+}
+
 /// A device that would not open is tried again after this.
 const RETRY: Duration = Duration::from_secs(20);
 
@@ -273,6 +293,17 @@ fn mix<T: Copy>(voices: &Voices, out: &mut [T], channels: usize, convert: impl F
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_menu_over_a_game_sounds_only_while_it_shows() {
+        let mut o = OverGame::default();
+        assert_eq!(o.redrawn(false, Some(Cue::Move)), None, "the game's own press");
+        assert_eq!(o.redrawn(true, Some(Cue::Move)), Some(Cue::Select), "opened");
+        assert_eq!(o.redrawn(true, Some(Cue::Move)), Some(Cue::Move));
+        assert_eq!(o.redrawn(true, None), None);
+        assert_eq!(o.redrawn(false, Some(Cue::Back)), Some(Cue::Back), "closed");
+        assert_eq!(o.redrawn(false, None), None);
+    }
 
     #[test]
     fn each_sound_is_short_quiet_and_ends_in_silence() {

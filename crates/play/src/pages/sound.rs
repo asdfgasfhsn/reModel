@@ -14,21 +14,22 @@ pub(super) fn build(cx: &Cx, out: &mut Out) {
         out.slider(cx, id, keys, slider, help, move |t, v| set(t.s, v))
     };
     // One level, unless the game on screen has a music board; with no
-    // game, the second stands apart under the games that have one.
-    let has = |g: &romset::Game| g.has_music_board();
-    if view.game.is_some_and(has) {
+    // game, the second stands apart under the games that have one. (A
+    // Model 3 set has no manifest: it says which it is, `Offers::music`.)
+    let music_board = view.offers.music.or(view.game.map(|g| g.has_music_board()));
+    if music_board == Some(true) {
         let help = "The level of the sound board: effects and announcer.";
         let effects = level(("sfx_db", "Effects"), &["sfx_db"], s.sfx_db, (-20.0, 20.0), help, |s, v| s.sfx_db = v);
         let help = "The level of the music board.";
         let music = level(("music_db", "Music"), &["music_db"], s.music_db, (-30.0, 10.0), help, |s, v| s.music_db = v);
         return out.group("Volume", vec![effects, music]);
     }
-    let help = match view.game {
+    let help = match music_board {
         Some(_) => "This game plays its music and effects on one sound chip, so they share a level.",
         None => "Everything a game plays. Where a game has a music board, its effects and announcer.",
     };
     let all = level(("sfx_db", "Volume"), &["sfx_db"], s.sfx_db, (-20.0, 20.0), help, |s, v| s.sfx_db = v);
-    let music = view.game.is_none().then(|| {
+    let music = music_board.is_none().then(|| {
         let help = "The level of the music board. Other games play their music with everything else.";
         level(("music_db", "Music"), &["music_db"], s.music_db, (-30.0, 10.0), help, |s, v| s.music_db = v)
     });

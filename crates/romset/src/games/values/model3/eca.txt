@@ -1,0 +1,10 @@
+# Emergency Call Ambulance (Model 3, `eca`, `ecau`, `ecaj`) named values: NAME|ADDR:b|w|l[:signed|:float]|note
+# Big-endian, as the PowerPC reads them (docs/cheats-model3.md). Frames are counted from power-on with
+# the play-through script (tools/m3-playthrough.sh eca). docs/games/eca.md, "Bezel signals".
+case-driving|0x2ac0c8:l|6 while a case is driven (4300 to 8600 of the play-through), 0 otherwise.
+health|0x2ac120:l|The patient's health the HUD shows, about 58.7 a point: 5751 (98) at 4400, 1005 (17) at 8000.
+health-newest|0x2ad140:l|The same in the newest of the game's three copies of its state, three frames ahead of the HUD's; the poke table's hold-health holds it.
+speed|0x2ac21c:l:float|The speed, about 21.6 km/h a unit (2.811 at 6601, 60 km/h on the HUD).
+rpm|0x2ac768:l:float|The engine's revs (0x2ac76c the same as a whole number).
+gear|0x2ac770:l|The automatic's gear, 1 to 4, as the HUD's AT shows it.
+to-hospital|0x3b44c8:l|The distance to the hospital the HUD shows, metres (feet in `ecau`): 2498 at 4400, 2138 at 8000; other numbers outside a case.

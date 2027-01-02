@@ -79,6 +79,12 @@ impl Slot {
 pub static MAIN: Slot = Slot::new("main");
 /// The draw thread.
 pub static DRAW: Slot = Slot::new("draw");
+/// The board model's thread, for a board emulated off the main thread
+/// (Model 3's).
+pub static BOARD: Slot = Slot::new("board");
+/// The thread making each picture's draw list off the board model's
+/// thread (Model 3's lister).
+pub static LISTER: Slot = Slot::new("lister");
 /// The audio device's callback (any stream: one beating is enough).
 pub static AUDIO: Slot = Slot::new("audio");
 /// The sound boards' thread.
@@ -88,7 +94,25 @@ pub static SOUND: Slot = Slot::new("sound");
 pub static OUT: Slot = Slot::new("stdout");
 pub static ERR: Slot = Slot::new("stderr");
 
-const ALL: [&Slot; 6] = [&MAIN, &DRAW, &AUDIO, &SOUND, &OUT, &ERR];
+const ALL: [&Slot; 8] = [&MAIN, &DRAW, &BOARD, &LISTER, &AUDIO, &SOUND, &OUT, &ERR];
+
+/// A thread watched in `slot` for as long as this is kept: started, and
+/// idle ("thread ended") once it is dropped, at the thread's end or as a
+/// panic unwinds it, so a session closed never reports a hang of its
+/// threads and the next one's start where it left them.
+pub struct Watched(&'static Slot);
+
+/// Watch the calling thread in `slot` until the guard is dropped.
+pub fn watched(slot: &'static Slot) -> Watched {
+    run!(slot, "starting");
+    Watched(slot)
+}
+
+impl Drop for Watched {
+    fn drop(&mut self) {
+        idle!(self.0, "thread ended");
+    }
+}
 
 static START: OnceLock<Instant> = OnceLock::new();
 
@@ -124,7 +148,14 @@ pub fn main_parked(expecting_events: bool) {
     }
 }
 
-/// Test aid: `REMODEL_TEST_HANG=main:5` (or `draw:`, `audio:`) makes that
+/// What a thread says it is doing now (for tests).
+#[cfg(test)]
+pub fn snap_of(slot: &Slot) -> Snap {
+    slot.snap()
+}
+
+/// Test aid: `REMODEL_TEST_HANG=main:5` (or `draw:`, `audio:`, `sound:`,
+/// `board:`, `lister:`) makes that
 /// thread sleep 5 s once, in a stage of its own, to see the watchdog's
 /// lines (docs/play.md, "Files"). Costs a flag read otherwise.
 pub fn test_hang(slot: &Slot) {
@@ -231,6 +262,9 @@ impl Watch {
                         secs(now.saturating_sub(s.beat)),
                         s.stage
                     ));
+                } else if s.stage == NOT_STARTED.name {
+                    // A thread of the other board's player (Model 3's
+                    // board model's, in a Model 2 game): not listed.
                 } else if s.counts {
                     rest.push(format!("{} \"{}\" {} ago", s.name, s.stage, secs(now.saturating_sub(s.beat))));
                 } else {
@@ -346,6 +380,39 @@ mod tests {
         }
         let e = w.look(5500, &[snap("main", "emulate", false, 100)]);
         assert!(matches!(&e[0], Event::Over(_)));
+    }
+
+    #[test]
+    fn threads_never_started_are_not_listed() {
+        let mut w = Watch::default();
+        let e = w.look(5000, &[snap("main", "frame", true, 100), snap("board", "not started", false, 0)]);
+        match &e[0] {
+            Event::Hang(t) => assert!(!t.contains("board"), "{t}"),
+            _ => panic!(),
+        }
+    }
+
+    #[test]
+    fn a_watched_thread_is_idle_once_it_ends_or_panics() {
+        static S: Slot = Slot::new("t");
+        assert_eq!(S.snap().stage, "not started");
+        std::thread::spawn(|| {
+            let _w = watched(&S);
+            assert!(S.snap().counts && S.snap().stage == "starting");
+            run!(S, "working");
+        })
+        .join()
+        .unwrap();
+        let n = S.snap();
+        assert!(!n.counts && n.stage == "thread ended", "{n:?}");
+        let r = std::thread::spawn(|| {
+            let _w = watched(&S);
+            run!(S, "about to fail");
+            panic!("a board model's failure");
+        })
+        .join();
+        assert!(r.is_err());
+        assert!(!S.snap().counts && S.snap().stage == "thread ended");
     }
 
     #[test]

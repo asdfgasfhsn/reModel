@@ -312,7 +312,45 @@ translated in a fraction of a second, before the game gets to most of it.
   change what the game does: `make bench-all JIT=1` hashes are the same
   cold and warm.
 - **Shared**: a machine's JITs share one list (run-ahead's machine too,
-  `Machine::enable_jit_with`).
+  `Machine::enable_jit_with`), and so do all the machines of a link
+  session on one screen, on both boards (`setup_cpu`'s `shared`,
+  `m3::linked::machine`): one list a set, kept by the session. A Model 3
+  game's scout (below, "The scout") notes its blocks in the game's list
+  too. A network
+  session's one machine has the set's list as a single game's does.
+  (Before 2026-12-22 a Model 2 link session's other machines each read a
+  copy of the file and their additions were never kept; a Model 3 link
+  session's had none, and a Model 3 Reset game's new machine lost it.)
+- **The PowerPC (Model 3)** keeps one too, as chip `ppc` under the hash
+  of the set's program (the one its save states carry), in the same
+  file and place (`remodel-play`'s Model 3 sets, link play's machines
+  included; the CLI's `m3-boot` and `m3-link-run` with `--jit-cache DIR`). Its entries are pairs: the block's address
+  as the program sees it and where its code was (its physical address),
+  as one hex number (the code's address above bit 32), so a block is
+  planned without looking in the processor's TLB (which would change
+  which of a set's entries is replaced next, the processor's state) and
+  whether the page tables map it now or not (much of `daytona2`'s
+  code is the TLB's: with the starts alone, placed by the BATs, 1,093
+  of its blocks were queued ahead; with the pairs, 7,208). As for the i960's code in RAM, none is
+  queued before the game first runs code in RAM; from then on, 16 at a
+  time at most every 400,000 instructions' time (some 110 a frame, a
+  few tenths of a millisecond of the machine's thread: a list of 5,000
+  is queued in the first second, behind what the game waits for; at
+  450 a frame the boot's frames 3 and 4 took 3 to 6 ms more at the
+  board's pace). A
+  listed block runs only where the game reaches it and its address
+  means that code then (`PpcJit::enter`'s check), its code in RAM
+  still what it was made from, as for any block. When the game reaches
+  a block whose translation is finished, up to 15 others finished and
+  not yet reached are copied into executable memory with it (one
+  `finalize` for the lot, much the cost of one), and become blocks when
+  the game reaches them: putting each in on its own cost
+  `swtrilgy`'s frame 3,217 (602 blocks reached at once) 6.6 ms where
+  it now takes 2.6. Measurements: docs/hw/model3.md, "Performance".
+  In link play the list costs nothing either (a linked `daytona2`
+  measured with and without it at the same load, 2026-12-25: the same
+  board time; what had looked like a cost was the machine's load:
+  docs/hw/model3.md, "Link play").
 
 ### Pre-flight
 
@@ -367,6 +405,114 @@ interpreted outside blocks in its first 100M against 165,000 cold).
 Translating on 8 workers also makes the whole run faster than inline
 (`topskatr` native 5.6 to 4.6 s cold, 4.3 s warm). The state hashes are
 the same in every column.
+
+### The scout (the PowerPC, a set's first session)
+
+The hot-block list helps from a set's second session. In the first, a
+scene that starts hundreds of new blocks at once is slow while the
+workers catch up, the interpreter running the new code meanwhile:
+`swtrilgy`'s attract mode first runs its 3D at frame 641, some 250 new
+blocks in a frame, and of that frame's 1.5 million instructions the
+interpreter ran 220,000 to 280,000 (some 26 ns each, against 5 in a
+first-tier block; counted with the processor's time-stamp counter in
+`Machine::run`, a measuring change not kept): 15 to 17 ms of the board's
+time, where with the list it takes 10.
+
+So a **scout** (`model3::scout`) runs ahead of the game: a copy of the
+game's machine (`Machine::copy_from`, as run-ahead's shadow is) on a
+thread of its own at a lower priority, whose JIT shares the game's
+translations (`PpcJit::scout_beside`, as `beside` does). It runs as fast
+as the host lets it, 6,000 frames: 2,400 of the attract mode, then a
+coin, start pressed every second and the cabinet port's first four
+buttons in turn (`scout::script`; the controls the games share, nothing
+set-specific), a few seconds of the host's time. What it translates is
+in the store when the game gets there:
+
+- **Behind the game.** The scout's translations queue as `Later`, behind
+  every one the game waits for, in one tier (no optimiser), and its
+  thread has the workers' lower priority. It puts what the workers
+  finish in the store once a frame (`share_finished`, 64 at most at a
+  time), whether it reaches those starts again or not.
+- **Taken at once.** The game's JIT takes a translation from the store
+  the first time it reaches its start (before, the third), and a block
+  it has queued itself if the store has it meanwhile.
+- **Nothing of the scout reaches the game.** It has its own memory, and
+  writes no saves and makes no pictures or sound; a translation is taken
+  only for the very instructions it was made from, read from the game's
+  own memory, and runs only where the game reaches it, as a block of the
+  hot-block list's or run-ahead's shadow's does. The state hashes are
+  the same with it and without (`make m3-hitch` prints them).
+- **Where.** The player runs one beside a single game, from where it
+  starts (power-on, or the state it resumes), in every session: not in
+  link play, nor for the launcher's preview, nor on a host of four cores
+  or fewer (one translation worker), and not with `REMODEL_SCOUT=0`. Its
+  blocks go in the set's hot-block list too. `m3-boot --scout` runs one
+  (with `REMODEL_PPC_JIT_BG=1`, the workers), and `--pace` holds
+  `--frame-times`' frames to the board's 60 a second, as the player has
+  them, so that a scout gets ahead as it does in the player (unpaced,
+  `m3-boot` runs some 25 times faster than the board, and the game with
+  it).
+- **What it costs.** Making it (the machine copied) takes 3 to 4 ms of
+  the game's thread once, before the session's first frame (`m3-boot
+  --scout` says so); it then takes a core at the lower priority for a
+  few seconds, and the workers translate what it finds. `swtrilgy`'s
+  process held 249 MB at the most with it where it held 213 without
+  (1,200 frames, sampled every half second, one run each). After a
+  Reset game the new machine's JIT has the list, which holds what the
+  scout translated, so no scout runs again.
+
+`make m3-hitch SET=...` measures it (`tools/m3-hitch.sh`): the
+play-through's script for 3,400 frames held to 60 a second, the workers
+as the player has them (eight here), three runs each way in turn, the
+frames over a frame's time (16.7 ms of the board's) and the longest:
+
+| Set (its long frame) | First session | First, with the scout | Later session | Later, with the scout |
+| --- | --- | --- | --- | --- |
+| `swtrilgy` (641) | 15.3, 15.6, 18.6 (1 over) | 7.2, 7.5, 8.2 | 11.9, 12.2, 14.2 | 7.8, 9.9, 10.3 |
+| `daytona2` (1,039) | 21.0, 21.2, 29.8 (3 over) | 8.3, 8.4, 8.6 | 12.8, 13.4, 15.0 | 8.1, 8.3, 9.9 |
+| `vf3a` (1,070, 1,071) | 12.0, 12.3, 15.8 | 4.6, 4.7, 5.9 | 8.0, 9.3, 10.4 | 4.4, 4.8, 5.1 |
+| `scud` (842) | 9.5, 9.7, 10.0 | 6.3, 6.4, 6.8 | 7.2, 7.4, 7.6 | 6.6, 6.6, 6.7 |
+
+The longest frame of each run, in ms of the board's time (2026-12-29, a
+load of 0.2 to 5, nothing else heavy on the machine; in brackets the
+frames over a frame's time in the three runs together, none where none
+is said). With the scout
+the longest is no longer the scene's start but an ordinary frame (the
+boot's first, or `scud`'s 224), and later sessions gain from it too:
+what the list does not hold (it is the blocks a session translated, and
+the scout runs on into the game from a coin) is translated ahead as
+well. The state hashes were the same in every run of a set
+(`swtrilgy` `5d68a9035e19c951`, `daytona2` `f2aee7cdf72085a1`, `vf3a`
+`e7b954483a9be52a`, `scud` `c7b21ace5c19d749`). Unpaced, without the
+scout, the game is as before: `swtrilgy`'s 3,400 frames in 2.11 to 2.14
+s against 2.17 to 2.24 s on the build before, frame 641 15.8 to 16.1 ms
+against 15.7 to 16.6, the same hash.
+
+Tried first, for the first session, and not kept, so nobody need try
+again (2026-12-29, `swtrilgy`'s frame 641 by `m3-boot --frame-times`,
+unpaced):
+
+- **A block the game keeps reaching while it is queued moved to the
+  front** (every 8th reach): 17.0 to 18.5 ms against 16.9 to 17.2. The
+  line is first come, first served, but what is long is the line's
+  length, not its order.
+- **A start translated later** (its fifth, ninth, seventeenth or
+  thirty-third reach, not its third): fewer blocks (3,900 for 5,100 at
+  the ninth; 19 MB of code for 29) and frame 641 15.5 to 15.8 ms at
+  best (the ninth): a millisecond and a half.
+- **The full register allocator for the first tier**: half the code
+  (10 MB for 20 MB a 4,000 blocks), twice the time to translate (1.75 s
+  for 0.96 s). Where a first-tier block's time goes (Cranelift's own
+  pass timings over 4,000 blocks): lowering 25%, emission 23%, register
+  allocation 19%, building the IR 11%; 412 IR instructions and 5 KB of
+  machine code a block, 26 IR instructions to a PowerPC instruction.
+  The single-pass allocator keeps nearly every value on the stack; a
+  cheaper first tier would be a smaller IR, not another allocator.
+- **Translating ahead from the program's code** (the starts its branches
+  reach from the code run so far): by frame 640 1,903 starts had been
+  reached and 2,904 were reachable, and those held 60 of the 1,186 new
+  starts of frames 641 to 660: the new code (`0x30000` to `0x9FFFF`) is
+  reached through pointers, not by branches from what ran before.
 
 ## Results
 
@@ -970,6 +1116,623 @@ include them, half of type 6's words the bit operations.)
   took 0.85 s to translate.
 - FFLOAT, FFIX, the fixed-point multiplies and the shifter's field
   operations still go through the interpreter's operation.
+
+## The PowerPC (Model 3)
+
+Model 3's processor, a PowerPC 603e (`crates/ppc`), has the third kind
+of JIT here (`jit::ppc`, `crates/jit/src/ppc.rs`; on in `make m3-play`,
+`--no-jit` there turns it off; `m3-boot --ppc-jit`). It is the i960's
+design over again, smaller: a first stage, measured below, with what
+would make it faster listed after.
+
+### Lowering, shared
+
+`ppc::lower` (`crates/ppc/src/lower.rs`) says what an instruction does
+as an `Op` on the register file: the additions and subtractions as one
+form (an operand or its complement, plus an operand, plus a carry in,
+with or without the carry out), multiplies, the logical operations,
+shifts and rotates with their masks, compares into a field of the
+condition register, the operations on its bits, moves of LR and CTR,
+loads and stores of one, two and four bytes with their update,
+sign-extending and byte-reversed forms, and every branch (`b`, `bc`,
+`bclr`, `bcctr`: counting CTR, testing a bit, linking), and of floating
+point the moves, the loads and stores, the arithmetic, the compares,
+the conversions to an integer, and `mftb`. It gives `None` for the
+rest: the other floating-point instructions (the estimates, `frsp`,
+`fsel`, the FPSCR's, any that record into CR1 bar the arithmetic), the
+multiple-word and string moves, divisions, the forms that set the
+overflow bit, and everything that touches the machine state register
+or the translation registers. Those run through the interpreter's own code
+(`Cpu::exec_one`, a call). The interpreter is not built from `lower`:
+it stays plain and is the definition, and nothing else consumes `lower`
+yet (a static recompiler or a WebAssembly back end would).
+
+### Blocks
+
+A block is a straight line: from where execution arrived to the first
+branch that always goes or that links (a branch on a condition is left
+by if taken, and the block goes on if not), the end of its 4 KB page (the address translation of the code
+is checked once a run, for the block's first instruction), 64
+instructions, or an instruction after which the code may mean something
+else (`ppc::lower::ends_block`: a write of the MSR, a segment register,
+a BAT, the decrementer; `rfi`, `sc`, a trap). A start is translated the
+third time it is reached, on the workers (`pool`) in the player and
+where it is wanted in `m3-boot` (so a run repeats in time as well as in
+state). Where there is no block the interpreter runs on down the line
+to the first instruction that does not follow the last, and a block is
+looked for there: so blocks start where branches go and where blocks
+end, not at every instruction of a line (which made 21,649 blocks of
+`vf3a`'s run where 8,721 do, and in the player made each instruction
+of a line being translated cost five of the interpreter's).
+
+On the workers a block is translated in two tiers: first without
+Cranelift's optimiser, which takes a third of the time, and again with
+it, behind what is wanted now (`Urgency::Later`), once it has run 512
+times (`PROMOTE`); the optimised code takes the first's place in its
+block when it comes, if the block's code is still what it was made
+from. While new code waits for its blocks the interpreter runs it, so
+the first tier is what a player sees of a scene's first frames:
+`swtrilgy`'s frame 641, where its attract mode first runs a stretch of
+new code, took 27 to 29 ms of the board's time with the optimiser alone
+and 18 to 20 ms with two tiers (`REMODEL_PPC_JIT_BG=1 m3-boot swtrilgy
+--ppc-jit --frame-times 10`, which translates as the player does; the
+blocks' speed afterwards is the optimiser's). `m3-boot` alone has one
+tier, without the optimiser unless `REMODEL_PPC_JIT_OPT` is set.
+
+- **Registers** stay in the `Cpu`: each use a load, each result a
+  store, at a fixed offset. The instruction count is written back
+  before every call and on leaving.
+- **Memory** is a call an access: `Cpu::load` and `Cpu::store`, which
+  are the interpreter's translation (BATs, TLBs, the 603e's software
+  table search) and then the machine's bus. Nothing is inline yet.
+- **Leaving early.** After a call a block goes on only if the
+  instruction ended at the next one, reached nothing but plain memory
+  and took no time (`Host::left`: for Model 3, an address between the
+  RAM and the ROMs, where the devices are and an access costs
+  `BUS_WAIT`), and left no interrupt to take. An exception (a TLB miss,
+  a program exception, floating point unavailable) is taken by the
+  interpreter's code inside the call, and the block returns.
+- **Code in RAM.** The games copy their programs to RAM. A page a block
+  was made from is watched (`Host::watch`), and the words of its blocks
+  marked (`Host::code_at`; the Model 3 bus keeps a bit a word of RAM):
+  the bus notes a write to a marked word, by the CPU or by a device's
+  copy, and that ends the block that made it after that instruction.
+  Before the next block runs, each block of the page is compared with
+  the words it was made from (a block keeps them): those whose words
+  changed are thrown away, the rest kept and the page watched again. A
+  translation is installed only if its words are still in memory then,
+  and its page is watched from then. A page written over its blocks 16
+  times is left to the interpreter. Stores to a watched page go through
+  the bus (none in line), but data written beside code ends nothing.
+- *Found 2026-12-14 (`dirtdvls`):* its program keeps variables on
+  three of its code pages: the exception vectors' page (0x3ec, written
+  by the handlers at 0x53c and 0x93c on each interrupt, 0x4fc, 0x6ed,
+  0x7f6, 0xe74 to 0xebb), the next (0x1256 and 0x1258) and 0x5a000,
+  whose code at 0x5ab54 to 0x5ae9c writes words from 0x5a55c to 0x5a618
+  (1.0 as a float, among others). From frame 1,913 those were written
+  every frame, and with the page thrown away on any write all three were
+  given up by frame 1,980: blocks ran 38% of its instructions to 2,700
+  frames instead of 96%, and in the player it fell to 0.86 of the
+  board's speed. Over 3,900 frames, noting every write to a code page
+  (the words not marked) still cost 3.1 million block exits and 296
+  million block compares, 133 s of `m3-boot`'s time to the marked
+  words' 6.6 s; the marked words were written none of those times.
+  `m3-boot dirtdvls --ppc-jit` to 1,900, 2,300 and 2,700 frames took
+  2.2, 11.2 and 19.8 s and now 0.8, 1.2 and 1.7 s (with the faster
+  search for the block device's answer, docs/hw/model3.md), the hashes
+  unchanged. No
+  set measured (below and in docs/hw/model3.md's hash list) writes over
+  its translated code.
+- **No linking**: every block returns to the dispatcher (below, "One
+  block to the next"). Links from a block's exits to the blocks they go
+  to were tried in December 2026 and were slower (docs/hw/model3.md,
+  "Performance").
+- **Code kept once, by its instructions** (`ppc::Shared`): a block's
+  machine code depends only on where it starts and its instructions (it
+  reaches the machine through its arguments and the helpers, the same
+  functions for every machine), so the translations are kept by those,
+  in a store that the JITs of run-ahead's two machines share
+  (`PpcJit::beside`; docs/play.md, "Run-ahead on Model 3"). Before
+  translating, a JIT takes the store's translation of the very
+  instructions its machine has there, if there is one (the other's, or
+  its own from before the code was written over and back), so nothing
+  is translated twice and nothing one machine wrote reaches the other.
+  Each keeps its own blocks, watched pages and memory maps; the store's
+  code is freed with the last JIT that shares it.
+- Not done: Cranelift's memory gives each install (`finalize`) pages of
+  its own, so the code takes about 1.6 times its bytes in resident
+  memory (`vf3a` at frame 1700: 18.6 MB of code in 30 MB of executable
+  pages). Packing installs into shared pages would take a memory
+  provider of our own.
+
+### Timing stays exact
+
+The machine (`model3::Machine::run`) does what it does before every
+interpreted instruction (the frame interrupt, the status bit's turn, a
+SCSI script's end, the interrupt line), then runs the block at the PC
+only if all of it fits in the time before anything is next due
+(`quiet_until`, the bound the wait-loop skip uses: the next frame, the
+status bit, a script's end, the serial port free, the decrementer
+passing zero) and before the run's end, with no interrupt to take and
+the processor not stopped. Otherwise the interpreter runs one
+instruction. Two details cost a wrong hash each before they were
+right: the bus is told the time of the last instruction after a block
+as after an interpreted one, and the serial port's interrupt, which the
+machine judges by that time (one instruction behind), is looked for one
+instruction ahead before a block is entered. The wait-loop skip sees
+the same branches (a block ends at each) and probes on the interpreter
+as before.
+
+### Correctness
+
+- `make jit-test` / `make check`: random programs on the JIT and the
+  interpreter, compared after every block (every register, the TLBs,
+  what is pending, the memory, a device's state): 600 programs of 1,024
+  instructions twice over in the release build (40 in `make check`),
+  each with handlers at the exception vectors, writing over their own
+  code, reaching a device, setting the decrementer, and cut by runs of
+  1, 2, 3, 7, 50, 1,000 and 4,096 instructions. It found the update
+  forms with rA = 0 (the address is written to r0 though r0 as a base
+  is zero) on its first run.
+- `crates/model3`'s tests: a program with the frame interrupt, the
+  decrementer and a wait loop, with and without the wait skipped,
+  against the interpreter at 400 odd lengths of time; and `vf3a`'s boot
+  (with the ROMs), 120 million instructions' time.
+- `m3-boot --ppc-jit-check`: each block that reached only memory is run
+  again on the interpreter (its stores undone first) and the run stops
+  where the two differ. Whole runs of `vf3a` and `scudj` pass it.
+- The state hash (`Machine::hash`) of the three benchmark runs is the
+  interpreter's (below).
+
+### Results
+
+`m3-boot`, one run each, on this machine with other work going on
+(2026-12-11); the wait-loop skip on in both:
+
+| Run | State hash (both) | Interpreter | JIT | Blocks, instructions (the interpreter's) | Of the instructions run, in blocks |
+|---|---|---|---|---|---|
+| `vf3a`, a credited fight, 3,720 frames | `8fe4458130dc6960` | 42.9 s | 15.6 s | 10,541, 160,370 (2,960) | 89.5% |
+| `scudj`, a coin and a race, 5,400 frames | `be9bd67dab6e67be` | 45.3 s | 17.5 s | 7,326, 95,247 (1,971) | 84.3% |
+| `srally2`, a coin and a stage, 4,320 frames | `28c3ec6d9ad53411` | 23.5 s | 9.8 s | 8,699, 171,469 (3,465) | 73.5% |
+
+(The runs are of whole frames, 1,666,668 instructions each, so their
+hashes are not those of docs/hw/model3.md's table, whose runs are of
+round numbers of instructions. The times of one run differ from
+another's by a tenth on this machine: compare within a row.)
+Translation took 1.3 to 2.2 s of each run (in `m3-boot` it is in the
+run's time) and 22 to 44 MB of code.
+
+In the window, where translation is on other threads and with the
+optimiser (below), the board model of `vf3a`'s first 40 s takes 5.7 ms
+a frame, and 12.2 ms on the interpreter alone.
+
+### One block to the next
+
+A block that ends in the ordinary way says the block at the new PC may
+be run at once (`Ctx::chain`), and `PpcJit::enter` then runs it without
+going back to the machine, if it is in the first table and fits in what
+is left of the room. What the machine looks at between blocks cannot
+have changed: nothing is due inside the room, and the interrupt lines
+change only by ways that end a block otherwise (one that reached more
+than memory goes back to the machine, unless `Host::resume` let it go
+on).
+
+After an exception, an `rfi`, or an instruction that changes only the
+MSR, a segment or a TLB (`ppc::lower::only_translates`: `mtmsr`, `isync`,
+`tlbli`, `tlbie` and their like), the dispatcher first looks again for
+an interrupt to take, for the translation of code addresses
+(`Cpu::code_key`: MSR[IR], MSR[PR] and the instruction BATs) and for the
+tables of data pages, and then goes on too.
+
+The block's code is found to be where it was made from once for each
+translation of code addresses, not at every run. Where the page tables
+place it, a fetch also marks its instruction TLB entry as the one of its
+set last used, which is the processor's state. The dispatcher keeps, for
+the last pages of code so found (`Placed`, 64 by page number), where
+they were and what a fetch does to those marks, good until a segment or
+an instruction TLB entry is written (`Cpu::code_translations`): going
+from page to page then takes no search of the TLB.
+
+A taken branch that goes back by less than 256 bytes (`BACK`, which is
+Model 3's `idle::REACH`) is the machine's to look at, as it may end a
+pass of a loop that waits. It is followed all the same while loops are
+let, as a block's own loop is, and also if the last such branch went
+somewhere else (`PpcJit::last_back`): the machine tries a loop only from
+its second pass in a row, and is told where the last one followed went
+(`PpcJit::back`).
+
+Going on so took `vf3a`'s run from 18.5 s to 15.6 s when it came, and
+the last two rules made `daytona2`'s returns to the machine a third of
+what they were. `m3-boot --ppc-jit-check` runs each block on its own.
+
+### Registers held
+
+The emitter keeps what a block has read or written of the processor's
+32-bit registers (the GPRs, CR, XER, LR, CTR, the MSR) in values of its
+own, and stores the written ones (`Emit::sync`) before anything that may
+leave the block or that reads the processor itself: a load or store, a
+branch, a call of the interpreter's (after an instruction of the
+interpreter's nothing is held; after its floating-point functions not
+the CR). Without Cranelift's optimiser this gains nothing (its quick
+register allocator keeps every value on the stack); with it, as in the
+window, `vf3a`'s run is 3% shorter.
+
+### A loop in a block
+
+A block with a branch to its own start (not one that links) goes round
+inside itself when the branch is taken, instead of leaving for the
+dispatcher to enter it again: if the whole block fits again in the room
+it was given, and the machine lets it. The count of instructions is
+kept as the passes go, so a call made in a later pass tells the bus the
+right time. Model 3 lets it for as long as its wait-loop skip would not
+try a pass anyway (`idle::IdleSkip::retry_at`: 4,096 instructions after
+two passes that were no fixed point), and notes where the branches went
+as the interpreter would have, so a loop that waits is still found and
+skipped at the same instruction. Block entries halved (`vf3a` 333
+million to 161 million), `vf3a`'s run went from 21.9 s to 18.6 s, and
+the start-up tests' frames, which are short loops and took 19 ms each,
+no longer run late: the first 170 frames take 1.2 s in `m3-boot` where
+they took 3.7 s.
+
+### Plain memory, inline
+
+A load or store calls the bus only when it must. The machine says what
+of its memory is plain (`Host::plain`: on Model 3 the 8 MB of RAM and
+the program ROM; not the second RAM, which takes bus time to reach, and
+nothing while reads are traced), and for each translation of data
+addresses the processor has been in (`Cpu::data_key`: MSR[DR], MSR[PR]
+and the data BATs) the JIT keeps two tables with an entry for each 4 KB
+page of addresses: what to add to an address in the page for where its
+byte is in the host's memory, or 0. One is for loads and one for
+stores; a store's entry is 0 as well for a read-only BAT, for the ROM
+and for a page translated code was made from, which so still goes
+through the bus and is noticed. A block reads the entry, and with one
+(and an address that is a multiple of the size, so inside the page)
+loads or stores there with the bytes swapped; otherwise it calls as
+before. Pages the segments and the TLB translate always call. A block
+that stored inline tells the machine after (`Host::stored`: the
+wait-loop detector asks whether a pass wrote). A single is widened and
+narrowed with the host's conversions where they are exact, and by
+`ppc::fp`'s otherwise (a NaN, an infinity, a double no single holds).
+In check mode stores are not inline (they are logged to be undone).
+
+Blocks translated in the background (the window) go through Cranelift's
+optimiser: they run a tenth faster and take two and a half times as
+long to make, which a run that waits for its translations
+(`m3-boot --ppc-jit`) loses more by than it gains. `REMODEL_PPC_JIT_OPT=1`
+turns it on there (the same hashes), and the random-program test runs
+every other program with it.
+
+### Not done, and next
+
+2.4 to 2.75 times the interpreter is what this gives; a run of a
+block is 6 to 8 instructions long on average (letting blocks go on past
+a branch not taken made them a sixth longer and the run no faster).
+
+Three sampled profiles of `vf3a`'s run (its stack taken under `gdb`
+every so often; there is no `perf` here; rough) said what to do next
+each time:
+
+- First, a third of the time was in the interpreter's floating-point
+  instructions called from blocks, a fifth in the translated code and a
+  fifth in the calls for memory. Of 1,318 million instructions blocks
+  ran, 124 million were loads, 82 million stores and 313 million the
+  interpreter's (`lfs` 61 million, `fmuls` 42, `fmadds` 41, `mftb` 37,
+  `fsubs` 28, `stfs` 26; `REMODEL_PPC_JIT_CALLS=1 remodel m3-boot ...
+  --ppc-jit` prints the list, and counting slows the run by a quarter).
+  Lowering floating point took the run from 26.6 s to 22.8 s.
+- Inline memory then made the run itself no more than a tenth faster,
+  and in `m3-boot` its longer translation took that back: the calls
+  were not where the time was.
+- Now (332 samples) about 45% is in the translated code itself, 12% in
+  `ppc::fp`'s arithmetic behind its calls, 15% in getting from one block
+  to the next (`Machine::translated`, `PpcJit::enter`, the look-up) and
+  the rest in the devices and the interpreter.
+
+**Pages the data TLB maps** are in the tables too (`Fast::note`).
+`vf3a` reaches its RAM through its own page tables, so its loads and
+stores were the TLB's to place and all went through the bus: 99
+million calls in a run of 3,000 frames. Now a load or store that has
+gone through the bus by a TLB entry puts that page in the current
+map's tables, in place of the page of the same set of the TLB (the 603e's has
+32 sets of two). One page a set, the entry last used: a use of an
+entry tells the TLB which of its set to replace next, which is the
+processor's state, and a use of the entry last used leaves that as it
+is. A page is stored to in line only if its entry lets it be and is
+marked changed (the first store to a page is a miss, for the game's
+handler). The pages are taken out again when a segment register or a
+TLB entry has been written (`Cpu::translations`, counted by `mtsr`,
+`mtsrin`, `tlbie`, `tlbld` and `tlbli`), and a set's when the TLB's
+bits of what to replace no longer say its page was the last used
+(the interpreter used the other). The calls fell to 30 million and the
+run from 13.5 s to 12.7 s: again the calls were not where the time was.
+
+**Floating-point arithmetic is the host's, in line** (`Emit::fp_arith`),
+where that is `ppc::fp`'s to the bit; `vf3a` did 230 million of these
+instructions through a call in a run of 3,000 frames (one in seven of
+those it ran), `srally2` 70 million. `ppc::fp` rounds to nearest with
+the host's own arithmetic, raises only the invalid and divide-by-zero
+flags, and sets FPSCR[FPRF] to the result's class. So a block computes
+the result itself when:
+
+- the rounding mode is to nearest (FPSCR[RN] zero; `fp` counts the
+  others);
+- the result is no NaN: then no operand was one and nothing was
+  invalid, and no flag is raised;
+- nothing is divided by zero (the flag);
+- for a single's instruction (`fadds` and the rest), every operand is a
+  value a single holds: the single's arithmetic then rounds the exact
+  result once, which is what `fp` does by its longer way (round to odd,
+  then to single). A block knows this of a register without looking
+  when a single's load or arithmetic put it there (`Emit::singles`);
+  otherwise it looks (to single and back: the same bits);
+- the instruction does not write CR1.
+
+It then writes the register and the class (`Emit::fp_class`). Anything
+else is the call, as before. MSR[FP] is looked at once in a block, not
+at each instruction, until the interpreter is next called. `vf3a`'s run
+went from 12.6 s to 10.4 s, `srally2`'s from 6.8 s to 6.3 s, to the
+same state hashes; with the optimiser, 11.9 s to 9.8 s of running.
+
+**The registers a block has written stay in its own values past a load
+or a store.** They used to be stored before each one, since its slow
+path's call may end the block. Now the slow path stores them itself
+(`Emit::spill`, in its cold block; at most `MOST_SPILLED`, past which
+they are stored on the main line once), and the way out after the call
+stores only what the instruction wrote after it. With the two changes
+above, `vf3a`'s 3,000 frames: 10.8 s of running to 8.9 s translated
+quickly, 9.4 s to 6.9 s with the optimiser (which the window uses: its
+board model went from 6.5 ms a frame to 5.3). Translating takes longer
+for the floating point in line: 1.7 s to 2.2 s quickly, 4.0 s to 5.2 s
+with the optimiser, which in the window is the workers' time.
+
+**Where the time of a run goes** was then measured, by a timer's
+interrupt noting where the program was a thousand times a second (a
+temporary one in the CLI, not kept; translating left out). Of `vf3a`'s
+5.6 s of running with the optimiser, the translated code was under
+half: 2.6 s. The rest was around it, and three things there were made
+cheaper, to the same state hashes:
+
+- **The SCSI chip's memory moves were made a word at a time through the
+  whole map**, 190 MB of them in the 3,000 frames (the games send the
+  3D hardware its frame so): 0.75 s. A move of words from the RAM to
+  one of the 3D hardware's memories that only keeps what is written is
+  now one copy (`Bus::copy_at_once`, `pci13::Device::keep`); any other
+  is made as before.
+- **The dispatcher made the two keys of the address translation** (nine
+  words each) at every entry and compared them with the last: the
+  compare read as a block what had just been written a word at a time,
+  which the processor waits on. It now compares the registers where
+  they are (`Cpu::code_key_is`, `Cpu::data_key_is`): 0.3 s.
+- **A block ended at every access that left plain memory**, since such
+  an access takes time (`BUS_WAIT`) and may have changed what the
+  machine looks at before a block: 12.5 million times in `vf3a`'s run
+  (8.7 million of them reads of the data ROM's banked window, 3 million
+  the tile generator's memory) and 12.6 million in `srally2`'s. The
+  block now goes on where the machine would only have come straight
+  back (`Host::resume`, asked by the load's or store's helper): the bus
+  counts the time the access took, and says yes if the interrupt line
+  is still as the processor has it (by the old time and the new, as
+  `Machine::translated` asks), no watched page was written, and there
+  is room for the rest of the block before a script stops or the serial
+  port is free; it gives the count blocks may now run to, which the
+  access may have brought nearer (a script started). The block's count
+  on entry is moved on by the time taken (`Emit::rebased`). Not while
+  each block is run again to be compared (`--ppc-jit-check`): a block
+  that reached a device cannot be. All but 124,000 of `vf3a`'s 12.5
+  million went on.
+
+`vf3a`'s 3,000 frames after these: 6.9 s of running to 5.9 s with the
+optimiser, 8.9 s to 7.7 s without; `scudj`'s 5.0 s to 4.0 s;
+`srally2`'s, four fifths of which is skipped waiting, 4.2 s to 4.1 s.
+
+**Fewer instructions are the interpreter's.** `vf3a` handed it 22.9
+million in the 3,000 frames, a call and a decode each, and `srally2`
+5.3 million; now 1.3 million and 82,000. A block has of its own:
+
+- `divw` and `divwu` (`Op::Div`), with the interpreter's quotients
+  where none can be had (by zero; the least number by -1): the host's
+  divide is given 1 to divide by there, and the result chosen after.
+- `stfiwx` (`Op::StoreFpWord`): a store of the register's low word.
+- `fctiwz` of a number that is in a word's range once cut off: the
+  host's conversion, no flag raised. `frsp` when the rounding is to
+  nearest and the operand is a number: the host's, with the class as
+  for the arithmetic.
+- `sync`, `eieio`, `dcbf`, `dcbst`, `dcbt`, `dcbtst`: nothing
+  (`Op::Nop`), as in the interpreter.
+
+And by a short call with no decode and no look at the bus:
+`fres`, `frsqrte`, `fsel`, `mcrfs`, and `frsp` and `fctiwz` otherwise
+(`Cpu::fp_other`, `Cpu::fp_to_int`); the decrementer read by `mfspr`
+(`Op::Mfdec`, `Cpu::read_dec`), which is the supervisor's: with MSR[PR]
+the interpreter takes the exception. The later board's copies to the 3D
+hardware are also made in one go now, as the first board's are
+(`Bus::run_copy_at_once`): a fifth of `srally2`'s running time went on
+them a word at a time.
+
+Running time after these, with the optimiser: `vf3a` 5.9 s to 5.5 s,
+`srally2` 4.1 s to 3.4 s, `scudj` 4.0 s to 3.7 s.
+
+**The floating-point code calls far less.** Counting the calls blocks
+still made for floating point found tens of millions a run: in `vf3a`'s
+3,000 frames 10.8 million compares, 10.4 million `fctiw`, 7.9 million
+`fmuls` and 5.9 million of the rest (`frsqrte`, `mcrfs`); in `scudj`'s
+13.6 million `fmuls`. And every arithmetic instruction that did not call
+worked out the class of its result for FPSCR[FPRF], some 25 host
+instructions that nothing reads but `mffs`, `mcrfs` and the recording
+forms. Now:
+
+- **The class is left for later** (`Emit::class_later`, `settle`): the
+  block stores the result's bits and whether a single's instruction
+  made it (`Ctx::fprf_bits`, `fprf_kind`), and the FPSCR gets its bits
+  from them only before something reads it or writes them itself (the
+  interpreter's instruction, the calls for floating point) and before
+  the dispatcher returns. Outside `enter` the processor's FPSCR is
+  always whole.
+- **Compares are in line** (`fcmpu`, `fcmpo` of two numbers): the
+  condition register's field in the block's own value of it, no
+  registers stored first, and FPSCR[FPCC] left for later over the class
+  (`Ctx::fprf_cmp`). With a NaN, the call.
+- **`fctiw`** as `fctiwz` was: the host's rounding to nearest then its
+  conversion, when the FPSCR rounds to nearest and the result is in a
+  word's range.
+- **A single's product of doubles** (`Emit::single_product`). `fmuls`
+  called whenever an operand was not a value a single holds, and the
+  games multiply the estimates of `frsqrte` (doubles) so. It is now
+  `fp::mul`'s own way in line: the double product, rounded to odd by
+  its exact error (a fused multiply-add), then to a single.
+- Whether the FPSCR rounds to nearest is asked once in a block, not by
+  each instruction (`Emit::rounds_to_nearest`; only the interpreter's
+  instructions change it).
+
+**More of the ROM is plain memory.** Counting the loads that still
+called, by where they read, showed 10.2 million of `vf3a`'s 26 million
+reading the data ROM where it shows under the program (0xFF800000 up
+to the program: tables), which takes no time on the bus but was not
+among the memory `Bus::plain` offers. It is now. (The note here before
+this, that those loads were of pages two to a TLB set, was a guess and
+wrong.) What is left of `vf3a`'s and `scudj`'s is the data ROM's banked
+window, 8 million loads a run, reached through the TLB and taking time;
+of `srally2`'s, the registers at 0xFE1xxxxx (4 million), the later
+board's device at 0xC2000000, the 2D device and the window.
+
+Running time after these, with the optimiser: `vf3a` 5.5 s to 4.5 s,
+`scudj` 3.7 s to 3.1 s, `srally2` 3.4 s to 3.2 s; translation is less
+too (`vf3a` 5.3 s to 4.7 s, 23.8 MB of code to 18.6 MB), the class
+being most of what a floating-point instruction's code was.
+
+**Tried, and not kept: blocks that jump to the next themselves.** With
+the blocks in Cranelift's `tail` convention (entered from Rust through
+one small function of the usual convention), a block ended by looking
+its successor up in a table of links by address (the block's code, its
+length and the translation it was checked under) and jumping there,
+with no return to `enter`'s loop. It ran as the interpreter did and
+`enter`'s share of the samples went from 8% to 1.5%, but the time went
+into the blocks instead: the look-up, the limit's check and the frame's
+undoing and making cost what the dispatcher's loop had, so the runs
+took the same time to within a percent, and translation took 17% longer
+(the convention wants frame pointers kept, and every way out of a block
+grew). What a transition costs is mostly the registers stored and
+loaded again and the frame, which a jump does not save; that would
+take blocks that pass registers to one another, or longer blocks.
+
+**The floating-point registers are kept in a block's values**
+(`Emit::fpr`). Attributing the samples inside translated code to host
+instructions showed nothing dominant, but a sixth of them at moves
+between the integer and vector registers and conversions between
+single and double: each instruction loaded its operands as 64 bits,
+made doubles of them, for a single's instruction singles of those, and
+went back the same way with the result. A block now has each register
+it has read or written as a double, and beside it, where it has made
+them, the 64 bits (`fpr_bits`: what `fctiw` made, for `stfiwx`) and the
+single the host converts it to (`fpr_single`: what a single's
+arithmetic, `frsp` or a single's load had before widening it). Unlike
+the other registers these are stored as they are written, so the calls
+(which read the registers themselves) need nothing stored first; after
+a call the register is read back. `fmr`, `fneg`, `fabs` and `fnabs`
+are the host's operations on the sign, which leave a NaN's bits alone
+as the PowerPC's do. A single stored from a register known to hold a
+single's value needs only to be a number for the host's conversion to
+be `fp::double_to_single`'s. The three runs take the same states;
+running time (the optimiser on, translation taken off) went from 4.52
+to 4.33 s for `vf3a`, 3.21 to 3.18 for `srally2`, 3.08 to 2.98 for
+`scudj`.
+
+**`srally2`'s figures above are of the board at 100 million
+instructions a second.** The model now runs the later board at 166.7
+million (`docs/hw/model3.md`, "The later board": the game could not
+keep its races at 60 pictures a second with fewer), so the same length
+of the game is `--steps 12000000000` (4,319 frames, state hash
+`aca449028202e54b` translated either way and on the interpreter's
+check), which takes 5.6 s with quick translation and 4.7 s with the
+optimiser: the game has more instructions to run in each frame, and
+uses them.
+
+**Tried, and not kept: blocks that follow their branches.** A block
+went on at the target of a branch inside its 4 KB page: straight on
+for `b`, and for a branch on a condition with the taken way's
+instructions translated as a side of the block (each way with its own
+copy of what the emitter knows, a short branch back still under the
+dispatcher's `loops`), to a depth and a total that were tried from
+none and 64 to three and 192. Runs of blocks fell by up to 45% and the
+states were the same, but the running time moved by less than its
+noise (within 5% either way) while the translated instructions and the
+time to translate them grew by 30% to 150%. With the jump between
+blocks above, that is two measurements that the dispatcher is not
+where the time goes.
+
+**A block is kept while the TLB does not hold its page** (2026-12-13).
+`daytona2` and `dayto2pe` run their races' code through the page
+tables. When a block was reached whose page the instruction TLB did not
+hold just then, it was thrown away as if its address had come to mean
+other memory; the interpreter took the miss, the game's handler put the
+same page back, and the block was found hot and translated again: 47
+blocks a frame for as long as a race went on, about 110 different ones
+over and over, with 240 KB of code a frame that is never given back. In
+the window that was eight workers at a quarter of a core each, and a
+processor at 100 degrees slowing itself down. `PpcJit::enter` now leaves
+such a block alone and lets the interpreter take the miss. Only one
+whose address really means other memory goes (`Stats::moved`, which
+`m3-boot` prints: none in any set run).
+
+| 4,400 frames, into a race | Blocks translated | Code | Run |
+|---|---|---|---|
+| `daytona2` | 80,603, now 8,537 | 377 MB, now 28 | 29.7 s, now 10.9 |
+| `dayto2pe` | 99,391, now 8,326 | 400 MB, now 27 | 34.0 s, now 13.5 |
+
+The states are the same, and the seven other sets run
+(`vf3a`, `scudj`, `srally2`, `fvipers2`, `harley`, `lostwsga`, `vs2`)
+translate the blocks they did.
+
+**Code the page tables place goes from block to block too**
+(2026-12-13). `daytona2` driven round its course (not standing against
+the first wall, as in the runs above) ran 90,000 blocks and 840,000
+instructions a frame and took some 8.5 ms over it, a quarter of it in
+the translated code: every block reached through the page tables went
+back to the machine, and so did every step of the game's own handler
+for a TLB miss, 2,700 of them a frame. Now:
+
+- `enter` goes on to such a block after a look in the instruction TLB
+  (`Cpu::code_addr`), which is what the interpreter's fetch does and
+  leaves the TLB the same choice of what to replace; none is needed
+  while the blocks stay in one page and no entry is written.
+- A block that ends in an exception, or in an `rfi`, goes on to the next
+  (`ELSEWHERE`) with the translations chosen again, unless it reached
+  more than memory or an interrupt can now be taken.
+- `tlbld` does not end a block; `mfspr` and `mtspr` of the registers a
+  handler keeps things in (SRR0, SRR1, SPRG0 to 3, DSISR, DAR, the TLB
+  miss's) are a load and a store (`Op::MfKept`, `Op::MtKept`), and `tw`
+  and `twi` a compare, with the interpreter for the trap (`Op::Trap`).
+  The game has 4,000 `twi` a frame and takes none of them.
+
+That frame takes 5.0 ms (translation left out of both figures). The
+states are the interpreter's in all nine sets (`vf3a`, `scudj`,
+`srally2`, `fvipers2`, `harley`, `lostwsga`, `vs2`, `daytona2`,
+`dayto2pe`).
+
+Most of the interpreted instructions the statistics show are not run at
+all: they are the waits the machine skips (`wait_loop`). Of `vf3a`'s 5
+thousand million instructions the interpreter runs 3.6 million, mostly
+where a block does not fit before something is due.
+
+What is left, in the order it would be tried:
+
+- **The check after each load and store**: the fast path sets a status
+  of "go on" and tests it with the slow path's; it could jump past.
+- The instructions still the interpreter's in `vf3a`'s run: `mfspr`
+  350,000 (not the decrementer), `stmw` 300,000, `lmw` 215,000.
+- The loads that still call (above): the data ROM's banked window
+  takes time and is reached through the TLB, so each is a call, the
+  interpreter's translation, the bus and `Host::resume`; a shorter way
+  for memory that only takes time would serve them. `srally2`'s are
+  devices' registers.
+- `frsqrte` (4 to 6 million calls a run) and `mcrfs` (1.5 to 2 million)
+  still call.
+- The translated code is over half of the running time, at some seven
+  host cycles a PowerPC instruction, with no one kind of host
+  instruction standing out in the samples.
+- Two tiers: quick translation first and the optimiser for blocks that
+  run often, so `m3-boot` could have both.
 
 ## A WebAssembly back end (sketch)
 

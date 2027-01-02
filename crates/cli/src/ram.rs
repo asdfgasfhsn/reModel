@@ -32,13 +32,13 @@ enum Cond {
 }
 
 /// Work RAM copied at one frame: (base address, bytes) per RAM.
-type Snapshot = Vec<(u32, Vec<u8>)>;
+pub(crate) type Snapshot = Vec<(u32, Vec<u8>)>;
 
 /// One rule: conditions that all hold.
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct Rule(Vec<Cond>);
+pub(crate) struct Rule(Vec<Cond>);
 
-fn number(s: &str) -> Option<u32> {
+pub(crate) fn number(s: &str) -> Option<u32> {
     match s.strip_prefix("0x") {
         Some(h) => u32::from_str_radix(h, 16).ok(),
         None => s.parse().ok(),
@@ -46,7 +46,7 @@ fn number(s: &str) -> Option<u32> {
 }
 
 impl Rule {
-    fn parse(s: &str) -> Result<Rule, String> {
+    pub(crate) fn parse(s: &str) -> Result<Rule, String> {
         let mut conds = Vec::new();
         for t in s.split('/') {
             let (k, v) = match t.split_once('=') {
@@ -95,10 +95,29 @@ impl Rule {
 /// `width` bytes that pass `first` on the first snapshot and `rules[i]`
 /// between snapshot i and i+1, within `region`; each with its values.
 fn search(snaps: &[Snapshot], width: usize, first: &Rule, rules: &[Rule], region: (u32, u32)) -> Vec<(u32, Vec<u32>)> {
-    let read = |s: &Snapshot, ram: usize, o: usize| -> u32 {
-        let b = &s[ram].1;
+    search_in(snaps, width, first, rules, region, false)
+}
+
+/// The bytes `b[o..o + width]` as a number: little-endian (Model 2's
+/// i960), or big-endian (`big`, Model 3's PowerPC).
+fn value_of(b: &[u8], o: usize, width: usize, big: bool) -> u32 {
+    if big {
+        (0..width).fold(0u32, |v, i| v << 8 | b[o + i] as u32)
+    } else {
         (0..width).fold(0u32, |v, i| v | (b[o + i] as u32) << (8 * i))
-    };
+    }
+}
+
+/// [`search`] over RAM of either byte order (`big`: Model 3's).
+pub(crate) fn search_in(
+    snaps: &[Snapshot],
+    width: usize,
+    first: &Rule,
+    rules: &[Rule],
+    region: (u32, u32),
+    big: bool,
+) -> Vec<(u32, Vec<u32>)> {
+    let read = |s: &Snapshot, ram: usize, o: usize| -> u32 { value_of(&s[ram].1, o, width, big) };
     let mut out = Vec::new();
     for (ram, (base, bytes)) in snaps[0].iter().enumerate() {
         let mut o = 0;
@@ -164,7 +183,7 @@ fn snapshots(roms: &RomSet, script: &model2::input::InputScript, at: &[u64]) -> 
     Ok(out)
 }
 
-fn frames_list(s: &str) -> Result<Vec<u64>, String> {
+pub(crate) fn frames_list(s: &str) -> Result<Vec<u64>, String> {
     let v: Result<Vec<u64>, _> = s.split(',').map(|f| number(f.trim()).map(u64::from).ok_or(f)).collect();
     let v = v.map_err(|f| format!("--at: {f:?} is not a frame number"))?;
     if v.windows(2).any(|w| w[0] > w[1]) {
@@ -173,7 +192,7 @@ fn frames_list(s: &str) -> Result<Vec<u64>, String> {
     Ok(v)
 }
 
-fn width(s: &str) -> Result<usize, String> {
+pub(crate) fn width(s: &str) -> Result<usize, String> {
     match s {
         "b" => Ok(1),
         "w" => Ok(2),
@@ -238,7 +257,7 @@ pub(crate) fn decode(def: &tour::ValueDef, raw: u32) -> Value {
 }
 
 /// `names` (all of the table's if empty) from the table, in the order asked.
-fn pick<'a>(table: &'a [tour::ValueDef], names: &[String]) -> Result<Vec<&'a tour::ValueDef>, String> {
+pub(crate) fn pick<'a>(table: &'a [tour::ValueDef], names: &[String]) -> Result<Vec<&'a tour::ValueDef>, String> {
     if names.is_empty() {
         return Ok(table.iter().collect());
     }
@@ -256,12 +275,17 @@ fn pick<'a>(table: &'a [tour::ValueDef], names: &[String]) -> Result<Vec<&'a tou
 /// The values `defs` at each snapshot: `[{name, addr, width, kind, note,
 /// values: [one per frame]}]`.
 fn read_values(defs: &[&tour::ValueDef], snaps: &[Snapshot]) -> Result<Vec<Value>, String> {
+    read_values_in(defs, snaps, false)
+}
+
+/// [`read_values`] over RAM of either byte order (`big`: Model 3's).
+pub(crate) fn read_values_in(defs: &[&tour::ValueDef], snaps: &[Snapshot], big: bool) -> Result<Vec<Value>, String> {
     defs.iter()
         .map(|d| {
             let vals = snaps
                 .iter()
                 .map(|s| {
-                    read_raw(s, d.addr, d.width)
+                    read_raw_in(s, d.addr, d.width, big)
                         .map(|r| decode(d, r))
                         .ok_or_else(|| format!("{}: {:#x} is not in work RAM", d.name, d.addr))
                 })
@@ -504,9 +528,14 @@ fn script_of(label: &str, c: &tour::Common, game: &romset::Game) -> Result<model
 
 /// The `w` little-endian bytes at `addr` of a snapshot, if that is work RAM.
 fn read_raw(snap: &Snapshot, addr: u32, w: usize) -> Option<u32> {
+    read_raw_in(snap, addr, w, false)
+}
+
+/// [`read_raw`] of either byte order (`big`: Model 3's).
+pub(crate) fn read_raw_in(snap: &Snapshot, addr: u32, w: usize, big: bool) -> Option<u32> {
     snap.iter().find_map(|(base, b)| {
         let o = addr.checked_sub(*base)? as usize;
-        (o + w <= b.len()).then(|| (0..w).fold(0u32, |v, i| v | (b[o + i] as u32) << (8 * i)))
+        (o + w <= b.len()).then(|| value_of(b, o, w, big))
     })
 }
 

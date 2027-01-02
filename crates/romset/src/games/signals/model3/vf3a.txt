@@ -1,0 +1,21 @@
+# Virtua Fighter 3 (Model 3, `vf3a`; `vf3` and `vf3c` share its addresses for the cheats) bezel signals
+# (docs/games/vf3a.md, "Bezel signals"), in the format of
+# crates/romset/src/games/signals.rs.
+# Wired: `games::m3_signals_text`, read through the Model 3 board's signal port (`model3::signals`).
+# BYTE ORDER: big-endian. Every ADDR is as the PowerPC sees it and every word is read most significant
+# byte first; the port says so
+# (`SignalPort::big_endian`) and the reader turns each word.
+# Frames are from power-on with the play-through keys (tools/m3-playthrough.sh vf3a), or an idle
+# player 1 (coins, start, nothing else), or two players (start 2 at frame 2000).
+gate|0x108003:b|eq 0xa|A game in play: 0xA from the round intro of the first fight (1650) through every round, the breaks between rounds and matches and both players' fights, 0 in attract (the demo fight included) and from the losing knock-out (5600 of the idle run, before YOU LOSE and the continue). It is 5 at the credit screen and 0xB at the character select. The same with two players (the second's slot at 0x10a003 stayed 0). Evidence (2026-12-22): a 20000-frame run from power-on with no input, read every 200 frames, read it 0 at every sample, demo fights at 6400 to 8400 and 13800 to 15800 included
+game.health.p1|0x1087d6:w|0 181|valid 0 181|Player 1's health (the cheat's word), 181 (0xB5) as a round starts, 0 at a knock-out. Confirmed against the bar (the cheat held keeps it full) and in pictures: 0xA3 with the bar nearly full, 0x17 with a sliver. It reads 0xC9 in attract and the select (so `valid` hides it) and 0 for the moment before the first round
+game.health.p2|0x10a7d6:w|0 181|valid 0 181|Player 2's health (the computer's in a one-player game), as player 1's, 0x2000 on. Confirmed in pictures of the play-through (0x5F with the bar a third full at 2250)
+game.time_left|0x106014:l|0 1920|The round clock in frames, 0x780 (1920, 30"00) as a round starts (the cheat's word). It stops at a knock-out and keeps its value until the next round
+game.wins.p1|0x10601a:b|0 2|Player 1's rounds won in this match, 2 to win (the default). Confirmed against the WIN boxes: 1 from frame 2550 of the play-through with one box lit (picture at 3000), 2 from 4150 (both lit at 4500), 0 for the next opponent (5000), 1 again at 6650
+game.wins.p2|0x10601b:b|0 2|Player 2's rounds won: in the idle run 1 from 3500 with one box lit on that side, 2 from 5600 (both lit at 6000). The bytes before them (0x106018, 0x106019) count other things and are not used
+event.hit.p1|derived|-|A hit: player 1's health falling, inside the gate (every drop of the idle run, 0xB5 to 0 over 1850 to 3500)
+event.hit.p2|derived|-|The same for player 2 (the play-through's hits, 0xB5 to 0 over 1850 to 2550)
+event.round_win.p1|derived|-|A round won: player 1's wins rising (0 to 1 at 2550, 1 to 2 at 4150 of the play-through, inside the gate)
+event.round_win.p2|derived|-|The same for player 2 (0 to 1 at 3500 of the idle run, inside the gate). The match-deciding round that ends the game falls with the gate (both at 5600), so its event may not fire
+# No lamps: the lamps port read 0 at every sample of the attract and the play-through. vf3a's
+# output board (OUTPUT TEST's 1P/2P SIDE CHECK) is written through +0x10, not this port.

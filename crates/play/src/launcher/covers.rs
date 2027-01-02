@@ -9,7 +9,7 @@ use crate::drawing::Drawing;
 use crate::look::Look;
 use crate::own_cover;
 use egui::{ColorImage, TextureHandle, TextureOptions};
-use romset::Game;
+use romset::catalogue::Entry;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Arc};
@@ -27,10 +27,10 @@ const PER_FRAME: usize = 16;
 #[derive(Clone)]
 enum Job {
     /// A card's small copy, this wide.
-    Tile(&'static Game, usize),
-    Full(&'static Game),
+    Tile(Entry, usize),
+    Full(Entry),
     /// The cabinet's drawing, from the player's folder.
-    Drawing(&'static Game),
+    Drawing(Entry),
     /// A save's picture.
     Picture(PathBuf),
     /// The poster of every game that has none, this wide.
@@ -63,21 +63,21 @@ fn decode(job: Job, dir: &Path, cabinets: &Path) -> Done {
     match job {
         Job::Tile(g, w) => Done::Tile(
             g.id,
-            own_cover::load(g, dir).map(|(i, letter)| {
+            own_cover::load(&g, dir).map(|(i, letter)| {
                 let i = shrink(i, w);
-                let titled = own_cover::lettered(&i, g, letter);
+                let titled = own_cover::lettered(&i, &g, letter);
                 (i, titled)
             }),
         ),
         Job::Full(g) => Done::Full(
             g.id,
-            own_cover::load(g, dir).map(|(i, letter)| {
-                let titled = own_cover::lettered(&i, g, letter);
+            own_cover::load(&g, dir).map(|(i, letter)| {
+                let titled = own_cover::lettered(&i, &g, letter);
                 (i, titled)
             }),
         ),
         Job::Placeholder(w) => Done::Placeholder(art::placeholder().and_then(art::decode).map(|i| shrink(i, w))),
-        Job::Drawing(g) => Done::Drawing(g.id, crate::drawing::find(g, cabinets)),
+        Job::Drawing(g) => Done::Drawing(g.id, crate::drawing::find(&g, cabinets)),
         Job::Picture(path) => {
             let image =
                 crate::saves::read_thumb(&path).map(|(size, rgba)| ColorImage::from_rgba_unmultiplied(size, &rgba));
@@ -108,9 +108,9 @@ fn work(jobs: mpsc::Receiver<Vec<Job>>, done: mpsc::Sender<Done>, dir: PathBuf, 
 /// What the launcher wants on screen.
 pub struct Want<'a> {
     /// The channel's version first, then the neighbours'.
-    pub full: &'a [&'static Game],
+    pub full: &'a [Entry],
     /// Every card, the nearest to the channel first.
-    pub cards: &'a [&'static Game],
+    pub cards: &'a [Entry],
     /// The picture of the channel's last save.
     pub picture: Option<&'a Path>,
 }
@@ -308,9 +308,9 @@ impl Covers {
         if key != self.asked {
             self.asked = key;
             let width = if want.cards.len() > FEW { TILE_W } else { TILE_W_FEW };
-            let full = |g: &&'static Game| {
+            let full = |g: &Entry| {
                 let missing = !posters.contains_key(g.id) && !self.bare.contains(g.id);
-                (missing || self.stale_full.0.contains(g.id)).then_some(Job::Full(g))
+                (missing || self.stale_full.0.contains(g.id)).then_some(Job::Full(*g))
             };
             let mut jobs: Vec<Job> = want.full.iter().take(1).filter_map(full).collect();
             if self.placeholder.is_none() {
@@ -324,8 +324,8 @@ impl Covers {
             // (Read again with the channel: a later save is in the same file.)
             jobs.extend(want.picture.map(|p| Job::Picture(p.to_path_buf())));
             jobs.extend(want.full.iter().skip(1).filter_map(full));
-            let missing = |g: &&&Game| !self.tiles.contains_key(g.id) || self.stale.contains(g.id);
-            jobs.extend(want.cards.iter().filter(missing).map(|g| Job::Tile(g, width)));
+            let missing = |g: &&Entry| !self.tiles.contains_key(g.id) || self.stale.contains(g.id);
+            jobs.extend(want.cards.iter().filter(missing).map(|g| Job::Tile(*g, width)));
             let _ = tx.send(jobs);
         }
         if self.waiting(want, posters) {
@@ -350,16 +350,16 @@ impl Covers {
 mod tests {
     use super::*;
 
-    fn games(ids: &[&str]) -> Vec<&'static Game> {
-        ids.iter().map(|id| romset::games::find(id).unwrap()).collect()
+    fn games(ids: &[&str]) -> Vec<Entry> {
+        ids.iter().map(|id| romset::catalogue::find(id).unwrap()).collect()
     }
 
     /// Frames until nothing is waited for.
     fn settle(
         ctx: &egui::Context,
         c: &mut Covers,
-        full: &[&'static Game],
-        cards: &[&'static Game],
+        full: &[Entry],
+        cards: &[Entry],
         posters: &mut HashMap<String, TextureHandle>,
     ) {
         let mut blurs = HashMap::new();
@@ -384,7 +384,7 @@ mod tests {
     fn every_card_has_a_small_copy_and_only_the_channel_a_full_cover() {
         let ctx = egui::Context::default();
         let mut c = Covers { dir: Some(PathBuf::from("no-such-folder")), ..Covers::default() };
-        let cards: Vec<&Game> = romset::games::ALL.to_vec();
+        let cards: Vec<Entry> = romset::games::ALL.iter().map(|g| Entry::model2(g)).collect();
         let mut posters = HashMap::new();
         settle(&ctx, &mut c, &cards[..3], &cards, &mut posters);
         assert_eq!(posters.len(), 3);
@@ -493,11 +493,11 @@ mod chosen_tests {
     #[test]
     fn the_chosen_cover_is_the_one_read_everywhere() {
         let (dir, _) = drawn::folders("read");
-        let game = romset::games::find("daytona").unwrap();
+        let game = romset::catalogue::find("daytona").unwrap();
         let chosen = Choice { source: Source::File("tall-flyer.png".into()), ..Choice::default() };
-        crate::own_cover::set(game, &dir, chosen.clone()).unwrap();
+        crate::own_cover::set(&game, &dir, chosen.clone()).unwrap();
         for title in [false, true] {
-            crate::own_cover::set(game, &dir, Choice { title, ..chosen.clone() }).unwrap();
+            crate::own_cover::set(&game, &dir, Choice { title, ..chosen.clone() }).unwrap();
             let ctx = egui::Context::default();
             let mut c = Covers { dir: Some(dir.clone()), ..Covers::default() };
             let cards = [game];

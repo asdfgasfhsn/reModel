@@ -1,6 +1,7 @@
 //! The first look: on a new install, on the way into the launcher, what
-//! reModel adds to the games, and three questions over the player's own game at full window size: which picture,
-//! whether to have a bezel and which screen shape. Choices are previews until
+//! reModel adds to the games, and up to four questions over the player's own game at full window size: which picture,
+//! whether to have a bezel, which screen shape and, on a fast display, whether
+//! it is a G-Sync or FreeSync one. Choices are previews until
 //! the end; skipping changes nothing (docs/play.md, "First look"). The kit
 //! draws it (step by step, over a picture); the caller draws the game and
 //! works out whether the shapes differ here.
@@ -14,6 +15,9 @@ use crate::settings::{Aspect, GameSettings};
 const PICTURE: u64 = 1100;
 pub const SHAPES: [Aspect; 3] = [Aspect::Four3, Aspect::Wide169, Aspect::Fit];
 const LATER: &str = "You can change this later in Settings, Picture.";
+const LATER_DISPLAY: &str = "You can change this later in Settings, Display.";
+/// What the display may be: not known, no variable refresh, or some.
+const DISPLAYS: [Option<bool>; 3] = [None, Some(false), Some(true)];
 
 /// What is chosen so far.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -22,13 +26,20 @@ pub struct Choices {
     pub arcade: bool,
     pub bezel: bool,
     pub shape: Aspect,
+    /// The display is a G-Sync or FreeSync one; None: not known, or not asked.
+    pub vrr: Option<bool>,
 }
 
 impl Choices {
     /// As `values` have them: the first choices stand on the settings, which
     /// on a new install are clean, bezel on and Fill the screen.
     pub fn of(values: &GameSettings) -> Choices {
-        Choices { arcade: values.shader == gpu::Filter::ArcadeCrt, bezel: values.bezel, shape: values.aspect }
+        Choices {
+            arcade: values.shader == gpu::Filter::ArcadeCrt,
+            bezel: values.bezel,
+            shape: values.aspect,
+            vrr: None,
+        }
     }
 
     /// Put them into `values`. `shape`: the shape was asked.
@@ -63,6 +74,26 @@ enum Step {
     Picture,
     Bezel,
     Wide,
+    Display,
+}
+
+impl Step {
+    fn name(self) -> &'static str {
+        match self {
+            Step::Welcome | Step::Picture => "Picture",
+            Step::Bezel => "Bezel",
+            Step::Wide => "Screen shape",
+            Step::Display => "Speed",
+        }
+    }
+}
+
+/// The questions there are here, in order.
+fn steps(facts: &Facts) -> Vec<Step> {
+    let mut steps = vec![Step::Picture, Step::Bezel];
+    steps.extend(facts.shapes.then_some(Step::Wide));
+    steps.extend(facts.fast.then_some(Step::Display));
+    steps
 }
 
 /// What the caller knows each frame.
@@ -71,6 +102,8 @@ pub struct Facts<'a> {
     /// The shape's choices draw different pictures in this window, with the
     /// bezel choice as it is.
     pub shapes: bool,
+    /// The display is faster than 60 Hz, so it may have variable refresh.
+    pub fast: bool,
     /// The game's picture, once there is one.
     pub picture: Option<egui::TextureId>,
     /// Said while it is on the way.
@@ -102,8 +135,8 @@ impl FirstLook {
             None => self.kit.clear_picture(PICTURE),
         }
         // (A window resized under the step it no longer has.)
-        if self.step == Step::Wide && !facts.shapes {
-            self.step = Step::Bezel;
+        while self.step != Step::Welcome && !steps(facts).contains(&self.step) {
+            self.step = if self.step == Step::Display { Step::Wide } else { Step::Bezel };
         }
         let screen = self.screen(facts);
         let input = Input { pad, ..Input::default() };
@@ -115,7 +148,6 @@ impl FirstLook {
     }
 
     fn event(&mut self, event: Event, facts: &Facts) -> Option<Out> {
-        let shapes = facts.shapes;
         if self.step == Step::Welcome {
             match event {
                 Event::Button(0) => self.step = Step::Picture,
@@ -132,21 +164,19 @@ impl FirstLook {
             }
             Event::Close => self.listing = false,
             Event::Section(i) => {
-                self.step = match i {
-                    0 => Step::Picture,
-                    2 if shapes => Step::Wide,
-                    _ => Step::Bezel,
-                }
+                let steps = steps(facts);
+                self.step = steps[i.min(steps.len() - 1)];
             }
             Event::Set(id, Value::Index(i)) => match id.as_str() {
                 "picture" => self.choices.arcade = i == 1,
                 "bezel" => self.choices.bezel = i == 1,
+                "vrr" => self.choices.vrr = DISPLAYS[i.min(2)],
                 _ => self.choices.shape = SHAPES[i.min(2)],
             },
-            Event::Activate(_) | Event::Button(0) => return self.on(shapes),
+            Event::Activate(_) | Event::Button(0) => return self.on(facts),
             Event::Button(_) if self.step == Step::Picture => return Some(Out::Skip),
             Event::Button(_) | Event::PreviousStep => {
-                self.step = if self.step == Step::Wide { Step::Bezel } else { Step::Picture };
+                self.step = steps(facts)[self.at(facts).saturating_sub(1)];
             }
             Event::Back => return Some(Out::Skip),
             _ => {}
@@ -155,14 +185,17 @@ impl FirstLook {
     }
 
     /// Take the choice and go on.
-    fn on(&mut self, shapes: bool) -> Option<Out> {
-        self.step = match self.step {
-            Step::Welcome => Step::Picture,
-            Step::Picture => Step::Bezel,
-            Step::Bezel if shapes => Step::Wide,
-            _ => return Some(Out::Finish { choices: self.choices, shape: self.step == Step::Wide }),
-        };
+    fn on(&mut self, facts: &Facts) -> Option<Out> {
+        match steps(facts).get(self.at(facts) + 1) {
+            Some(next) => self.step = *next,
+            None => return Some(Out::Finish { choices: self.choices, shape: facts.shapes }),
+        }
         None
+    }
+
+    /// Where the step stands among those there are.
+    fn at(&self, facts: &Facts) -> usize {
+        steps(facts).iter().position(|s| *s == self.step).unwrap_or(0)
     }
 
     pub fn screen(&self, facts: &Facts) -> Screen {
@@ -193,25 +226,31 @@ impl FirstLook {
                 "Which screen shape do you want?",
                 "4:3 is the arcade's shape. The others show more at the sides.",
             ),
+            Step::Display => (
+                Row::stepper(
+                    "vrr",
+                    "Display",
+                    &["Not sure", "No", "Yes"],
+                    DISPLAYS.iter().position(|d| *d == c.vrr).unwrap_or(0),
+                ),
+                "Is this a G-Sync or FreeSync display?",
+                "Yes lets the display follow the game, which is the smoothest it can look. Not sure is fine.",
+            ),
         };
-        let at = match self.step {
-            Step::Welcome | Step::Picture => 0,
-            Step::Bezel => 1,
-            Step::Wide => 2,
-        };
-        let last = self.step == Step::Wide || self.step == Step::Bezel && !facts.shapes;
+        let (at, all) = (self.at(facts), steps(facts));
+        let last = at + 1 == all.len();
+        let later = if self.step == Step::Display { LATER_DISPLAY } else { LATER };
         let next = if last { "Done" } else { "Next" };
         let mut row = row;
         row.accept_hint = Some(next.into());
         let first = self.step == Step::Picture;
-        let names = if facts.shapes { &["Picture", "Bezel", "Screen shape"][..] } else { &["Picture", "Bezel"] };
         let steps = Steps {
             heading: "First look".into(),
-            steps: names.iter().map(|n| n.to_string()).collect(),
+            steps: all.iter().map(|s| s.name().to_string()).collect(),
             at,
             who: "Every game".into(),
             prompt: prompt.into(),
-            lead: format!("{lead} {LATER}"),
+            lead: format!("{lead} {later}"),
             columns: vec![vec![StepBlock::Choice(Box::new(row))]],
             buttons: vec![next.into(), if first { "Skip" } else { "Back" }.into()],
             back: if first { StepBack::Skip } else { StepBack::PreviousStep },
@@ -259,6 +298,7 @@ mod tests {
         ctx: egui::Context,
         size: egui::Vec2,
         shapes: bool,
+        fast: bool,
         games: Vec<&'static romset::Game>,
         frames: usize,
     }
@@ -270,7 +310,8 @@ mod tests {
 
         fn sized(shapes: bool, size: egui::Vec2) -> Rig {
             let look = FirstLook::new(Choices::of(&GameSettings::default()));
-            let mut r = Rig { look, ctx: gallery::context(size), size, shapes, games: Vec::new(), frames: 0 };
+            let mut r =
+                Rig { look, ctx: gallery::context(size), size, shapes, fast: false, games: Vec::new(), frames: 0 };
             r.look.kit.set_source(Source::Pad);
             r.wait();
             assert!(r.asks("Welcome to reModel") && !r.asks(PICTURE_Q));
@@ -285,7 +326,7 @@ mod tests {
             let mut input = gallery::input(self.size, self.frames);
             input.events = events;
             let game = self.games.first().map(|g| g.id);
-            let facts = Facts { shapes: self.shapes, games: &self.games, game, ..Facts::default() };
+            let facts = Facts { shapes: self.shapes, fast: self.fast, games: &self.games, game, ..Facts::default() };
             let look = &mut self.look;
             let mut out = None;
             let mut drawn = self.ctx.run_ui(input, |ui| out = look.ui(ui.ctx(), &pad, &facts));
@@ -347,7 +388,7 @@ mod tests {
     const PICTURE_Q: &str = "Which picture do you want?";
     const BEZEL_Q: &str = "Do you want a bezel?";
     const SHAPE_Q: &str = "Which screen shape do you want?";
-    const UNTOUCHED: Choices = Choices { arcade: false, bezel: true, shape: Aspect::Fit };
+    const UNTOUCHED: Choices = Choices { arcade: false, bezel: true, shape: Aspect::Fit, vrr: None };
 
     #[test]
     fn a_new_install_starts_clean_with_a_bezel_filling_the_screen() {
@@ -376,7 +417,7 @@ mod tests {
         assert_eq!(r.pad(Nav::Back), None);
         assert!(r.asks(BEZEL_Q), "B goes back a step");
         r.pad(Nav::Accept);
-        let choices = Choices { arcade: true, bezel: true, shape: Aspect::Four3 };
+        let choices = Choices { arcade: true, bezel: true, shape: Aspect::Four3, vrr: None };
         assert_eq!(r.pad(Nav::Accept), Some(Out::Finish { choices, shape: true }));
     }
 
@@ -464,6 +505,38 @@ mod tests {
     }
 
     #[test]
+    fn a_fast_display_is_asked_about() {
+        const DISPLAY_Q: &str = "Is this a G-Sync or FreeSync display?";
+        for shapes in [true, false] {
+            let mut r = Rig::new(shapes);
+            r.fast = true;
+            r.wait();
+            for _ in 0..if shapes { 3 } else { 2 } {
+                assert!(!r.asks(DISPLAY_Q));
+                assert_eq!(r.pad(Nav::Accept), None);
+            }
+            assert!(r.asks(DISPLAY_Q) && r.asks("Done"));
+            r.pad(Nav::Back);
+            assert!(r.asks(if shapes { SHAPE_Q } else { BEZEL_Q }));
+            r.pad(Nav::Accept);
+            r.pad(Nav::Right);
+            r.pad(Nav::Right);
+            let choices = Choices { vrr: Some(true), ..UNTOUCHED };
+            assert_eq!(r.pad(Nav::Accept), Some(Out::Finish { choices, shape: shapes }));
+        }
+        // The window moved to a slower one under the question.
+        let mut r = Rig::new(false);
+        r.fast = true;
+        r.wait();
+        r.pad(Nav::NextGroup);
+        r.pad(Nav::NextGroup);
+        assert!(r.asks(DISPLAY_Q));
+        r.fast = false;
+        r.wait();
+        assert!(r.asks(BEZEL_Q) && !r.asks(DISPLAY_Q));
+    }
+
+    #[test]
     fn keys_alone_walk_it() {
         use egui::Key;
         let mut r = Rig::new(true);
@@ -478,7 +551,7 @@ mod tests {
         r.key(Key::Enter);
         r.key(Key::Enter);
         assert!(r.asks(SHAPE_Q));
-        let choices = Choices { arcade: true, bezel: false, shape: Aspect::Fit };
+        let choices = Choices { arcade: true, bezel: false, shape: Aspect::Fit, vrr: None };
         assert_eq!(r.key(Key::Enter), Some(Out::Finish { choices, shape: true }));
         let mut r = Rig::new(true);
         assert_eq!(r.key(Key::Escape), Some(Out::Skip));
@@ -498,7 +571,7 @@ mod tests {
             r.click("Next");
             r.click("Next");
             r.click("16:9");
-            let choices = Choices { arcade: true, bezel: false, shape: Aspect::Wide169 };
+            let choices = Choices { arcade: true, bezel: false, shape: Aspect::Wide169, vrr: None };
             assert_eq!(r.click("Done"), Some(Out::Finish { choices, shape: true }));
             let mut r = Rig::sized(true, size);
             assert_eq!(r.click("Skip"), Some(Out::Skip));
@@ -509,8 +582,10 @@ mod tests {
     fn every_step_keeps_the_kits_limits_and_cuts_nothing() {
         for size in [egui::vec2(854.0, 480.0), egui::vec2(1280.0, 960.0), egui::vec2(2560.0, 1080.0)] {
             let mut r = Rig::sized(true, size);
-            for _ in 0..3 {
-                let screen = r.look.screen(&Facts { shapes: true, ..Facts::default() });
+            r.fast = true;
+            r.wait();
+            for _ in 0..4 {
+                let screen = r.look.screen(&Facts { shapes: true, fast: true, ..Facts::default() });
                 assert_eq!(crate::kit::limits::problems(&[screen], &[]), Vec::<String>::new());
                 assert!(!r.look.kit.painted_part("\u{2026}"), "cut short at {size}");
                 r.pad(Nav::Accept);
@@ -521,7 +596,7 @@ mod tests {
     #[test]
     fn finishing_puts_only_what_was_asked() {
         let mut v = GameSettings::default();
-        let c = Choices { arcade: true, bezel: false, shape: Aspect::Four3 };
+        let c = Choices { arcade: true, bezel: false, shape: Aspect::Four3, vrr: None };
         c.put(&mut v, false);
         assert_eq!((v.shader, v.bezel, v.aspect), (gpu::Filter::ArcadeCrt, false, Aspect::Fit));
         assert_eq!(v.preset, Preset::Original);

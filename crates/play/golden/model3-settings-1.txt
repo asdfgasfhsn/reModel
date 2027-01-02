@@ -1,0 +1,5 @@
+# remodel-play settings for model3/golden (only where it differs from all games'); format 1
+music_db = -12
+render = board2
+sfx_db = -3
+wide = false

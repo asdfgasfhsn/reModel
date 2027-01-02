@@ -8,10 +8,19 @@
 //! back, so writing drops it (a save slot keeps its own, and is left alone).
 //! Before a file's first change it is copied beside itself
 //! ([`BEFORE`]), and every write is a new file renamed into place.
+//!
+//! Either board's set, the same way: a Model 2 game's records are files in
+//! its folder (`SET/`), a Model 3 set's its cabinet's kept file in its own
+//! (`model3/SET/SET.kept`, [`Home`]). What is chosen while the game runs
+//! waits for its restart: the menu's Restart the game now hands it over
+//! ([`Cabinet::take`], [`Pending`]) to the power cycle, which writes it into
+//! the files and into the records the board keeps as it starts again;
+//! leaving the game writes it ([`Cabinet::write`]).
 
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
+use romset::catalogue::Entry;
 use romset::opsettings::{self, Loaded, Setting, Table};
 
 /// What the copy of a file from before its first change is called, after the
@@ -60,29 +69,123 @@ fn seed(id: &str, name: &str) -> Option<Vec<u8>> {
     Some(record)
 }
 
+/// Where a set's records are: its folder, and a Model 3 cabinet's kept
+/// file (`--kept`), which a session may keep elsewhere.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Home {
+    /// The set's folder: its records, and its saves in `saves/`.
+    pub dir: PathBuf,
+    /// A Model 3 cabinet's kept file (None: `SET.kept` in `dir`).
+    pub kept: Option<PathBuf>,
+}
+
+impl Home {
+    /// The set's home in the data folder `data`, either board's
+    /// (`library::home`: `SET/`, `model3/SET/`).
+    pub fn of(data: &Path, entry: &Entry) -> Home {
+        Home { dir: data.join(crate::library::home(entry)), kept: None }
+    }
+
+    /// The file `name` of the set's records ([`opsettings::file_of`]).
+    fn path(&self, name: &str) -> PathBuf {
+        match &self.kept {
+            Some(kept) if name.ends_with(opsettings::file(romset::SettingsStore::Model3Kept)) => kept.clone(),
+            _ => self.dir.join(name),
+        }
+    }
+
+    /// The resume states: Continue's, and the one kept from before it.
+    fn places(&self) -> impl Iterator<Item = PathBuf> {
+        let saves = self.dir.join("saves");
+        ["resume.save", "resume.played", "before.save", "before.played"].into_iter().map(move |f| saves.join(f))
+    }
+}
+
 /// The record file `name` of `id` as the game would start from it.
-fn current(data: &Path, id: &str, name: &str) -> std::io::Result<Vec<u8>> {
-    match std::fs::read(data.join(id).join(name)) {
+fn current(home: &Home, id: &str, name: &str) -> std::io::Result<Vec<u8>> {
+    match std::fs::read(home.path(name)) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => seed(id, name).ok_or(e),
         read => read,
     }
 }
 
-/// The resume states of `set` under `data`: Continue's, and the one kept
-/// from before it.
-fn places(data: &Path, set: &str) -> impl Iterator<Item = PathBuf> {
-    let saves = data.join(set).join("saves");
-    ["resume.save", "resume.played", "before.save", "before.played"].into_iter().map(move |f| saves.join(f))
+fn load(home: &Home, table: &'static Table) -> Option<Loaded> {
+    table.load(|name| current(home, table.id, name).ok())
 }
 
-fn load(data: &Path, table: &'static Table) -> Option<Loaded> {
-    table.load(|name| current(data, table.id, name).ok())
+/// The choices that wait for a game to start again, handed to what
+/// restarts it ([`Cabinet::take`]): the board's thread, for a Model 3 set.
+#[derive(Clone, Debug)]
+pub struct Pending {
+    table: &'static Table,
+    choices: Vec<(&'static str, usize)>,
+    /// Where the set's records are.
+    pub home: Home,
+}
+
+impl Pending {
+    /// The choices put into `records`.
+    fn apply(&self, records: &mut Loaded) {
+        for &(id, n) in &self.choices {
+            if let Some(s) = self.table.offered().find(|s| s.id == id) {
+                records.set(s, n);
+            }
+        }
+    }
+
+    /// Write the choices into the files, as they are now: each file copied
+    /// beside itself before its first change, then replaced whole, and the
+    /// resume states dropped. False if nothing changed.
+    pub fn write(&self) -> Result<bool, String> {
+        let (home, id) = (&self.home, self.table.id);
+        let Some(mut records) = load(home, self.table) else {
+            return Err("the game's settings record is not there".into());
+        };
+        self.apply(&mut records);
+        let files = records.changed();
+        if files.is_empty() {
+            return Ok(false);
+        }
+        // (Every copy before any write: a game with two records keeps both.)
+        for (name, _) in &files {
+            let path = home.path(name);
+            current(home, id, name)
+                .and_then(|was| {
+                    if let Some(folder) = path.parent() {
+                        std::fs::create_dir_all(folder)?;
+                    }
+                    keep_original(&path, &was)
+                })
+                .map_err(|e| format!("{}: {e}", path.display()))?;
+        }
+        for (name, bytes) in files {
+            let path = home.path(&name);
+            replace(&path, &bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+            println!("cabinet       {id}: {name} written");
+        }
+        for place in home.places() {
+            let _ = std::fs::remove_file(place);
+        }
+        Ok(true)
+    }
+
+    /// The same choices put into the records a board holds as it restarts
+    /// in place (`power::power_cycle`, `m3::switches::power_cycle`): `read`
+    /// gives a file of the set's by name ([`opsettings::file_of`]) as the
+    /// board has it; the files changed, by name.
+    pub fn apply_to(&self, read: impl Fn(&str) -> Option<Vec<u8>>) -> Vec<(String, Vec<u8>)> {
+        let Some(mut records) = self.table.load(read) else { return Vec::new() };
+        self.apply(&mut records);
+        records.changed()
+    }
 }
 
 /// One game's cabinet settings.
 #[derive(Default)]
 pub struct Cabinet {
     table: Option<&'static Table>,
+    /// Where its records are.
+    home: Home,
     records: Option<Loaded>,
     /// The set looked at since the menu opened: the files are read once.
     looked: Option<String>,
@@ -100,20 +203,28 @@ impl Cabinet {
         self.looked.as_deref() == Some(set)
     }
 
-    /// Read `set`'s record, if it has a table: when the menu opens on it.
-    pub fn open(&mut self, data: &Path, set: &str) {
+    /// Read the set's record, if it has a table: when the menu opens on
+    /// it, the set's home in the data folder `data`.
+    pub fn open(&mut self, data: &Path, entry: &Entry) {
+        self.open_at(Home::of(data, entry), entry.id);
+    }
+
+    /// The same, for a set whose records are at `home` (a Model 3 session's
+    /// own `--kept` file).
+    pub fn open_at(&mut self, home: Home, set: &str) {
         if self.looked(set) {
             return;
         }
         self.looked = Some(set.to_string());
         let table = opsettings::table(set);
-        if self.table.map(|t| t.id) != table.map(|t| t.id) {
+        if self.table.map(|t| t.id) != table.map(|t| t.id) || self.home != home {
             self.pending.clear();
             self.agreed = false;
         }
         self.table = table;
-        self.records = table.and_then(|t| load(data, t));
-        self.place = places(data, set).any(|p| p.exists());
+        self.records = table.and_then(|t| load(&home, t));
+        self.place = home.places().any(|p| p.exists());
+        self.home = home;
     }
 
     /// The menu closed: the next one reads the record and asks again.
@@ -160,49 +271,35 @@ impl Cabinet {
     }
 
     /// Write choice `n` of the row `id` now (the game is not running).
-    pub fn set_now(&mut self, data: &Path, id: &'static str, n: usize) -> Result<(), String> {
+    pub fn set_now(&mut self, id: &'static str, n: usize) -> Result<(), String> {
         self.pending.retain(|p| p.0 != id);
         self.pending.push((id, n));
-        self.write(data)
+        self.write()
+    }
+
+    /// What waits, for the game's restart in place: it is the restart's to
+    /// write now (`Pending::write`, `Pending::apply_to`), and nothing waits
+    /// here any more.
+    pub fn take(&mut self) -> Option<Pending> {
+        let table = self.table.filter(|_| !self.pending.is_empty())?;
+        let choices = std::mem::take(&mut self.pending);
+        // (Read again when the menu next opens: the files will have changed.)
+        self.records = None;
+        self.looked = None;
+        Some(Pending { table, choices, home: self.home.clone() })
     }
 
     /// Write what waits, into the record as the game left it, and drop the
     /// resume state. Call it only with the game not running.
-    pub fn write(&mut self, data: &Path) -> Result<(), String> {
-        let (Some(table), false) = (self.table, self.pending.is_empty()) else { return Ok(()) };
-        let pending = std::mem::take(&mut self.pending);
-        let Some(mut records) = load(data, table) else {
-            return Err("the game's settings record is not there".into());
-        };
-        for (id, n) in pending {
-            if let Some(s) = table.offered().find(|s| s.id == id) {
-                records.set(s, n);
-            }
-        }
-        let files: Vec<_> = records.changed().collect();
-        if !files.is_empty() {
-            // (Every copy before any write: a game with two records keeps both.)
-            for (name, _) in &files {
-                let path = data.join(table.id).join(name);
-                current(data, table.id, name)
-                    .and_then(|was| {
-                        std::fs::create_dir_all(data.join(table.id))?;
-                        keep_original(&path, &was)
-                    })
-                    .map_err(|e| format!("{}: {e}", path.display()))?;
-            }
-            for (name, bytes) in files {
-                let path = data.join(table.id).join(name);
-                replace(&path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
-                println!("cabinet       {}: {name} written", table.id);
-            }
-            for place in places(data, table.id) {
-                let _ = std::fs::remove_file(place);
-            }
+    pub fn write(&mut self) -> Result<(), String> {
+        let Some(pending) = self.take() else { return Ok(()) };
+        let wrote = pending.write();
+        if matches!(wrote, Ok(true)) {
             self.place = false;
         }
-        self.records = load(data, table);
-        Ok(())
+        self.records = load(&self.home, pending.table);
+        self.looked = Some(pending.table.id.to_string());
+        wrote.map(|_| ())
     }
 }
 

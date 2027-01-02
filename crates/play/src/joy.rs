@@ -525,9 +525,22 @@ impl Joy {
             let Ok(game) = romset::games::find(id) else { continue };
             j.game_changed(&Bindings::with_overrides(&game.controls, &text, romset::bindings::RESERVED_KEYS));
         }
+        // A Model 3 set's own, under `model3/SET/` (`m3::menu::id_of`).
+        for e in romset::games::model3::SETS {
+            let path = dir.join("model3").join(e.id).join("controls.txt");
+            let Ok(text) = std::fs::read_to_string(path) else { continue };
+            let controls = romset::games::model3_controls::of(e.id);
+            j.game_changed(&Bindings::with_overrides(controls, &text, romset::bindings::RESERVED_KEYS));
+        }
         j.look_at_steering();
         j.dir = Some(dir);
         j
+    }
+
+    /// What stands in while the player's are lent (to a Model 3 session):
+    /// nothing known, and nothing written.
+    pub fn lent() -> Joy {
+        Joy { no_write: true, ..Joy::empty() }
     }
 
     /// Nothing known and nothing kept.

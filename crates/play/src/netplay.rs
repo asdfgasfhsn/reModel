@@ -72,6 +72,10 @@ pub struct NetPlay {
     logged: Option<VerdictKey>,
     /// The hosts that have left (the others carry on without them).
     pub gone: Vec<usize>,
+    /// When the log last had its `net` line, and the five seconds its
+    /// `netpeer` lines were last for ([`NetPlay::log_lines`]).
+    log_at: Instant,
+    log_peers: u64,
     /// Notices (a player left, a connection lost) not yet shown as toasts.
     toasts: Vec<String>,
 }
@@ -143,6 +147,8 @@ impl NetPlay {
             cand: None,
             logged: None,
             gone: Vec::new(),
+            log_at: Instant::now(),
+            log_peers: u64::MAX,
             toasts: Vec::new(),
         }
     }
@@ -310,12 +316,14 @@ impl NetPlay {
     pub fn summary(&self) -> String {
         let st = &self.link.stalls;
         format!(
-            "net link play held {} of {} frame boundaries ({:.1}%), {:.0} ms in all, longest {:.0} ms",
+            "net link play held {} of {} frame boundaries ({:.1}%), {:.0} ms in all, longest {:.0} ms; \
+             state checks passed {}",
             st.stalls,
             st.boundaries,
             st.stalls as f64 * 100.0 / st.boundaries.max(1) as f64,
             st.stall_time.as_secs_f64() * 1000.0,
-            st.longest.as_secs_f64() * 1000.0
+            st.longest.as_secs_f64() * 1000.0,
+            self.link.sess.stats.checks_ok
         )
     }
 
@@ -573,6 +581,64 @@ impl NetPlay {
         (!(first && !v.wrong())).then(|| v.line.clone())
     }
 
+    /// The session's lines in the log after a [`NetPlay::tick`] at the game's frame `frames`,
+    /// either board's, with `--perf-log` (`logging`): a `net` line a second, a `netpeer` line
+    /// per other machine every five seconds, and a `delay` line per change. `audio`: the
+    /// resampler's step, the milliseconds queued and the underruns.
+    pub fn log_lines(
+        &mut self,
+        logging: bool,
+        frames: u64,
+        pacing: &str,
+        audio: impl FnOnce() -> Option<(f64, f64, u64)>,
+    ) {
+        use crate::perf::{emit, stamp};
+        let delays = self.take_delay_lines();
+        if !logging {
+            return;
+        }
+        for l in delays {
+            emit(&format!("{}{l}", stamp()));
+        }
+        if self.log_at.elapsed() < Duration::from_secs(1) {
+            return;
+        }
+        let Some(panel) = self.panel.clone() else { return };
+        self.log_at = Instant::now();
+        let st = &self.link.stalls;
+        let delay = match self.link.delay_next() {
+            Some(next) => format!("{} to {next}", self.link.delay()),
+            None => self.link.delay().to_string(),
+        };
+        let (step, queued, underruns) = audio().unwrap_or((1.0, 0.0, 0));
+        let line = netverdict::perf_net_line(
+            &stamp(),
+            frames,
+            &panel,
+            self.lead_of_me(),
+            queued,
+            step,
+            underruns,
+            &format!(
+                "boundaries {} held {} held_ms {:.0} pacing {pacing} delay {delay} redraws {}/s stops {} stopped_ms {:.0}",
+                st.boundaries,
+                st.stalls,
+                st.stall_time.as_secs_f64() * 1000.0,
+                self.redraw_rate().map_or("-".to_string(), |r| format!("{r:.0}")),
+                self.link.stops.count,
+                self.link.stops.total.as_secs_f64() * 1000.0
+            ),
+        );
+        emit(&line);
+        emit(&self.late_line(&stamp()));
+        let sec5 = self.secs() as u64 / 5;
+        if std::mem::replace(&mut self.log_peers, sec5) != sec5 {
+            for l in self.peer_lines() {
+                emit(&format!("{}{l}", stamp()));
+            }
+        }
+    }
+
     /// The text of `net.txt`: this session's network record, players as P1 to P8.
     pub fn report_text(&self, game: &str, frame: u64, audio: Option<netverdict::AudioNote>) -> String {
         let sess = &self.link.sess;
@@ -652,9 +718,15 @@ pub fn config<B: crate::link::Board>(
     play: &romset::LinkPlay,
     name: String,
 ) -> Config {
+    config_for::<B>(game.id, linknet::rom_hash(roms), play, name)
+}
+
+/// The same for the set `id` whose chips hash to `rom_hash` (a board whose chips are not a
+/// `romset::RomSet`'s).
+pub fn config_for<B: crate::link::Board>(id: &str, rom_hash: u64, play: &romset::LinkPlay, name: String) -> Config {
     Config {
-        game: game.id.to_string(),
-        rom_hash: linknet::rom_hash(roms),
+        game: id.to_string(),
+        rom_hash,
         version: env!("CARGO_PKG_VERSION").to_string(),
         name,
         block: play.block as u16,

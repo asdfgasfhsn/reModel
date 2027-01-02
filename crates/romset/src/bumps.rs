@@ -9,7 +9,7 @@
 pub struct Bump {
     /// What bumps ("wall", "car"), for the log.
     pub name: &'static str,
-    /// The value, little-endian, of `size` bytes (1, 2 or 4).
+    /// The value, of `size` bytes (1, 2 or 4), in the board's byte order.
     pub at: u32,
     pub size: u8,
     pub when: When,
@@ -45,6 +45,9 @@ pub enum When {
     /// Any of these bits is set, with none of them set before: one kind of
     /// contact in a word of several.
     Sets(u32),
+    /// An `f32`, these its bits: its size, whichever its sign, rises to this
+    /// or more, from less.
+    Surges(u32),
 }
 
 impl When {
@@ -56,6 +59,8 @@ impl When {
             When::Reaches(size) => now >= size && before < size,
             When::Loses(much) => before.saturating_sub(now) >= much,
             When::Sets(bits) => now & bits != 0 && before & bits == 0,
+            // (Without the sign an `f32`'s bits are in the order of its size.)
+            When::Surges(size) => now << 1 >= size << 1 && before << 1 < size << 1,
             When::Falls(full) => (1..=full).contains(&before) && (now < before || now > full),
         }
     }
@@ -87,6 +92,15 @@ pub struct Bumps {
 
 impl Bumps {
     pub const NONE: Bumps = Bumps { list: &[], jolts: Jolts::Hit, and_while: &[] };
+
+    /// The words the bumps are read from, for a board whose memory is read
+    /// on another thread than the rumble's.
+    pub fn words(&self) -> impl Iterator<Item = crate::ground::Word> {
+        let of = |b: &Bump| [Some((b.at, b.size)), b.only_while.map(|at| (at, 4))];
+        let list: &'static [Bump] = self.list;
+        let gates: &'static [(crate::ground::Word, u32, u32)] = self.and_while;
+        list.iter().flat_map(of).flatten().chain(gates.iter().map(|g| g.0))
+    }
 
     /// Whether the player drives, as far as [`Bumps::and_while`] says.
     pub fn driving(&self, peek: impl Fn(u32, usize) -> Option<u32>) -> bool {
@@ -207,6 +221,20 @@ mod tests {
         let f = [0, 4, 5, 9, 0, 0x20, 3].map(|c| [1, c, 0, 0]);
         let want = [None, Some("bike"), Some("wall"), None, None, None, Some("wall")];
         assert_eq!(play(&mut r, &f), want);
+    }
+
+    /// A push to either side (`srally2`'s): what counts is how hard.
+    #[test]
+    fn a_push_of_either_sign() {
+        const PUSH: Bumps = Bumps {
+            list: &[bump("hit", 4, When::Surges(0.07f32.to_bits()), 0.7)],
+            jolts: Jolts::Silent,
+            and_while: &[((8, 2), 1, 1)],
+        };
+        let f = [0.0f32, 0.03, -0.08, 0.1, -0.02, 0.07, -0.0].map(|p| [1, p.to_bits(), 1, 0]);
+        let felt: Vec<_> = play(&mut BumpReader::new(PUSH), &f).iter().map(|b| b.is_some()).collect();
+        assert_eq!(felt, [false, false, true, false, false, true, false]);
+        assert_eq!(PUSH.words().collect::<Vec<_>>(), [(4, 4), (0, 4), (8, 2)]);
     }
 
     #[test]

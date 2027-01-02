@@ -11,6 +11,7 @@
 //! weight with its own width (0: not drawn). Hidden lines are already out.
 //! `small` leaves the fine parts out, for drawing at about 100 pixels.
 
+use romset::catalogue::Entry;
 use std::path::Path;
 
 use egui::{pos2, Color32, Mesh, Pos2, Rect, Shape, Stroke};
@@ -60,12 +61,12 @@ pub fn kind_name(cabinet: romset::Cabinet) -> Option<&'static str> {
 include!(concat!(env!("OUT_DIR"), "/cabinets.rs"));
 
 /// The drawing for `game`: the player's in `dir`, else reModel's.
-pub fn find(game: &romset::Game, dir: &Path) -> Option<Drawing> {
+pub fn find(game: &Entry, dir: &Path) -> Option<Drawing> {
     theirs(game, dir).or_else(|| ours(game))
 }
 
 /// reModel's drawing of `game`'s cabinet: its own, else its parent set's.
-fn ours(game: &romset::Game) -> Option<Drawing> {
+fn ours(game: &Entry) -> Option<Drawing> {
     let mut sets = std::iter::once(game.id).chain(game.parent);
     let text = sets.find_map(|s| CABINETS.iter().find(|c| c.0 == s))?;
     parse(text.1)
@@ -73,8 +74,8 @@ fn ours(game: &romset::Game) -> Option<Drawing> {
 
 /// The player's drawing for `game` in `dir`: its own, else its title's, else
 /// its kind's.
-fn theirs(game: &romset::Game, dir: &Path) -> Option<Drawing> {
-    let title = romset::variants::title_of(game.id);
+fn theirs(game: &Entry, dir: &Path) -> Option<Drawing> {
+    let title = romset::catalogue::title_of(game.id);
     [Some(game.id), game.parent, Some(title), kind_name(game.cabinet)].into_iter().flatten().find_map(|stem| {
         let path = dir.join(format!("{stem}.cab.json"));
         let size = std::fs::metadata(&path).ok()?.len();
@@ -196,7 +197,7 @@ mod tests {
         assert!(CABINETS.len() >= 31);
         for (set, text) in CABINETS {
             assert!(parse(text).is_some(), "{set}");
-            assert!(romset::games::find(set).is_ok(), "{set}: no such game");
+            assert!(romset::catalogue::find(set).is_some(), "{set}: no such game");
         }
     }
 
@@ -235,11 +236,11 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("wheel.cab.json"), FILE).unwrap();
         std::fs::write(dir.join("daytona.cab.json"), FILE.replace("240", "480")).unwrap();
-        let game = |id| romset::games::find(id).unwrap();
-        assert_eq!(find(game("daytona"), &dir).unwrap().side, 480.0);
-        assert_eq!(find(game("srallyc"), &dir).unwrap().side, 240.0);
-        assert_eq!(find(game("vf2"), &dir), ours(game("vf2")), "no file of the player's: reModel's own");
-        let undrawn = romset::Game { id: "undrawn", parent: None, ..game("vf2").clone() };
+        let game = |id| romset::catalogue::find(id).unwrap();
+        assert_eq!(find(&game("daytona"), &dir).unwrap().side, 480.0);
+        assert_eq!(find(&game("srallyc"), &dir).unwrap().side, 240.0);
+        assert_eq!(find(&game("vf2"), &dir), ours(&game("vf2")), "no file of the player's: reModel's own");
+        let undrawn = romset::catalogue::Entry { id: "undrawn", parent: None, ..game("vf2") };
         assert!(find(&undrawn, &dir).is_none(), "a game without one has none");
         std::fs::remove_dir_all(&dir).unwrap();
     }

@@ -1,0 +1,18 @@
+# Fighting Vipers 2 (Model 3, `fvipers2`; `fvipers2o` has the same addresses) bezel signals
+# (docs/games/fvipers2.md, "Bezel signals"), in the format of
+# crates/romset/src/games/signals.rs.
+# Wired: `games::m3_signals_text`, read through the Model 3 board's signal port (`model3::signals`).
+# BYTE ORDER: big-endian. Every ADDR is as the PowerPC sees it and every word is read most significant
+# byte first; the port says so (`SignalPort::big_endian`) and the reader turns each word.
+# Frames are from power-on with the play-through keys (tools/m3-playthrough.sh fvipers2), or no input.
+gate|0x58fd99:b|ge 0xc le 0x10|A fight on: the game's phase byte, 0xC through each round's fight (from 2200 of the play-through), 0xD and 0xE at the K.O. (the frame the rounds won rise is 0xD, so a round's win is inside the gate) and 0x10 for the replay; 8 and 0xA in a round's intro, 0x12 at YOU LOSE, 0x13 at CONTINUE. Evidence (2026-12-30): a 20,000-frame run from power-on with no input, read every 50 frames, read 0, 3, 5, 0xA and 0xB only (its attract fights are 0xA), so the gate never opens in attract
+game.health.p1|0x700566:w|0 210|valid 0 210|Player 1's health (the cheat's word), 210 (0xD2) as a round starts, 0 at a K.O. Confirmed against the bar measured in pictures every 40 frames: 0xB4 with 150 of the bar's 176 points at 2300, 0x95 with 124 at 2700, 0x5B with 76 at 3100. It reads 0x2000 in the attract mode's fights (so `valid` hides it)
+game.health.p2|0x707566:w|0 210|valid 0 210|Player 2's health (the computer's in a one-player game), as player 1's, 0x7000 on: 0x8E with 120 of 176 points at 2420, 1 with 1 point at 3260, 0 from 3383, the frame before the K.O.
+game.time_left|0x581404:l|0 1920|The round clock in frames, 0x780 (1920) from the round's intro (the cheat's word). It stops at a K.O. and keeps its value until the next round. A versus round (a second player joined at 2,500 of a run with the play-through's keys and start 2) starts at 0xB40 (2880, ROUND TIME(VS) 45 in the test menu) and reads full until it falls under 1920, as `vf3a`'s does
+game.wins.p1|0x581454:b|0 2|Player 1's rounds won in this match, 2 to win (the default). 0 to 1 at frame 3384 of the play-through, the frame of the K.O. (phase 0xD), with a medal lit under P1's bar from the next round
+game.wins.p2|0x581455:b|0 2|Player 2's rounds won (MATCH COUNT(VS) is 3, so a versus match goes to 3, which reads full from 2): 0 to 1 at frame 5695 and 1 to 2 at 7818, each the frame its K.O. sets the phase to 0xD; YOU LOSE follows
+event.hit.p1|derived|-|A hit: player 1's health falling, inside the gate (0xD2 to 0x5B over 2200 to 2950 of the play-through)
+event.hit.p2|derived|-|The same for player 2 (0xD2 to 0 over 2250 to 3383)
+event.round_win.p1|derived|-|A round won: player 1's wins rising, inside the gate (0 to 1 at 3384, phase 0xD)
+event.round_win.p2|derived|-|The same for player 2 (0 to 1 at 5695 and 1 to 2 at 7818, phase 0xD)
+# No lamps: the lamps port read 0 at every sample of the play-through and of the idle run.

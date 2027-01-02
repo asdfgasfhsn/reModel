@@ -1,0 +1,12 @@
+# Get Bass (Model 3, `getbass`) bezel signals (docs/games/bass.md, "Bezel signals"), in the format of
+# crates/romset/src/games/signals.rs: when the game is being played, so far.
+# Wired: `games::m3_signals_text`, read through the Model 3 board's signal port (`model3::signals`).
+# BYTE ORDER: big-endian, as the PowerPC reads its RAM (`SignalPort::big_endian`).
+# Found 2026-12-30 with `make m3-ram-show`: `bass`'s two clock words at another place in this program,
+# the minutes at 0x131D74 and the seconds at 0x131D78 (the cheat's hold-clock word). Both read 0 all
+# through 18,000 frames of attract with no keys; non-zero in the play-through from its first cast
+# (frame 3000) until the time is up (0 by frame 8000).
+gate|0x131d74:l|gt 0|The clock's minutes: the game is being played while it or the seconds is above 0
+gate|0x131d78:l|gt 0|The clock's seconds
+# No level (the clock is two words), no lamps: the OUTPUT TEST has PULL MECHA FAR and NEAR, SWING MECHA
+# RIGHT and LEFT, VIBE MECHA and REEL BRAKE, no lamp; with REEL BRAKE on the lamps port still reads 0.

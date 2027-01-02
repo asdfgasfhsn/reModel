@@ -1110,6 +1110,49 @@ impl Source {
             Source::CommandLine => "command line".into(),
         }
     }
+
+    /// [`Source::scope_name`] for `set`, a game's set or a Model 3 set's
+    /// place (`model3/SET`), whichever board it is for ([`scope_chain`]).
+    pub fn scope_name_of(self, set: &str) -> String {
+        let chain = scope_chain(set);
+        let find =
+            |f: fn(&Scope) -> bool| chain.iter().find(|sc| f(sc)).map_or_else(|| "?".to_string(), |sc| sc.name());
+        match self {
+            Source::BoardFamily => find(|sc| matches!(sc, Scope::BoardFamily(_))),
+            Source::BoardRevision => find(|sc| matches!(sc, Scope::BoardRevision(_))),
+            Source::Cabinet => find(|sc| matches!(sc, Scope::Cabinet(_))),
+            Source::Game if !chain.is_empty() => set.to_string(),
+            src => src.scope_name(None),
+        }
+    }
+}
+
+/// The scopes `set`'s settings are looked up in, most specific first: a
+/// Model 2 game's or variant's (`romset::scopes::chain`), or for a Model 3
+/// set's place (`model3/SET`) that set's (`romset::scopes::chain_of`: its
+/// cabinet kind and board family), so both boards' sets resolve through
+/// the one chain. Its own scope goes by its place, as its file does. Empty
+/// for a set the catalogue does not know.
+pub(crate) fn scope_chain(set: &str) -> Vec<Scope> {
+    let Some(m3) = set.strip_prefix("model3/") else {
+        return romset::games::find(set).map(romset::scopes::chain).unwrap_or_default();
+    };
+    let mut chain = romset::catalogue::model3(m3).and_then(|e| romset::scopes::chain_of(e.id)).unwrap_or_default();
+    if let Some(own) = chain.iter_mut().find(|sc| matches!(sc, Scope::Game(_))) {
+        *own = Scope::Game(model3_places().iter().find(|p| p[7..] == *m3).expect("a set's place"));
+    }
+    chain
+}
+
+/// Every Model 3 set's place in the settings (`model3/SET`).
+fn model3_places() -> &'static [String] {
+    static ALL: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    ALL.get_or_init(|| romset::games::model3::SETS.iter().map(|e| format!("model3/{}", e.id)).collect())
+}
+
+/// `set`'s own scope, whichever board it is for.
+pub(crate) fn own_scope(set: &str) -> Option<Scope> {
+    scope_chain(set).into_iter().find(|sc| matches!(sc, Scope::Game(_)))
 }
 
 /// How far a game setting may be set along the scope chain.
@@ -1201,6 +1244,10 @@ pub struct Settings {
     /// Whether the launcher and menus make their sounds (`menu_sounds =
     /// false` turns them off).
     pub menu_sounds: bool,
+    /// The launcher lists the experimental games too (`experimental`,
+    /// System settings' "Show experimental games"): the Model 3 sets not
+    /// ready for release (`romset::catalogue::Entry::ready`). Off by default.
+    pub experimental: bool,
     /// Where texture packs are kept, as `<root>/<set>/texpack/` (else
     /// `<data dir>/<set>/texpack/`): System settings, Folders.
     pub packs_root: Option<PathBuf>,
@@ -1275,6 +1322,7 @@ impl Default for Settings {
             motion: Default::default(),
             startup: Default::default(),
             menu_sounds: true,
+            experimental: false,
             packs_root: None,
             photos_root: None,
             player_name: linknet::default_name(),
@@ -1416,11 +1464,10 @@ pub fn photos_root() -> Option<PathBuf> {
 /// For the log: the settings `set` plays with that aren't the built-in
 /// defaults, each with where it came from, and the files read.
 pub fn describe(set: &str, v: &GameSettings, sources: &[Source; KEYS.len()]) -> String {
-    let game = romset::games::find(set).ok();
     let from = |src: Source| match src {
         Source::AllGames => "all games".to_string(),
         Source::Game => "this game".to_string(),
-        src => src.scope_name(game),
+        src => src.scope_name_of(set),
     };
     let set_here: Vec<String> = KEYS
         .iter()
@@ -1432,17 +1479,13 @@ pub fn describe(set: &str, v: &GameSettings, sources: &[Source; KEYS.len()]) -> 
         if set_here.is_empty() { "all defaults".to_string() } else { set_here.join(", ") + "; the rest default" };
     let file = |p: PathBuf| format!("{}{}", p.display(), if p.exists() { "" } else { " (none)" });
     // The scope files besides the two always named: only those that exist.
-    let extra: Vec<String> = game
-        .map(|g| {
-            romset::scopes::chain(g)
-                .into_iter()
-                .filter(|sc| matches!(sc, Scope::BoardFamily(_) | Scope::BoardRevision(_) | Scope::Cabinet(_)))
-                .map(|sc| scope_path(&sc.name()))
-                .filter(|p| p.exists())
-                .map(|p| p.display().to_string())
-                .collect()
-        })
-        .unwrap_or_default();
+    let extra: Vec<String> = scope_chain(set)
+        .into_iter()
+        .filter(|sc| matches!(sc, Scope::BoardFamily(_) | Scope::BoardRevision(_) | Scope::Cabinet(_)))
+        .map(|sc| scope_path(&sc.name()))
+        .filter(|p| p.exists())
+        .map(|p| p.display().to_string())
+        .collect();
     let extra = if extra.is_empty() { String::new() } else { format!(", {}", extra.join(", ")) };
     format!("{set}: {list}; files {}, {}{extra}", file(path()), file(game_path(set)))
 }
@@ -1458,9 +1501,13 @@ fn game_path(set: &str) -> PathBuf {
 }
 
 /// The set a variant inherits its settings and controls from: its parent
-/// title (None for a title, or an unknown set).
-fn parent_of(set: &str) -> Option<&'static str> {
-    romset::games::find(set).ok().and_then(|g| g.parent)
+/// title (None for a title, or an unknown set). A Model 3 set's place
+/// (`model3/SET`) has its title's (`model3/PARENT`), as its bindings do.
+fn parent_of(set: &str) -> Option<String> {
+    if let Some(m3) = set.strip_prefix("model3/") {
+        return romset::catalogue::model3(m3).and_then(|e| e.parent).map(|p| format!("model3/{p}"));
+    }
+    romset::games::find(set).ok().and_then(|g| g.parent).map(String::from)
 }
 
 /// `<root>/<set>/<file>`, or the parent's while the set's own doesn't exist.
@@ -1630,12 +1677,34 @@ fn scope_from_text(file: &Path, text: &str, src: Source) -> Layer {
     layer(file, kept.into_iter())
 }
 
+/// Write a settings file whole or not at all (`saves::write_whole`), so a
+/// crash or a full disk never leaves half a file.
 #[cfg(test)]
 fn write(path: &Path, text: &str) {
-    if let Some(d) = path.parent() {
-        let _ = std::fs::create_dir_all(d);
+    if let Err(e) = crate::saves::write_whole(path, text.as_bytes()) {
+        eprintln!("{}: can't keep the settings: {e}", path.display());
     }
-    let _ = std::fs::write(path, text);
+}
+
+/// A settings or controls file's text, with any bytes that are not UTF-8
+/// replaced (so the lines that read are kept, not the whole file dropped
+/// and written over); empty if there is none.
+fn read_text(path: &Path) -> String {
+    std::fs::read(path).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default()
+}
+
+/// The format of a game's `settings.txt` and `controls.txt`: `key = value`
+/// lines, `#` comments. Every later reModel reads every earlier file:
+/// a key is never given another meaning (an old form is read as it was,
+/// as `migrate_temporal` does), and one it does not know is passed over.
+/// Bumped only if that ever cannot hold, with a conversion from this one.
+pub const FILES_FORMAT: u32 = 1;
+
+/// What a game's file says of itself after its first line's words: the
+/// format and the reModel that wrote it (comments, for people and for a
+/// later reModel; never read for the values).
+fn written_by() -> String {
+    format!("format {FILES_FORMAT}, written by reModel {}", remodel_version::VERSION.trim_start_matches('v'))
 }
 
 impl Settings {
@@ -1647,9 +1716,11 @@ impl Settings {
         let on = |l: &Layer| {
             l.get("force_feedback").is_some_and(|v| crate::ff::Mode::parse(v) == Some(crate::ff::Mode::Rumble))
         };
-        // Every board family, revision and kind scope any game is in.
-        for g in romset::games::ALL {
-            for sc in romset::scopes::chain(g) {
+        // Every board family, revision and kind scope any game is in, of
+        // either board.
+        let model3 = romset::games::model3::SETS.iter().filter_map(|e| romset::scopes::chain_of(e.id));
+        for chain in romset::games::ALL.iter().map(|g| romset::scopes::chain(g)).chain(model3) {
+            for sc in chain {
                 let src = match sc {
                     Scope::BoardFamily(_) => Source::BoardFamily,
                     Scope::BoardRevision(_) => Source::BoardRevision,
@@ -1671,9 +1742,10 @@ impl Settings {
 
     /// The settings `file` holds; it is not written.
     fn read_at(file: &Path) -> Settings {
-        let read = std::fs::read_to_string(file);
+        let read = std::fs::read(file);
         let fresh = read.as_ref().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
-        let text = read.unwrap_or_default();
+        // (Bytes that are not UTF-8 replaced: the lines that read are kept.)
+        let text = read.map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
         let mut s = Settings::parse(&text);
         s.fresh = fresh;
         if fresh {
@@ -1708,6 +1780,7 @@ impl Settings {
                 }
                 "fullscreen" => s.fullscreen = parse_bool(v) == Some(true),
                 "vrr" => s.vrr = parse_bool(v) == Some(true),
+                "experimental" => s.experimental = parse_bool(v) == Some(true),
                 "overlay" => s.overlay.mode = crate::overlay::Mode::parse(v).unwrap_or_default(),
                 "overlay_corner" => s.overlay.corner = crate::overlay::Corner::parse(v).unwrap_or_default(),
                 "gpu_backend" => s.gpu_backend = crate::gpustart::Backend::parse(v),
@@ -1829,6 +1902,9 @@ impl Settings {
         if self.vrr {
             text += "vrr = true\n";
         }
+        if self.experimental {
+            text += "experimental = true\n";
+        }
         if let Some(b) = self.gpu_backend {
             text += &format!("gpu_backend = {}\n", b.name());
         }
@@ -1902,13 +1978,36 @@ impl Settings {
         self.recent.truncate(RECENT);
     }
 
+    /// Take on what System settings over a Model 3 set kept in that
+    /// session's own copy of the settings (`from`, `m3::menu::Kept`): the
+    /// defaults for all games, the launcher's look, horizon, start-up,
+    /// menu sounds and motion; the cabinet kinds' scopes, which its Controls
+    /// may have written, are read again when next wanted.
+    pub fn take_system(&mut self, from: &Settings) {
+        self.defaults = from.defaults.clone();
+        (self.look, self.horizon, self.startup, self.menu_sounds, self.motion) =
+            (from.look, from.horizon, from.startup, from.menu_sounds, from.motion);
+        self.scopes.clear();
+        // (What the file holds now, as the session last wrote or read it.)
+        let file = from.at("play-settings.txt");
+        if let Some(held) = from.kept.held(&file) {
+            self.kept.read(&self.at("play-settings.txt"), held);
+        }
+    }
+
+    /// Read `set`'s own settings from its file again when next wanted (a
+    /// Model 3 session changed them with its own copy of the settings).
+    pub fn forget_game(&mut self, set: &str) {
+        self.games.remove(set);
+    }
+
     /// `set`'s own settings layer (read from its file the first time).
     /// While it has none (and has never saved any) that is its parent's.
     fn game_layer(&mut self, set: &str) -> &mut Layer {
         if !self.games.contains_key(set) {
             let own = self.game_file(set);
-            let p = read_path_in(&self.at(""), set, parent_of(set), "settings.txt");
-            let text = std::fs::read_to_string(&p).unwrap_or_default();
+            let p = read_path_in(&self.at(""), set, parent_of(set).as_deref(), "settings.txt");
+            let text = read_text(&p);
             if p == own {
                 self.kept.read(&own, held(&text, |_| true));
             }
@@ -1948,8 +2047,7 @@ impl Settings {
     /// game with a border of its own whose side panels are off.
     fn inherited_layers(&mut self, set: &str) -> Vec<(Layer, Source)> {
         let mut out = vec![(self.defaults.clone(), Source::AllGames)];
-        let Ok(game) = romset::games::find(set) else { return out };
-        for sc in romset::scopes::chain(game).into_iter().rev() {
+        for sc in scope_chain(set).into_iter().rev() {
             let src = match sc {
                 Scope::BoardFamily(_) => Source::BoardFamily,
                 Scope::BoardRevision(_) => Source::BoardRevision,
@@ -1980,7 +2078,7 @@ impl Settings {
             return l.clone();
         }
         let p = self.scope_file(name);
-        let text = std::fs::read_to_string(&p).unwrap_or_default();
+        let text = read_text(&p);
         self.kept.read(&p, held(&text, |k| scope_takes(src, k)));
         let l = scope_from_text(&p, &text, src);
         self.scopes.insert(name.to_string(), l.clone());
@@ -2098,9 +2196,14 @@ impl Settings {
     /// revision and cabinet kind scopes it is in (as `set` has them: a
     /// preset like Smooth modern is per game).
     pub fn system_for(&mut self, set: &str) -> GameSettings {
+        self.inherited(set).0
+    }
+
+    /// [`Settings::system_for`], and where each value comes from.
+    pub fn inherited(&mut self, set: &str) -> (GameSettings, [Source; KEYS.len()]) {
         let layers = self.inherited_layers(set);
         let layers: Vec<(&Layer, Source)> = layers.iter().map(|(l, s)| (l, *s)).collect();
-        Self::stack(&layers, set).0
+        Self::stack(&layers, set)
     }
 
     /// [`Settings::edit`] without saving: whether the defaults for all
@@ -2157,6 +2260,42 @@ impl Settings {
         (self.defaults != all_before, own_now != own_before)
     }
 
+    /// Keep `value` of `key` as `set`'s own, even where it is what the
+    /// system has (a Model 3 set's edge smoothing, which the system's never
+    /// gives it: `m3::menu::edit`); None: it has none of its own. Saves.
+    pub fn set_own(&mut self, set: &str, key: &str, value: Option<&str>) {
+        self.cli.remove(key);
+        let was = self.game_layer(set).clone();
+        let own = self.game_layer(set);
+        match value {
+            Some(v) => drop(own.insert(key.to_string(), v.to_string())),
+            None => drop(own.remove(key)),
+        }
+        if *own == was {
+            return;
+        }
+        if self.holding {
+            self.held_games.entry(set.to_string()).or_insert(was);
+            return;
+        }
+        self.save_game(set, &was, &[key]);
+    }
+
+    /// What `set` would play with if it had nothing of its own for `key`,
+    /// and where each value comes from. (A style goes with all it sets.)
+    pub fn without_own(&mut self, set: &str, key: &str) -> (GameSettings, [Source; KEYS.len()]) {
+        let mut own = if set.is_empty() { Layer::new() } else { self.game_layer(set).clone() };
+        own.remove(key);
+        if key == "preset" {
+            own.retain(|k, _| !PICTURE_KEYS.contains(&k.as_str()));
+        }
+        let mut layers = self.inherited_layers(set);
+        layers.push((own, Source::Game));
+        layers.push((self.cli.clone(), Source::CommandLine));
+        let layers: Vec<(&Layer, Source)> = layers.iter().map(|(l, s)| (l, *s)).collect();
+        Self::stack(&layers, set)
+    }
+
     /// The `shader` line of the layer an edit goes to: written where the
     /// filter would read otherwise without it (also when only the style
     /// changed: choosing one never changes the filter), and gone where the
@@ -2190,19 +2329,10 @@ impl Settings {
     /// value: not so for a value its picture style gives, which has no line
     /// of its own to take. (A style goes with all it sets.)
     pub fn removal_changes(&mut self, set: &str, key: &str) -> bool {
-        let mut own = if set.is_empty() { Layer::new() } else { self.game_layer(set).clone() };
-        if own.remove(key).is_none() {
+        if set.is_empty() || !self.game_layer(set).contains_key(key) {
             return false;
         }
-        if key == "preset" {
-            own.retain(|k, _| !PICTURE_KEYS.contains(&k.as_str()));
-        }
-        let now = self.resolve(set).0;
-        let mut layers = self.inherited_layers(set);
-        layers.push((own, Source::Game));
-        layers.push((self.cli.clone(), Source::CommandLine));
-        let layers: Vec<(&Layer, Source)> = layers.iter().map(|(l, s)| (l, *s)).collect();
-        Self::stack(&layers, set).0.get(key) != now.get(key)
+        self.without_own(set, key).0.get(key) != self.resolve(set).0.get(key)
     }
 
     /// Drop `keys` from `set`'s own settings (a row's "reset to system").
@@ -2275,7 +2405,7 @@ impl Settings {
     /// variants that read its file.
     fn follow(&mut self, parent: &str, was: Option<&Layer>, now: &Layer) {
         let same = |l: &Layer| was.is_none_or(|w| w == l);
-        let reads = |id: &&String| parent_of(id) == Some(parent) && !self.game_file(id).exists();
+        let reads = |id: &&String| parent_of(id).as_deref() == Some(parent) && !self.game_file(id).exists();
         let ids: Vec<String> = self.games.iter().filter(|(id, l)| same(l) && reads(id)).map(|g| g.0.clone()).collect();
         self.games.extend(ids.into_iter().map(|id| (id, now.clone())));
     }
@@ -2295,9 +2425,20 @@ impl Settings {
             Scope::Cabinet(_) => (self.scope_file(&name), Some(Source::Cabinet)),
         };
         if let Scope::Game(id) = scope {
-            if let Some(p) = romset::games::find(id).ok().and_then(|g| g.parent).filter(|_| !file.exists()) {
-                self.refresh(Scope::Game(p))?;
-                let l = self.game_layer(p).clone();
+            if let Some(p) = parent_of(id).filter(|_| !file.exists()) {
+                // (A Model 3 set's parent, `model3/PARENT`, is no `Scope` of
+                // its own: its file is read again as the set's would be.)
+                let l = match romset::games::find(&p) {
+                    Ok(g) => {
+                        self.refresh(Scope::Game(g.id))?;
+                        self.game_layer(g.id).clone()
+                    }
+                    Err(_) => {
+                        let f = self.game_file(&p);
+                        let text = keep::read(&f)?.unwrap_or_default();
+                        layer(&f, lines(&text))
+                    }
+                };
                 self.games.insert(id.to_string(), l);
                 return Ok(());
             }
@@ -2344,23 +2485,24 @@ impl Settings {
             return Ok(());
         }
         let head = format!("# remodel-play settings for {set}");
-        let mut text = format!("{head} (only where it differs from all games')\n");
+        let mut text = format!("{head} (only where it differs from all games'); {}\n", written_by());
         for (k, v) in own {
             text += &format!("{k} = {v}\n");
         }
         // A variant whose parent has settings keeps an empty file: removing it would
         // bring the parent's back.
         let none = format!("{head}: none of its own (not its parent's either)\n");
-        let keep = parent_of(set).is_some_and(|q| self.game_file(q).exists());
+        let keep = parent_of(set).is_some_and(|q| self.game_file(&q).exists());
         let ours = |l: &str| l.starts_with(&head);
         self.kept.write(&self.game_file(set), own, named, &text, ours, keep.then_some(&none))
     }
 }
 
-/// Where a game's remapped controls are kept: only what differs from its
-/// manifest (`romset::bindings`), in `<data dir>/<set>/controls.txt`.
-fn bindings_path(game: &romset::Game) -> PathBuf {
-    data_dir().join(game.id).join("controls.txt")
+/// Where the controls of `id` (a game's set, or `model3/SET` for the
+/// Model 3 player's) remapped are kept: only what differs from its
+/// defaults (`romset::bindings`), in `<data dir>/<id>/controls.txt`.
+fn bindings_path(id: &str) -> PathBuf {
+    data_dir().join(id).join("controls.txt")
 }
 
 /// The file the game's remaps are read from: its own, or while a variant
@@ -2376,7 +2518,7 @@ pub fn load_bindings(game: &'static romset::Game, profile: &Profile) -> romset::
 }
 
 fn load_bindings_in(dir: &Path, game: &'static romset::Game, profile: &Profile) -> romset::Bindings {
-    let text = std::fs::read_to_string(bindings_read_path(dir, game)).unwrap_or_default();
+    let text = read_text(&bindings_read_path(dir, game));
     let reserved = romset::bindings::RESERVED_KEYS;
     // The wheel (and more) set up for every game of the kind, under the game's own.
     romset::Bindings::with_profile(&game.controls, profile, &text, reserved)
@@ -2384,27 +2526,48 @@ fn load_bindings_in(dir: &Path, game: &'static romset::Game, profile: &Profile) 
 
 /// Keep the player's changes (removing the file when there are none).
 pub fn save_bindings(game: &romset::Game, b: &romset::Bindings) {
+    save_bindings_of(game.id, game.parent, b)
+}
+
+/// The bindings of `controls`, with the changes kept for `id`: its own,
+/// or while a variant has none its `parent`'s (read-only; the first
+/// change writes the variant's own), over `profile` (its kind of
+/// cabinet's, as [`load_bindings`] has a Model 2 game's). The Model 3
+/// player's.
+pub fn load_bindings_of(
+    id: &str,
+    parent: Option<&str>,
+    controls: &'static romset::Controls,
+    profile: &Profile,
+) -> romset::Bindings {
+    let text = read_text(&read_path_in(&data_dir(), id, parent, "controls.txt"));
+    romset::Bindings::with_profile(controls, profile, &text, romset::bindings::RESERVED_KEYS)
+}
+
+/// Keep the changes in `b` for `id` (removing the file when there are
+/// none).
+pub fn save_bindings_of(id: &str, parent: Option<&str>, b: &romset::Bindings) {
     use crate::joy::devices::{remove_whole, write_whole};
     let tell = |r: std::io::Result<()>| {
         if let Err(e) = r {
-            eprintln!("warning: {}'s controls could not be saved: {e}", game.id);
+            eprintln!("warning: {id}'s controls could not be saved: {e}");
         }
     };
-    let p = bindings_path(game);
+    let p = bindings_path(id);
     let text = b.overrides();
     if text.is_empty() {
         // Keep an empty file for a variant whose parent has remaps, so the parent's don't return.
-        if game.parent.is_some_and(|q| data_dir().join(q).join("controls.txt").exists()) {
+        if parent.is_some_and(|q| data_dir().join(q).join("controls.txt").exists()) {
             tell(write_whole(
                 &p,
-                &format!("# remodel-play controls for {}: the defaults (not its parent's remaps)\n", game.id),
+                &format!("# remodel-play controls for {id}: the defaults (not its parent's remaps)\n"),
             ));
         } else if p.exists() {
             tell(remove_whole(&p));
         }
         return;
     }
-    let text = format!("# remodel-play controls for {} (only changes from its defaults)\n{text}", game.id);
+    let text = format!("# remodel-play controls for {id} (only changes from its defaults); {}\n{text}", written_by());
     tell(write_whole(&p, &text));
 }
 
@@ -2591,7 +2754,7 @@ mod tests {
     fn a_reset_reads_the_file_again_and_a_variant_follows_its_parent() {
         let d = folder("settings-reset");
         let own = d.join("daytona/settings.txt");
-        let set = romset::variants::all().iter().find(|v| parent_of(v.id) == Some("daytona")).unwrap().id;
+        let set = romset::variants::all().iter().find(|v| parent_of(v.id).as_deref() == Some("daytona")).unwrap().id;
         std::fs::create_dir_all(d.join("daytona")).unwrap();
         std::fs::write(&own, "aa = 4\n").unwrap();
         let mut s = kept_in(&d);
@@ -2733,6 +2896,17 @@ mod tests {
         // The parent's file is as it was.
         assert_eq!(std::fs::read_to_string(root.join("topskatr/settings.txt")).unwrap(), "depth = on\n");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A Model 3 version's settings are its title's until it has its own,
+    /// as a Model 2 variant's are (docs/hw/model3.md).
+    #[test]
+    fn a_model_3_version_has_its_title_s_settings_till_it_has_its_own() {
+        assert_eq!(parent_of("model3/vf3").as_deref(), Some("model3/vf3a"));
+        assert_eq!(parent_of("model3/scudplus").as_deref(), Some("model3/scud"));
+        assert_eq!(parent_of("model3/vf3a"), None);
+        assert_eq!(parent_of("model3/nosuchset"), None);
+        assert_eq!(parent_of("topskatrj").as_deref(), Some("topskatr"));
     }
 
     /// Settings with `set`'s own layer given (not read from disk).
@@ -3006,7 +3180,10 @@ mod tests {
         use crate::overlay::{Corner, Mode};
         let old = Settings::parse("game = hotd\nfullscreen = true\nsfx_db = 4\n");
         assert_eq!(old.overlay, Default::default());
-        assert!(!old.text().contains("overlay"));
+        // (By its lines: the `rom` path may have the word in it, as a
+        // checkout in a folder named for the overlay does.)
+        let has_overlay = |s: &Settings| s.text().lines().any(|l| l.starts_with("overlay"));
+        assert!(!has_overlay(&old));
         let mut s = Settings::parse("overlay = Full\noverlay_corner = right\n");
         assert_eq!((s.overlay.mode, s.overlay.corner), (Mode::Full, Corner::Right));
         assert!(!s.defaults.contains_key("overlay") && !s.defaults.contains_key("overlay_corner"));
@@ -3017,7 +3194,7 @@ mod tests {
         // Only non-default values are written: a corner alone is no `overlay = off`.
         assert!(s.text().contains("overlay_corner = right") && !s.text().contains("overlay = "));
         s.overlay.corner = Corner::Left;
-        assert!(!s.text().contains("overlay"));
+        assert!(!has_overlay(&s));
         assert_eq!(Settings::parse("overlay = loud\n").overlay, Default::default());
     }
 
@@ -3799,6 +3976,17 @@ mod tests {
     }
 
     #[test]
+    fn show_experimental_games_is_kept_and_off_by_default() {
+        let mut s = Settings::default();
+        assert!(!s.experimental);
+        assert!(!s.text().contains("experimental"), "only written when on");
+        s.experimental = true;
+        assert!(Settings::parse(&s.text()).experimental);
+        assert!(!Settings::parse("rom = x\n").experimental);
+        assert!(!Settings::parse("experimental = true\n").defaults.contains_key("experimental"), "not a game setting");
+    }
+
+    #[test]
     fn the_launcher_view_is_kept() {
         use crate::library::ViewMode;
         let mut s = Settings::default();
@@ -3986,6 +4174,33 @@ mod tests {
 
     /// Of any two scopes that set the same key, the more specific wins, and
     /// the origin names it.
+    /// A Model 3 set's place (`model3/SET`) resolves through the same
+    /// chain: its cabinet kind's scope, shared with Model 2 games of that
+    /// kind, over its board family's, which no Model 2 game reads.
+    #[test]
+    fn a_model3_set_resolves_through_its_kind_and_board_family() {
+        let mut s = Settings { defaults: layer_of(&[("sfx_db", "1")]), ..Settings::default() };
+        s.scopes.insert("board-model3".into(), layer_of(&[("sfx_db", "2"), ("music_db", "3")]));
+        s.scopes.insert("kind-driving".into(), layer_of(&[("sfx_db", "4")]));
+        let mut s = without_scope_files(s);
+        let at = |k: &str| KEYS.iter().position(|x| *x == k).unwrap();
+        let (v, src) = s.resolve("model3/scud");
+        assert_eq!((v.sfx_db, src[at("sfx_db")]), (4.0, Source::Cabinet));
+        assert_eq!((v.music_db, src[at("music_db")]), (3.0, Source::BoardFamily));
+        // A version reads its title's scopes (the same chain).
+        assert_eq!(s.resolve("model3/scudplus").0.music_db, 3.0);
+        // A fighter on Model 3: the family's, not the driving kind's.
+        let (v, src) = s.resolve("model3/vf3a");
+        assert_eq!((v.sfx_db, src[at("sfx_db")]), (2.0, Source::BoardFamily));
+        assert_eq!(s.system_for("model3/vf3a").sfx_db, 2.0);
+        // A Model 2 driving game has the kind's and not Model 3's family.
+        let (v, src) = s.resolve("daytona");
+        assert_eq!((v.sfx_db, src[at("sfx_db")], src[at("music_db")]), (4.0, Source::Cabinet, Source::Default));
+        assert_eq!(Source::BoardFamily.scope_name_of("model3/vf3a"), "board-model3");
+        assert_eq!(Source::Cabinet.scope_name_of("model3/scud"), "kind-driving");
+        assert_eq!(Source::BoardFamily.scope_name_of("daytona"), "board-model2");
+    }
+
     #[test]
     fn the_more_specific_scope_wins_for_each_pair() {
         let game = romset::games::find("daytona").unwrap();
@@ -4252,10 +4467,10 @@ mod tests {
         let before = file(&d);
         crate::first_walk::finish(&mut s, Out::Skip);
         assert_eq!(file(&d), before);
-        let choices = Choices { arcade: true, bezel: false, shape: Aspect::Four3 };
+        let choices = Choices { arcade: true, bezel: false, shape: Aspect::Four3, vrr: Some(true) };
         crate::first_walk::finish(&mut s, Out::Finish { choices, shape: true });
         let text = file(&d);
-        for line in ["shader = arcade-crt\n", "bezel = false\n", "wide = false\n"] {
+        for line in ["shader = arcade-crt\n", "bezel = false\n", "wide = false\n", "vrr = true\n"] {
             assert!(text.contains(line), "{line}: {text}");
         }
         std::fs::remove_dir_all(d).unwrap();

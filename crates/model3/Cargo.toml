@@ -1,0 +1,31 @@
+[package]
+name = "remodel-model3"
+description = "Sega Model 3 board model: runs a game's PowerPC program, its 3D scene, 2D layers and I/O"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[lib]
+name = "model3"
+
+[dependencies]
+ppc.workspace = true
+remodel-state.workspace = true
+remodel-motion.workspace = true
+remodel-romset.workspace = true
+remodel-hud.workspace = true
+remodel-eeprom.workspace = true
+remodel-sound.workspace = true
+remodel-dsb.workspace = true
+remodel-mpeg.workspace = true
+remodel-png.workspace = true
+memchr.workspace = true
+lz4_flex.workspace = true
+
+# The PowerPC JIT (docs/jit.md, "The PowerPC"): native builds only.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+remodel-jit.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+# Tests write a set's 7z archives from synthetic bytes (`rom_check_tests`).
+sevenz-rust2 = { version = "0.28", default-features = false, features = ["ppmd", "bzip2", "deflate", "compress"] }

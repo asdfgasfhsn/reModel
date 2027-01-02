@@ -1,0 +1,8 @@
+# Star Wars Trilogy prototype (Model 3, `swtrilgyp`) bezel signals (docs/games/swtrilgy.md, "Bezel
+# signals"), in the format of crates/romset/src/games/signals.rs: `swtrilgy`'s table at its own words.
+# BYTE ORDER: big-endian (`SignalPort::big_endian`).
+# Found 2026-12-30 with `make m3-ram-search` and `m3-ram-show`, frames from power-on: the play-through keys
+# (tools/m3-playthrough.sh swtrilgyp) and a run with no input.
+gate.p1|0x158434:l|ge 1|The player flying a stage: the HUD's copy of SHIELD, 100 from the stage's start (3250 of the play-through) and 0 once the last hit takes it (about 8000), 0 in the attract mode and the menus (0 at all 47 samples, every 250 frames, of a 12000-frame run with no input). The last hit shuts the gate in the same frame
+game.health.p1|0x158434:l|0 100|The ship's SHIELD, 100 full, less at each hit (100, 84, 68, 52, 36, 18, 2 in the play-through, the gauge's 084, 036, 018 and 002 with them), 0 at the end. The game's own word is the halfword at 0x1badf2 (the cheat's)
+event.hit.p1|derived|-|A hit on the ship: the shield falling

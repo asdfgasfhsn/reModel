@@ -13,7 +13,52 @@ message is its text), set `version` in the root `Cargo.toml`, commit, then
 creates the annotated tag `vx.y.z` without pushing. Details in
 [docs/usage.md](docs/usage.md), "Versions and releases".
 
-## Unreleased
+## 0.33.3-rc3 (2027-01-02): Sega Model 3
+
+The first release candidate for 0.33.3 (there is no rc1 or rc2). Some of the Model 3 games have been played by hand, on Linux; the rest have only been checked by script. None has been tried on Windows or a Mac yet.
+
+### Sega Model 3
+
+reModel now plays Sega Model 3 games, on both the first and the later Model 3 boards, in the same launcher, menus and settings as the Model 2 games.
+
+- **Fourteen games:** Virtua Fighter 3, Scud Race, Sega Rally 2, Daytona USA 2, Le Mans 24, Harley-Davidson & L.A. Riders, Virtua Striker 2, Fighting Vipers 2, Sega Bass Fishing, The Lost World, Star Wars Trilogy, Emergency Call Ambulance, The Ocean Hunter and Ski Champ, with their versions (Virtua Striker 2 '99, Get Bass, Daytona USA 2 Power Edition and more).
+- **Where the zips go:** in your ROM folder, or a `model3/` folder inside it. Zips or 7z files, merged or split, and a missing chip or parent is named when you press Play.
+- **Link play for the racers:** Scud Race and Daytona USA 2 race up to 8 cabinets; Sega Rally 2, Le Mans 24, Harley-Davidson and Ski Champ up to 4. On one split screen or over your network (Ski Champ on one screen only), from Play together, as with the Model 2 racers. Linked games are on free play unless you turn that off in Game settings > Cabinet.
+- **The same keys as the Model 2 racers:** A and Z change gear, V, B, N and M are the views, and Q, W, E, R and X are the gear lever's places in Scud Race, Daytona USA 2 and Sega Rally 2.
+- **Cabinet settings** in each game's own words: difficulty, laps, coins and credits, free play and the rest from its test menu.
+- **Widescreen** from 4:3 to 32:9, with the HUD moved to the edges in Scud Race, Sega Rally 2, Daytona USA 2, Le Mans 24 and Fighting Vipers 2.
+- **Sides that belong there.** Virtua Fighter 3's skies go on past the edges as the artists painted them, and pages drawn for a 4:3 screen have black beside them.
+- **Rumble** on a pad for hits and crashes in the racers, Dirt Devils, Harley-Davidson and Magical Truck Adventure, and for Sega Bass Fishing's rod, Star Wars Trilogy's lever and The Ocean Hunter's guns.
+- **Wheel force previews** for Scud Race, Daytona USA 2, Le Mans 24, Sega Rally 2, Dirt Devils and Emergency Call Ambulance, with the same test, stop key and Strength as the Model 2 games.
+- **Named wheels, pedals and H-shifters** work as they do for Model 2: set a device up once and every racer reads it, with analog pedals.
+- **Light guns** aim with the mouse or a pad's sticks in The Lost World and The Ocean Hunter (and L.A. Machineguns, one of the experimental games), with the same crosshair settings and **Stick aim** (move the crosshair, or point it) as the Model 2 gun games. **Gun border** works there too, for camera guns such as the Sinden; it hasn't been tried with one.
+- **Most of what the Model 2 games have:** cheats, save states and quick resume, run-ahead, smooth motion, photo mode, record and replay (`--record`, `--replay`), picture styles and screen filters, bezels whose lights follow the game, live previews in the launcher, and posters in both looks.
+- **In RecompLauncher**, each of the fourteen games has its own tile beside the Model 2 games.
+- **Five experimental games** (Dirt Devils, L.A. Machineguns, SpikeOut, Virtual-On Oratorio Tangram and Magical Truck Adventure) are shown only with Settings > System > **Show experimental games** on. None is finished: pictures are missing or wrong, and Virtual-On goes no further than its logo after a coin.
+
+Known issues:
+
+- Ski Champ can't be linked over a network yet, only on one screen.
+- Model 3 games have no texture packs.
+- On a 21:9 screen a few pages show where the game's own artwork ends: the corners of Sega Bass Fishing's SEGA logo, the sides of The Ocean Hunter's painted story, and a road number beside Harley-Davidson's map.
+- Steering wheel force feedback in Model 3 games hasn't been tried on a real wheel. It's off until you turn it on for a game, under **Settings > Controls > Wheel force > Previews**; start at 20 to 25% Strength.
+- Every one of the fourteen has been run by script from a coin to the end of a game; please tell us how they play by hand.
+- One dump of Magical Truck Adventure's `epr-21433.18` (CRC `60aa9d76`) is bad: reModel warns and plays it, but its HOW TO PLAY demonstration is black ([docs/roms.md](docs/roms.md#model-3)).
+
+### Speed
+
+- **Fewer stutters when a game gives your graphics card little to do.** A card with little work lowers its own clock, then takes up to a second to speed up again when a busy scene starts. While you play, reModel now gives a separate graphics card a small, steady amount of extra work. On an RTX 2080 Super that costs 10 to 20 W. To turn it off, start reModel with `REMODEL_GPU_WARM=0` set.
+
+- **Speed has its own page in a game's settings,** with **Exact arcade speed**, **In-between frames** and **Variable refresh** together. On a display faster than 60 Hz, a new install asks once whether it's a G-Sync or FreeSync one.
+
+### Library
+
+- **Filter** picks which boards' games are shown, and a game you only have other versions of has one card.
+
+### Fixes
+
+- **Report a problem** includes the game's newest performance log from an earlier run. Before, it only found the log of the run you were in.
+- **No crash on a display that reports a refresh rate of 0 Hz,** as some virtual ones do.
 
 ## 0.31.2 (2027-01-02): wheel force in five more games
 

@@ -536,6 +536,11 @@ impl StickCursor {
         self.shown
     }
 
+    /// Draw the crosshair: the pad was used in a way not read here.
+    pub fn show(&mut self) {
+        self.shown = true;
+    }
+
     /// Draw no crosshair until the pad is used again. The aim stays.
     pub fn hide(&mut self) {
         (self.shown, self.rest, self.held) = (false, None, None);
@@ -836,22 +841,11 @@ fn step_view(latch: &mut ViewLatch, c: &ViewCycle, chosen: Option<usize>, presse
 pub struct KeyRamps([f32; 8]);
 
 impl KeyRamps {
-    /// One frame toward `target` (-1, 0 or 1, the keys held) for input `i`:
-    /// out from the centre at `attack` frames for the whole way, back to
-    /// it (and through it, toward the other side) at `release`.
+    /// One frame toward `target` (-1, 0 or 1, the keys held) for input `i`
+    /// ([`romset::KeyRamp::step`]).
     fn step(&mut self, i: usize, target: f32, r: romset::KeyRamp) -> f32 {
         let Some(at) = self.0.get_mut(i) else { return target };
-        let out = target != 0.0 && (*at == 0.0 || (*at > 0.0) == (target > 0.0)) && target.abs() > at.abs();
-        let frames = if out { r.attack } else { r.release };
-        let step = 1.0 / frames.max(1) as f32;
-        *at += (target - *at).clamp(-step, step);
-        // Steps of 1/n add up to the ends only nearly: land on them.
-        for end in [-1.0, 0.0, 1.0] {
-            if (*at - end).abs() < 1e-4 {
-                *at = end;
-            }
-        }
-        *at
+        r.step(at, target)
     }
 }
 

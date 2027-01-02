@@ -7,7 +7,7 @@ use super::Pages;
 use crate::kit::spec::{Control, Row};
 use crate::kit::Toast;
 use crate::settings::scoped::Saved;
-use crate::settings::{GameSettings, Settings};
+use crate::settings::{own_scope, GameSettings, Settings};
 use romset::scopes::Scope;
 
 /// The toast that carries the Undo button.
@@ -111,7 +111,7 @@ impl Pages {
         let Some(todo) = self.todo.take() else { return false };
         match todo {
             Todo::Remove { scope, keys, what } => {
-                let Some(scope) = scope.or_else(|| set.and_then(own)) else { return false };
+                let Some(scope) = scope.or_else(|| set.and_then(own_scope)) else { return false };
                 match settings.inherit_at(set, scope, &keys) {
                     Ok(saved) => {
                         println!("settings      {}: {} removed", scope.name(), saved.written.join(", "));
@@ -124,7 +124,7 @@ impl Pages {
                 }
             }
             Todo::Own { values, keys } => {
-                let Some(scope) = set.and_then(own) else { return false };
+                let Some(scope) = set.and_then(own_scope) else { return false };
                 match settings.save_at(set, scope, &keys, &values, false) {
                     Ok(saved) => {
                         println!("settings      {}: {} (Settings' value)", scope.name(), saved.written.join(", "));
@@ -138,7 +138,7 @@ impl Pages {
                 }
             }
             Todo::Look { values, empty } => {
-                let Some(scope) = set.and_then(own) else { return false };
+                let Some(scope) = set.and_then(own_scope) else { return false };
                 let done = if empty {
                     settings.inherit_at(set, scope, &["look_tuning"])
                 } else {
@@ -176,9 +176,4 @@ impl Pages {
         self.stale = true;
         true
     }
-}
-
-/// The game's own scope.
-fn own(set: &str) -> Option<Scope> {
-    romset::games::find(set).ok().map(|g| Scope::Game(g.id))
 }

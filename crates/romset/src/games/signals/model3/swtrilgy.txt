@@ -1,0 +1,13 @@
+# Star Wars Trilogy (Model 3, `swtrilgy` and `swtrilgya`) bezel signals (docs/games/swtrilgy.md, "Bezel
+# signals"), in the format of crates/romset/src/games/signals.rs.
+# Wired: `games::m3_signals_text`, read through the Model 3 board's signal port (`model3::signals`).
+# BYTE ORDER: big-endian. Every ADDR is as the PowerPC sees it and every word is read most significant
+# byte first (`SignalPort::big_endian`).
+# Found 2026-12-30 with `make m3-ram-search` and `m3-ram-show`, frames from power-on: the play-through
+# keys (tools/m3-playthrough.sh swtrilgy: one coin, start, FIRE0 held, the yoke at rest) and a run with
+# no input. `swtrilgya` read the same words at every sample of the same runs. `swtrilgyp` has its own.
+gate.p1|0x1bc974:l|ge 1|The player flying a stage: the HUD's copy of SHIELD below, 100 from the stage's start (3250 of the play-through, after its introduction) and 0 once the last hit takes the shield (MISSION FAILED, about 8250), 0 in the attract mode and the menus. Evidence (2026-12-30): a 12000-frame run with no input, read every 250 frames, read it 0 at all 47 samples. The last hit shuts the gate in the same frame, so that one fires no event
+game.health.p1|0x1bc974:l|0 100|The ship's SHIELD, 100 full, less at each hit (100, 76, 52, 28, 6 in the play-through, the gauge at the bottom right with it: 076 after the first hit), 0 at the end. The game's own word is the halfword at 0x22159a (the cheat's), which this long copies each frame
+event.hit.p1|derived|-|A hit on the ship: the shield falling (100 to 76 at about 3637 and 76 to 52 at about 4887 of the play-through; the screen flashes white and the lever's board is sent its shake, 0x75 0x65, in the same frame)
+# Lamps: its OUTPUT TEST lights EVENT0 0x04, EVENT1 0x08 and PANEL 0x10 on the lamps port (docs/games/
+# swtrilgy.md), none of which has a name in the format; left out. No start lamp is tested.

@@ -45,7 +45,7 @@ pub(crate) use picture::{
 use romset::bindings::Bindings;
 use std::time::Duration;
 pub(crate) use system::expand;
-pub use system::{page_keys, Folder, RumblePad, RumbleView, SystemView};
+pub use system::{m3_rumble_game, page_keys, Folder, RumblePad, RumbleView, SystemView, EXPERIMENTAL_HELP};
 
 /// Save slots shown in the menu; slot 0 is the quick slot (F5 / F9).
 pub const SLOTS: u8 = 5;
@@ -70,6 +70,8 @@ pub enum Action {
     Motion(crate::kit::motion::Choice),
     /// System settings: open the folder chooser.
     ChooseFolder(Folder),
+    /// System settings: "Show experimental games" turned on or off.
+    ShowExperimental(bool),
     /// Start the game again from power-on.
     Reset,
     /// Operator mode: the pad walks the game's test menu (`operator`).
@@ -104,11 +106,91 @@ pub enum Page {
     Pages,
 }
 
+/// What the player running the menu offers, besides what every player
+/// has (resume, quick save and load, the Picture, Screen, Sound and
+/// Controls sections, and quit): the Model 2 player all of it (the
+/// default), the Model 3 player (`m3`) less. Rows and sections a player
+/// doesn't offer are left out, not greyed (`pages::offered`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Offers {
+    /// The save slots page (else quick save and load alone).
+    pub slots: bool,
+    pub photo: bool,
+    /// Reset game, and the operator menu.
+    pub reset: bool,
+    pub operator: bool,
+    /// Back to games (the launcher).
+    pub games: bool,
+    /// Report a problem.
+    pub report: bool,
+    /// The picture styles.
+    pub styles: bool,
+    /// Screen's HUD position row, and its Frame rows (the bezel).
+    pub hud: bool,
+    pub bezel: bool,
+    /// The Speed and input lag section, and Game's Factory settings.
+    pub motion: bool,
+    pub more: bool,
+    /// The Speed section's Run-ahead row and, with `smooth`, its
+    /// In-between frames row (the Model 2 geometrizer's in-betweens, or the
+    /// Model 3 lister's), and what Exact arcade speed's help says of the
+    /// board's speed.
+    pub latency: bool,
+    pub smooth: bool,
+    pub exact_help: &'static str,
+    /// The game has a music board, its level a row of its own (None: as
+    /// the game's manifest says).
+    pub music: Option<bool>,
+    /// The picture is the Model 3 renderer's (`gpu::m3::Styles`): Picture's
+    /// Fine tuning has the rows it has (render resolution, edge smoothing,
+    /// glow, the CRT and Comic looks), and the style cards say what each
+    /// style is on that board.
+    pub model3: bool,
+    /// Model 3: the system's style (or settings) has edge smoothing, which
+    /// a Model 3 set leaves out unless it is set for that set
+    /// (`m3::menu::aa_set_aside`): the row shows Off and says why.
+    pub aa_aside: bool,
+}
+
+/// Exact arcade speed's help on a Model 2 board.
+pub const EXACT_HELP: &str = "The board's 57.5 frames a second. Off runs one a refresh: about 4% fast.";
+
+impl Offers {
+    /// The Model 2 player's: everything.
+    pub const ALL: Offers = Offers {
+        slots: true,
+        photo: true,
+        reset: true,
+        operator: true,
+        games: true,
+        report: true,
+        styles: true,
+        hud: true,
+        bezel: true,
+        motion: true,
+        more: true,
+        latency: true,
+        smooth: true,
+        exact_help: EXACT_HELP,
+        music: None,
+        model3: false,
+        aa_aside: false,
+    };
+}
+
+impl Default for Offers {
+    fn default() -> Self {
+        Offers::ALL
+    }
+}
+
 #[derive(Default)]
 pub struct Menu {
     /// Devices that wait to be set up: the Controls row says so.
     pub waiting: Option<u32>,
     pub open: bool,
+    /// What the player offers (the Model 2 player's: everything).
+    pub offers: Offers,
     /// The corner notices.
     toasts: Toasts,
     /// Show the notices under the top bar at the right (the caller's).
@@ -192,6 +274,11 @@ pub struct View<'a> {
     /// The game running, for what its manifest says (input lag, the most
     /// run-ahead worth having, the preset's choices).
     pub game: Option<&'static romset::Game>,
+    /// The set the pages are for, either board's (a Model 3 set's has no
+    /// `game`): the sheet's title, facts and poster. None: `game`'s.
+    pub set: Option<romset::catalogue::Entry>,
+    /// What the player offers (`Menu::offers`, carried to the pages).
+    pub offers: Offers,
     /// Each slot, if it has been saved: when, by what, its thumbnail.
     pub saves: &'a [Option<SlotInfo>],
     /// Anisotropic filtering the GPU has (`gpu::max_anisotropy`): the
@@ -266,6 +353,30 @@ pub struct View<'a> {
     pub cheats: &'a [CheatRow],
 }
 
+impl<'a> View<'a> {
+    /// The name of the game the pages are for: the one playing, else the
+    /// one named, else the Model 2 game's.
+    pub fn title(&self) -> Option<&'a str> {
+        self.playing.or(self.set.map(|e| e.title)).or(self.game.map(|g| g.title))
+    }
+
+    /// The set the pages are for, either board's.
+    pub fn entry(&self) -> Option<romset::catalogue::Entry> {
+        self.set.or(self.game.map(romset::catalogue::Entry::model2))
+    }
+
+    /// Whose a Picture style's Custom rows are (`picture::State::stash`):
+    /// the set the pages are for, by its id, either board's; "" in System
+    /// settings. (By the Model 2 game alone, every Model 3 set shared
+    /// System settings' rows.)
+    pub fn style_owner(&self) -> &'static str {
+        match self.system {
+            Some(_) => "",
+            None => self.entry().map_or("", |e| e.id),
+        }
+    }
+}
+
 /// One of a game's cheats, as the Cheats page lists it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CheatRow {
@@ -291,6 +402,11 @@ pub fn summary(settings: &GameSettings, game: Option<&romset::Game>) -> (&'stati
         "Smooth".to_string()
     };
     (settings.preset.label(), sound, speed)
+}
+
+/// A level as the menu says it: "+5 dB", "0 dB", "-5 dB".
+fn db_text(db: f32) -> String {
+    format!("{}{db} dB", if db > 0.0 { "+" } else { "" })
 }
 
 /// What the picture pages tell a player about where a change is kept
@@ -423,7 +539,9 @@ impl Menu {
         self.toast(Level::Error, text);
     }
 
-    fn toast(&mut self, level: Level, text: impl Into<String>) {
+    /// Show `text` at `level` (`notify`, `warn` or `error` by its level:
+    /// the Model 3 player's board model thread says which).
+    pub fn toast(&mut self, level: Level, text: impl Into<String>) {
         let text = text.into();
         // The log has every notice, as the screen shows it only briefly.
         println!("notice        {text}");
@@ -865,6 +983,9 @@ mod tests {
         shape: ShapeFacts,
         /// The surface cannot be copied from (the lighting is unavailable).
         no_surface_copy: bool,
+        /// A Model 3 set playing (the Model 3 player's menu, `m3::menu`):
+        /// its view as that player gives it, and no Model 2 game.
+        m3: Option<romset::catalogue::Entry>,
     }
 
     impl Rig {
@@ -873,6 +994,8 @@ mod tests {
             View {
                 playing: Some(self.game.title),
                 game: Some(self.game),
+                set: None,
+                offers: Offers::ALL,
                 saves: &[],
                 max_anisotropy: 16,
                 temporal_supported: true,
@@ -941,8 +1064,17 @@ mod tests {
                 has_wings: false,
                 shape: Default::default(),
                 no_surface_copy: false,
+                m3: None,
             };
             // One frame to lay it out.
+            rig.frame(&[], Vec::new());
+            rig
+        }
+
+        /// The Model 3 player's menu over set `id`.
+        fn m3(id: &str) -> Rig {
+            let mut rig = Rig::new("daytona");
+            rig.m3 = Some(*romset::catalogue::model3(id).unwrap());
             rig.frame(&[], Vec::new());
             rig
         }
@@ -973,9 +1105,18 @@ mod tests {
             };
             let saves = [(!self.no_quick).then_some(saved), None, None, None, None];
             let system = self.menu.system.then(crate::menu::SystemView::default);
+            let m3_title = self.m3.map(|e| romset::catalogue::display_name(e.id));
             let view = View {
-                playing: (!self.over_launcher).then_some(self.game.title),
-                game: Some(self.game),
+                playing: match &m3_title {
+                    Some(t) => Some(t.as_str()),
+                    None => (!self.over_launcher).then_some(self.game.title),
+                },
+                game: self.m3.is_none().then_some(self.game),
+                set: self.m3,
+                offers: match self.m3 {
+                    Some(e) => crate::m3::menu::offers_for(e.id, true, false),
+                    None => Offers::ALL,
+                },
                 saves: &saves,
                 max_anisotropy: 16,
                 temporal_supported: true,
@@ -1146,6 +1287,7 @@ mod tests {
                 Action::Motion(..) => "motion",
                 Action::PreviousPlace => "previous-place",
                 Action::ChooseFolder(..) => "choose-folder",
+                Action::ShowExperimental(_) => "show-experimental",
                 Action::Reset => "reset",
                 Action::Operator => "operator",
                 Action::Factory => "factory",
@@ -1311,6 +1453,39 @@ mod tests {
         r.run(&[&[]]);
         r.menu.open = true;
         r.open_dock();
+        r.run(&[&[Nav::Up], &[], &[]]);
+        assert_eq!((r.s.preset, r.s.aa, r.s.bloom, r.s.depth), (Preset::Custom, 8, 50, true));
+    }
+
+    /// A Custom picture is the set's it was made for, either board's: a
+    /// Model 3 set's is kept by its id, not by "" with System settings'
+    /// and every other Model 3 set's; a Model 2 game's by its id as before.
+    #[test]
+    fn a_custom_picture_is_the_sets_own() {
+        let step_off_custom = |r: &mut Rig| {
+            r.s.preset = Preset::Custom;
+            (r.s.aa, r.s.bloom, r.s.depth) = (8, 50, true);
+            r.open_dock().run(&[&[Nav::Down], &[], &[]]);
+            assert_ne!(r.s.preset, Preset::Custom);
+        };
+        let mut r = Rig::new("topskatr");
+        step_off_custom(&mut r);
+        assert_eq!(r.menu.picture.stash.keys().copied().collect::<Vec<_>>(), ["topskatr"]);
+        let mut r = Rig::m3("scud");
+        step_off_custom(&mut r);
+        assert_eq!(r.menu.picture.stash.keys().copied().collect::<Vec<_>>(), ["scud"]);
+        // Another Model 3 set has no Custom of its own to step back to.
+        let reopen = |r: &mut Rig, set: &str| {
+            r.menu.open = false;
+            r.run(&[&[]]);
+            r.m3 = Some(*romset::catalogue::model3(set).unwrap());
+            r.menu.open = true;
+            r.open_dock();
+            r.run(&[&[Nav::Up], &[], &[]]);
+        };
+        reopen(&mut r, "daytona2");
+        assert_ne!(r.s.preset, Preset::Custom, "daytona2 has scud's Custom");
+        reopen(&mut r, "scud");
         r.run(&[&[Nav::Up], &[], &[]]);
         assert_eq!((r.s.preset, r.s.aa, r.s.bloom, r.s.depth), (Preset::Custom, 8, 50, true));
     }
@@ -1915,6 +2090,31 @@ mod tests {
         r.run(&[&[], &[]]).take("settings");
         assert_eq!(r.menu.pages.on().0, chapter);
         assert_eq!(r.menu.pages.chosen(), Section::default());
+    }
+
+    /// Over a Model 3 set the pause menu's Settings are the system's, as
+    /// over a Model 2 game: the same pages, Controls too (the player's
+    /// devices are lent to the set's session: `m3::Session::lend_joy`),
+    /// and Back goes back to the pause menu.
+    #[test]
+    fn a_model_3_sets_menu_reaches_system_settings() {
+        use crate::pages::Section;
+        let mut r = Rig::m3("vf3a");
+        r.run(&[&[], &[]]);
+        assert!(r.shows("Game settings") && r.shows("Settings"), "{:?}", r.texts);
+        r.take("remodel-settings");
+        assert!(r.menu.system && r.menu.on_pages(), "System settings");
+        assert_eq!(r.menu.pages.on().0, Section::Picture);
+        for tab in ["Picture", "Display", "Controls", "Sound", "System"] {
+            assert!(r.shows(tab), "{tab}: {:?}", r.texts);
+        }
+        // Its Picture page edits the system's values: the styles are there.
+        assert!(r.shows("Picture style") && r.shows("Used by every game"), "{:?}", r.texts);
+        r.run(&[&[Nav::Back], &[], &[]]);
+        assert!(!r.menu.system && r.menu.page == Page::Pause, "back to the pause menu");
+        // Its Game settings are still the set's own.
+        r.take("settings");
+        assert!(!r.menu.system && r.menu.on_pages());
     }
 
     #[test]

@@ -6,8 +6,30 @@ use crate::kit::cover::Art;
 use crate::kit::motion::{Pace, Value};
 use egui::{Rect, TextureHandle};
 
-/// The longest a game stays covered, however little it has shown.
+/// The longest a game stays covered, however little it has shown: unless its
+/// first picture is measured to come later ([`limit`]).
 pub const LIMIT: f64 = 20.0;
+/// The boards' frames a second (Model 2's and Model 3's alike).
+const BOARD_HZ: f64 = 57.524;
+/// What a game whose first picture comes past [`LIMIT`] is given beyond it: a
+/// start that runs a little slow (the JIT's first session) still lifts at the
+/// picture, and one that never comes is still uncovered in the end.
+const PAST_LIMIT: f64 = 5.0;
+
+/// How long a start waiting for frame `wait` stays covered at most: [`LIMIT`],
+/// or the time of its first picture and [`PAST_LIMIT`] for a game whose first
+/// picture comes later. One rule for both boards, from the same per-set datum
+/// as the wait itself (`romset::games::first_picture`): `getbass` and `bassdx`
+/// spend some 23 seconds on their I/O board's checks and `MACHINE INITIALIZE`
+/// before their warning notice (docs/games/bass.md), and the cover lifted on
+/// that text when it gave up at 20 seconds (the owner's call, 2026-12-31:
+/// keep it up to their first picture).
+pub fn limit(wait: Option<u64>) -> f64 {
+    match wait {
+        Some(at) if at != u64::MAX => LIMIT.max(at as f64 / BOARD_HZ + PAST_LIMIT),
+        _ => LIMIT,
+    }
+}
 /// From here a held start shows that it is going on.
 const SLOW: f64 = 4.0;
 
@@ -42,6 +64,74 @@ impl Setting {
     }
 }
 
+/// The frame a start waits for under its cover, either board's (a Model 2 game's,
+/// `Play::start_pending`; a Model 3 set's, `Play::start_m3_with`): the set's first
+/// picture (`romset::games::first_picture`, its title's for a version without its own)
+/// for a start from power-on with the start-up covered; None, nothing to wait for (a
+/// state loaded, the screens shown, or a set not yet measured), and the cover only
+/// grows and fades.
+pub fn wait(id: &str, parent: Option<&str>, power_on: bool, setting: Setting) -> Option<u64> {
+    let first = romset::games::first_picture::first_picture(id, parent);
+    first.filter(|_| power_on && setting == Setting::Covered)
+}
+
+/// A click, a touch or Enter: it lifts a held start, and goes no further (either board's
+/// window, `Play::window_event`).
+pub fn lifts(event: &winit::event::WindowEvent) -> bool {
+    use winit::event::{ElementState, WindowEvent};
+    use winit::keyboard::{KeyCode, PhysicalKey};
+    match event {
+        WindowEvent::MouseInput { state, .. } => *state == ElementState::Pressed,
+        WindowEvent::Touch(t) => t.phase == winit::event::TouchPhase::Started,
+        WindowEvent::KeyboardInput { event, .. } => {
+            let enter = matches!(event.physical_key, PhysicalKey::Code(KeyCode::Enter | KeyCode::NumpadEnter));
+            enter && event.state == ElementState::Pressed && !event.repeat
+        }
+        _ => false,
+    }
+}
+
+/// A or Start lifting a held start, and kept from the game until let go: one rule for
+/// both boards' pads (the Model 2 player's `pad_event`; a Model 3 set reads its own pads,
+/// `m3::Session::pad`, and tells the player of a lift).
+#[derive(Debug, Default)]
+pub struct Lift {
+    kept: Vec<gilrs::Button>,
+}
+
+/// What a pad's event is to a held start ([`Lift::event`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Press {
+    /// It lifts the start: keep the button from the game in every gate, and go no further.
+    Lifts(gilrs::Button),
+    /// A button that lifted one is let go: the game may have it again.
+    LetGo(gilrs::Button),
+    /// Nothing to the start.
+    Other,
+}
+
+impl Lift {
+    /// `ev` with a start `held` (`Cover::held`, and nothing over the game).
+    pub fn event(&mut self, ev: crate::pad::Event, held: bool) -> Press {
+        use crate::pad::Event;
+        use gilrs::Button;
+        match ev {
+            Event::Released(b) => match self.kept.iter().position(|k| *k == b) {
+                Some(i) => {
+                    self.kept.swap_remove(i);
+                    Press::LetGo(b)
+                }
+                None => Press::Other,
+            },
+            Event::Pressed(b @ (Button::South | Button::Start)) if held => {
+                self.kept.push(b);
+                Press::Lifts(b)
+            }
+            _ => Press::Other,
+        }
+    }
+}
+
 /// The picture of a game starting: it grows to the screen, is held under
 /// "Starting NAME" while the board starts up, and fades to the game.
 #[derive(Debug)]
@@ -49,6 +139,8 @@ pub struct Cover {
     began: f64,
     /// The frame to wait for; None: there is no start-up to cover.
     wait: Option<u64>,
+    /// The longest it stays up ([`limit`] of `wait`).
+    limit: f64,
     grow: Value,
     veil: Value,
     lift: Value,
@@ -82,6 +174,7 @@ impl Cover {
         Cover {
             began: now,
             wait,
+            limit: limit(wait),
             grow,
             veil,
             lift: Value::at_rest(1.0),
@@ -110,6 +203,7 @@ impl Cover {
     /// The game is loaded: the frame to wait for, or none to wait for.
     pub fn loaded(&mut self, wait: Option<u64>) {
         self.wait = wait;
+        self.limit = limit(wait);
     }
 
     /// It is a start from power-on, with a board to cover.
@@ -142,7 +236,7 @@ impl Cover {
     /// The cover at `now`, the game `frames` in; None once it is gone.
     pub fn at(&mut self, now: f64, frames: u64, reduced: bool) -> Option<Look> {
         let grown = !self.grow.moving(now);
-        let shown = self.wait.is_none_or(|at| frames >= at) || now - self.began >= LIMIT;
+        let shown = self.wait.is_none_or(|at| frames >= at) || now - self.began >= self.limit;
         if !self.lifting && grown && shown {
             self.lifting = true;
             self.lift.fade(0.0, Pace::Scene, now, reduced);
@@ -233,6 +327,32 @@ mod tests {
         assert_eq!(c.at(LIMIT + 0.5, 0, false), None);
     }
 
+    /// A first picture past the 20 seconds (`getbass` and `bassdx`, after
+    /// `MACHINE INITIALIZE`) keeps the cover up to it, and a while more.
+    #[test]
+    fn a_first_picture_past_the_limit_is_waited_for() {
+        assert_eq!((limit(None), limit(Some(345)), limit(Some(u64::MAX))), (LIMIT, LIMIT, LIMIT));
+        for set in ["getbass", "bassdx"] {
+            let at = wait(set, Some("bass"), true, Setting::Covered).unwrap();
+            let secs = at as f64 / BOARD_HZ;
+            assert!(secs > LIMIT, "{set}: past the limit");
+            let mut c = Cover::press(0.0, false);
+            c.loaded(Some(at));
+            let _ = c.at(0.0, 0, false);
+            let before = (secs * BOARD_HZ) as u64 - 30;
+            assert!(c.at(LIMIT + 0.5, before - 60, false).is_some_and(|l| l.veil == 1.0) && c.held(), "{set}");
+            assert!(c.at(secs - 0.1, before, false).is_some_and(|l| l.veil == 1.0) && c.held(), "{set}");
+            assert!(c.at(secs, at, false).is_some() && !c.held(), "{set}: lifting at its picture");
+            // A picture that never comes: uncovered in the end all the same.
+            let mut c = Cover::press(0.0, false);
+            c.loaded(Some(at));
+            let _ = c.at(0.0, 0, false);
+            assert!(c.at(secs + PAST_LIMIT - 0.1, 0, false).is_some() && c.held());
+            let _ = c.at(secs + PAST_LIMIT, 0, false);
+            assert_eq!(c.at(secs + PAST_LIMIT + 0.5, 0, false), None);
+        }
+    }
+
     #[test]
     fn a_press_is_answered_before_the_load_and_the_cover_goes_on_after_it() {
         let mut c = Cover::press(0.0, false);
@@ -259,6 +379,57 @@ mod tests {
         // A picture that is there before it has grown: no words either.
         let mut c = Cover::new(0.0, Some(3), false);
         assert_eq!(c.at(0.7, 30, false).unwrap().words, 0.0);
+    }
+
+    /// Both boards by one rule: every game listed by default (every Model 2 game, every
+    /// ready Model 3 set, a version by its title's figure) waits under its cover for its
+    /// first picture from power-on, and lifts there; Start-up screens Shown, or a state
+    /// loaded, has nothing to wait for.
+    #[test]
+    fn every_game_listed_is_held_until_its_first_picture_on_either_board() {
+        let model2 = romset::games::ALL.iter().map(|g| romset::catalogue::Entry::model2(g));
+        let model3 = romset::games::model3::SETS.iter().copied().filter(|e| e.ready);
+        for e in model2.chain(model3) {
+            let at =
+                wait(e.id, e.parent, true, Setting::Covered).unwrap_or_else(|| panic!("{}: no first picture", e.id));
+            assert_eq!(wait(e.id, e.parent, true, Setting::Shown), None, "{}", e.id);
+            assert_eq!(wait(e.id, e.parent, false, Setting::Covered), None, "{}: a state loaded", e.id);
+            // From the launcher's press, then the load: held to the frame, then lifted.
+            let mut c = Cover::press(0.0, false);
+            c.loaded(Some(at));
+            let _ = c.at(0.0, 0, false);
+            assert!(c.at(1.0, at - 1, false).is_some_and(|l| l.veil == 1.0) && c.held(), "{}", e.id);
+            assert!(c.at(1.1, at, false).is_some() && !c.held(), "{}: lifting at frame {at}", e.id);
+            assert_eq!(c.at(1.6, at + 30, false), None, "{}", e.id);
+        }
+        // A Model 3 version waits as its title does, unless found to differ.
+        assert_eq!(wait("vf3c", Some("vf3a"), true, Setting::Covered), Some(270));
+        assert_eq!(wait("scudj", Some("scud"), true, Setting::Covered), Some(225));
+    }
+
+    #[test]
+    fn a_or_start_lifts_a_held_start_and_is_kept_until_let_go() {
+        use crate::pad::Event::{Pressed, Released};
+        use gilrs::Button;
+        let mut lift = Lift::default();
+        for b in [Button::South, Button::Start] {
+            assert_eq!(lift.event(Pressed(b), true), Press::Lifts(b));
+            assert_eq!(lift.event(Released(b), false), Press::LetGo(b));
+            assert_eq!(lift.event(Released(b), false), Press::Other, "let go once");
+        }
+        // Another button, or nothing held: the game's.
+        assert_eq!(lift.event(Pressed(Button::East), true), Press::Other);
+        assert_eq!(lift.event(Pressed(Button::South), false), Press::Other);
+        assert_eq!(lift.event(Released(Button::South), false), Press::Other);
+    }
+
+    #[test]
+    fn a_click_lifts_a_held_start_and_letting_go_does_not() {
+        use winit::event::{DeviceId, ElementState, MouseButton, WindowEvent};
+        let click = |state| WindowEvent::MouseInput { device_id: DeviceId::dummy(), state, button: MouseButton::Left };
+        assert!(lifts(&click(ElementState::Pressed)));
+        assert!(!lifts(&click(ElementState::Released)));
+        assert!(!lifts(&WindowEvent::Focused(true)));
     }
 
     #[test]

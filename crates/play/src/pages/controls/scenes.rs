@@ -67,6 +67,7 @@ macro_rules! view {
             b: &mut $d.rig.b,
             settings: &mut $d.settings,
             game: $d.game,
+            lever_sight: $d.game == Some("Star Wars Trilogy"),
             running: $d.running,
             players_set: $d.players_set,
             pad: $d.pad,
@@ -81,8 +82,17 @@ macro_rules! view {
 impl Desk {
     pub fn new(game: &str) -> Desk {
         let g = romset::games::find(game).unwrap();
+        Desk::with(g.title, &g.controls)
+    }
+
+    /// Over either board's set.
+    pub fn of(set: &romset::catalogue::Entry) -> Desk {
+        Desk::with(set.title, set.controls())
+    }
+
+    fn with(title: &'static str, controls: &'static romset::Controls) -> Desk {
         let mut rig = Rig::new();
-        rig.b = Bindings::defaults(&g.controls);
+        rig.b = Bindings::defaults(controls);
         let (mut force, device) = crate::wheel_force::tests::made_up();
         force.set_paths([(WHEEL, "/made/up/wheel".into())].into());
         Desk {
@@ -92,7 +102,7 @@ impl Desk {
             page: Controls::default(),
             settings: GameSettings::default(),
             pad: PadLive { connected: true, ..PadLive::default() },
-            game: Some(g.title),
+            game: Some(title),
             running: false,
             players_set: false,
             rumble: Rumble { pad: Some("Sample pad".into()), ..Default::default() },

@@ -639,6 +639,12 @@ pub struct AudioNote {
     pub step: f64,
 }
 
+impl From<crate::overlay::Audio> for AudioNote {
+    fn from(a: crate::overlay::Audio) -> AudioNote {
+        AudioNote { queued_ms: a.queued * 1000.0, aim_ms: a.aim * 1000.0, underruns: a.underruns, step: a.ratio }
+    }
+}
+
 fn p(host: usize) -> String {
     format!("P{}", host + 1)
 }

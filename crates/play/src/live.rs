@@ -107,6 +107,12 @@ fn mismatch(frame: u64, want: u64, got: u64, good: u64) -> String {
     )
 }
 
+/// Whether the file is a recording of a Model 3 set (false for one that
+/// does not read: opening it says why).
+pub fn of_model3(path: &Path) -> bool {
+    std::fs::read_to_string(path).is_ok_and(|t| Recording::parse(&t).is_ok_and(|r| r.is_model3()))
+}
+
 impl Live {
     pub fn open(path: &Path, timing: Timing) -> Result<Live, String> {
         let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -115,12 +121,18 @@ impl Live {
     }
 
     pub fn new(rec: Recording, path: PathBuf, timing: Timing) -> Result<Live, String> {
-        let game = romset::games::find(&rec.game).map_err(|e| format!("{}: {e}", path.display()))?;
-        if game.controls.guns.iter().any(|g| !matches!(g.source, romset::GunSource::Analog { .. })) {
-            return Err(format!(
-                "{}: its gun aim is not in the input bytes, so its recordings are not supported yet",
-                game.id
-            ));
+        // (A Model 3 set's guns aim by dials, which are in its input bytes.)
+        if rec.is_model3() {
+            romset::catalogue::model3(&rec.game)
+                .ok_or_else(|| format!("{}: this build knows no Model 3 set {}", path.display(), rec.game))?;
+        } else {
+            let game = romset::games::find(&rec.game).map_err(|e| format!("{}: {e}", path.display()))?;
+            if game.controls.guns.iter().any(|g| !matches!(g.source, romset::GunSource::Analog { .. })) {
+                return Err(format!(
+                    "{}: its gun aim is not in the input bytes, so its recordings are not supported yet",
+                    game.id
+                ));
+            }
         }
         rec.check_timing().map_err(|e| format!("{}: {e}", path.display()))?;
         if rec.end.as_ref().and_then(|e| e.steps).is_some() {
@@ -169,6 +181,15 @@ impl Live {
 
     pub fn game(&self) -> &str {
         &self.rec.game
+    }
+
+    /// The player's rate for the game: a Model 2 game's is its pacing's.
+    fn fps(&self) -> f64 {
+        if self.is_model3() {
+            self.rec.fps()
+        } else {
+            model2::pacing::FPS
+        }
     }
 
     pub fn dir(&self) -> PathBuf {
@@ -302,6 +323,17 @@ impl Live {
         model2::recording::inputs_in(&self.rec.inputs[seg.inputs.clone()], &mut self.cursor, frame, controls)
     }
 
+    /// The same of a Model 3 set.
+    pub fn model3_inputs(&mut self, frame: u64) -> Option<model2::recording::InputAt> {
+        let seg = &self.segments[self.part];
+        model2::recording::model3_inputs_in(&self.rec.inputs[seg.inputs.clone()], &mut self.cursor, frame)
+    }
+
+    /// Whether the recording is of a Model 3 set.
+    pub fn is_model3(&self) -> bool {
+        self.rec.is_model3()
+    }
+
     /// The events due as the machine is about to run `frame`: the cheats (the
     /// list of cheat names on now, if it changed) and, in frame timing, the
     /// host actions, in order.
@@ -407,7 +439,7 @@ impl Live {
                 } else {
                     String::new()
                 },
-                ran as f64 / model2::pacing::FPS / running * 100.0
+                ran as f64 / self.fps() / running * 100.0
             ),
             format!("replay        state hash {hash:016x}, {} hashes checked, {} wrong", self.checked, self.bad),
             format!(

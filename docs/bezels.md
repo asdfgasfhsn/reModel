@@ -41,6 +41,16 @@ stretched.
 A row that cannot do anything now is dimmed and says why. Details:
 [Bezel settings](bezels-reference.md#bezel-settings).
 
+Model 3 sets have the same rows, frames, edge glow and lighting,
+drawn by the same code: Auto finds the set's own frame, its title's, its
+cabinet kind's (the built-in `kind-driving` frame for the driving games) or
+`board-model3`, and the lamps and streaks follow the game's own signals where
+its table has them: every ready title, though not every version (Sega Bass
+Fishing's tells only whether it is being played, Virtua Striker 2's that and
+the time left). There are no built-in strips
+for a Model 3 set. Details:
+[Which frame is used](bezels-reference.md#which-frame-is-used).
+
 ## Make your first frame
 
 A frame is one PNG (or WebP) the size of your window, with a see-through

@@ -298,15 +298,18 @@ fn signals(global_game: Option<&str>, args: &[String]) -> ExitCode {
         eprintln!("{USAGE}");
         return misuse();
     };
-    let game = match romset::games::find(set) {
-        Ok(g) => g,
-        Err(e) => {
-            eprintln!("error: {e}");
-            return misuse();
-        }
+    // A Model 2 game or variant, or a Model 3 set (`GameKey::of_set`).
+    let key = match romset::games::find(set) {
+        Ok(g) => romset::scopes::GameKey::of(g),
+        Err(e) => match romset::scopes::GameKey::of_set(set) {
+            Some(k) => k,
+            None => {
+                eprintln!("error: {e}");
+                return misuse();
+            }
+        },
     };
-    let table = romset::games::signals::parse(romset::games::signals_text(&romset::scopes::GameKey::of(game)))
-        .unwrap_or_default();
+    let table = romset::games::signals::parse(romset::games::signals_text(&key)).unwrap_or_default();
     for n in table.provided() {
         println!("{n}");
     }

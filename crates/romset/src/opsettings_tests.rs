@@ -1,5 +1,6 @@
 use super::*;
 use crate::games::opsettings::TABLES;
+use crate::m3kept;
 
 /// A made-up record of `t`'s first kind: blank but for its head, sealed.
 fn blank(r: &Record) -> Vec<u8> {
@@ -11,15 +12,33 @@ fn blank(r: &Record) -> Vec<u8> {
     image
 }
 
+/// The file record `r` of set `set` is kept in, holding `image`: the
+/// image, or a Model 3 kept file with it and a blank backup memory.
+fn stored(r: &Record, set: &str, image: &[u8]) -> Vec<u8> {
+    let (eeprom, backup) = match r.store {
+        SettingsStore::Model3Kept => (image.to_vec(), vec![0u8; m3kept::BACKUP_BYTES]),
+        SettingsStore::Model3Backup => (vec![0xffu8; 128], image.to_vec()),
+        _ => return image.to_vec(),
+    };
+    let clock = [0u8; 16];
+    let sections: [(&str, &[u8]); 3] = [("eeprom", &eeprom), ("clock", &clock), ("backup", &backup)];
+    m3kept::write("v9.9.9-test", set, &sections)
+}
+
 fn loaded(t: &'static Table) -> Loaded {
-    t.load(|name| t.records.iter().find(|r| file(r.store) == name).map(blank)).expect("a record just made")
+    let read =
+        |name: &str| t.records.iter().find(|r| file_of(r.store, t.id) == name).map(|r| stored(r, t.id, &blank(r)));
+    t.load(read).expect("a record just made")
 }
 
 #[test]
 fn every_table_is_a_games_and_fits_its_record() {
     for t in TABLES {
-        let game = crate::games::find(t.id).expect(t.id);
-        assert_eq!(game.id, t.id);
+        // Either board's set.
+        let entry = crate::catalogue::find(t.id).expect(t.id);
+        assert_eq!(entry.id, t.id);
+        let model3 = entry.system == crate::catalogue::System::Model3;
+        assert!(t.records.iter().all(|r| r.store.model3() == model3), "{}", t.id);
         let mut ids: Vec<&str> = t.settings.iter().map(|s| s.id).collect();
         ids.sort();
         ids.dedup();
@@ -43,7 +62,7 @@ fn every_table_is_a_games_and_fits_its_record() {
 fn no_free_play_row_where_linked_play_patches_it() {
     for t in TABLES {
         let patched = crate::games::link_play(t.id).is_some_and(|p| p.free_play.is_some());
-        let row = t.settings.iter().any(|s| s.id == "cab-free-play");
+        let row = t.settings.iter().any(|s| s.id == "cab-free-play" || s.id == "cab-coins");
         assert!(!(patched && row), "{}", t.id);
     }
 }
@@ -131,4 +150,84 @@ fn vf2_and_fvipers_offer_difficulty_and_say_when_it_shows() {
         assert!(t.offered().any(|s| s.id == "cab-difficulty"), "{id}");
         assert!(crate::games::opsettings::says(id, "cab-difficulty").contains("played for a while"), "{id}");
     }
+}
+
+/// A Model 3 game's CRC of its EEPROM's words is the bytes' CRC taken in
+/// swapped pairs: `scud`'s CRC-16/XMODEM and `srally2`'s CRC-16/GENIBUS,
+/// whose check values over "123456789" the plain kind gives.
+#[test]
+fn the_model3_checks_are_the_ccitt_of_the_words() {
+    let check =
+        |sum, data: &[u8]| Check { sum, at: 0, from: 2, to: 2 + data.len(), pad: 0 }.compute(&[&[0, 0], data].concat());
+    assert_eq!(check(Sum::Ccitt { init: 0, complement: false }, b"123456789"), 0x31c3, "XMODEM");
+    assert_eq!(check(Sum::Ccitt { init: 0xffff, complement: true }, b"123456789"), 0xd64e, "GENIBUS");
+    let swapped = b"21436587";
+    assert_eq!(
+        check(Sum::CcittWords { init: 0, complement: false }, swapped),
+        check(Sum::Ccitt { init: 0, complement: false }, b"12345678")
+    );
+    assert_eq!(
+        check(Sum::CcittWords { init: 0xffff, complement: true }, swapped),
+        check(Sum::Ccitt { init: 0xffff, complement: true }, b"12345678")
+    );
+}
+
+/// A Model 3 record is read out of its kept file and written back into it:
+/// the EEPROM section and the backup memory's copy change, every other
+/// byte of the file is as it was, and a file that is not a kept file of
+/// this format, or holds no record the game takes, is not read.
+#[test]
+fn a_model3_record_lives_in_its_kept_file() {
+    static RECORDS: &[Record] = &[crate::games::opsettings::scud_library(&[(0, b"3MESAG")])];
+    let r = &RECORDS[0];
+    let mut image = vec![0u8; 128];
+    image[..6].copy_from_slice(b"3MESAG");
+    image[0x20] = 3;
+    r.seal(&mut image);
+    let file = stored(r, "scud", &image);
+    let mut l = Loaded::read(RECORDS, "scud", |name| (name == "scud.kept").then(|| file.clone())).unwrap();
+    assert!(l.changed().is_empty());
+    l.write(&[W { at: 0x20, mask: 0xff, v: 5 }]);
+    let changed = l.changed();
+    assert_eq!(changed.len(), 1);
+    let (name, out) = &changed[0];
+    assert_eq!(name, "scud.kept");
+    let p = m3kept::parts(out, Some("scud")).unwrap();
+    let e = p.get("eeprom").unwrap();
+    assert_eq!((e[0x20], e[0x5a]), (5, 5), "the setting and its copy");
+    r.accepts(e).unwrap();
+    let backup = p.get("backup").unwrap();
+    assert_eq!(&backup[0x1e020 + 4 * 0x10..0x1e020 + 4 * 0x10 + 4], &[5, e[0x21], 0, 0]);
+    assert_eq!(backup.iter().filter(|&&b| b != 0).count(), e.iter().filter(|&&b| b != 0).count(), "the copy alone");
+    assert_eq!(p.get("clock"), Some(&[0u8; 16][..]));
+    // Damaged, another kind of file, or a record the game would not take.
+    let mut bad = file.clone();
+    bad[40] ^= 1;
+    assert!(Loaded::read(RECORDS, "scud", |_| Some(bad.clone())).is_none());
+    assert!(Loaded::read(RECORDS, "scud", |_| Some(image.clone())).is_none());
+    let mut wrong = image.clone();
+    wrong[0x20] = 4;
+    assert!(Loaded::read(RECORDS, "scud", |_| Some(stored(r, "scud", &wrong))).is_none());
+}
+
+#[test]
+fn a_model3_backup_record_is_its_kept_files_backup_memory_and_a_word_is_low_byte_first() {
+    let t = crate::opsettings::table("vf3a").unwrap();
+    let r = &t.records[0];
+    assert_eq!(r.store, SettingsStore::Model3Backup);
+    let file = stored(r, "vf3a", &blank(r));
+    let mut l = Loaded::read(t.records, "vf3a", |name| (name == "vf3a.kept").then(|| file.clone())).unwrap();
+    let energy = t.settings.iter().find(|s| s.id == "cab-energy").unwrap();
+    let (label, writes) = energy.choices().into_iter().find(|c| c.0 == "300").unwrap();
+    assert_eq!(label, "300");
+    l.write(&writes);
+    let (name, out) = l.changed().pop().unwrap();
+    assert_eq!(name, "vf3a.kept");
+    let p = m3kept::parts(&out, Some("vf3a")).unwrap();
+    let backup = p.get("backup").unwrap();
+    assert_eq!(&backup[0x1e008..0x1e00a], &300u16.to_le_bytes());
+    assert_eq!(p.get("eeprom"), Some(&[0xffu8; 128][..]), "the EEPROM as it was");
+    // A backup memory the game has not set up is not a record.
+    let blank_file = stored(r, "vf3a", &vec![0; m3kept::BACKUP_BYTES]);
+    assert!(Loaded::read(t.records, "vf3a", |_| Some(blank_file.clone())).is_none());
 }

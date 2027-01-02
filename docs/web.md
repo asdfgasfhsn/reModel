@@ -1,7 +1,7 @@
 # Browser build
 
 reModel compiled to WebAssembly, running in a browser and drawing with
-WebGPU (`crates/web`), with sound. It is playable with keyboard or
+WebGPU (`crates/web`), with sound. It runs the Model 2 games only. It is playable with keyboard or
 gamepad. The sound and music boards run alongside the game
 (`model2::audio::Live`, fed each byte the game sends at its exact
 sample) in a Web Worker on another core (`crates/web/sound-worker.js`).
@@ -499,7 +499,7 @@ overall brightness (one offset per surface); off, bumpy surfaces come out
 brighter, and the status line says `unbalanced` (docs/enhancements.md,
 "Smooth shading").
 
-*Measured* (Chrome 157 on Linux, Vulkan, RTX A2000, interpreter build,
+*Measured* (Chrome 157 on Linux, Vulkan, an NVIDIA laptop GPU, interpreter build,
 1413x1060, the machine shared with other work): `lastbrnx` and
 `topskatr` attract mode with `shading=vertex`, alone and with `aa=4`,
 `depth=1`, `pack=1&texfilter=mip`, `geo=chip` (`pixel`) and `geo=local`

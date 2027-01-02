@@ -27,6 +27,8 @@ const ELSEWHERE: &str = "wheel-force-elsewhere";
 const EVERY_GAME: &str = "For this wheel, in every game.";
 /// The direction step's row that asks for the same push once more.
 pub const AGAIN: &str = "wheel-again";
+/// The link to the previews' own page.
+pub(super) const PREVIEWS: &str = "wheel-previews";
 /// A preview's row: this and the game's id.
 const PREVIEW: &str = "wheel-preview-";
 const STEP_NAMES: [&str; 4] = ["Before you start", "Direction", "Stop key", "Strength"];
@@ -39,7 +41,7 @@ const LEAVING_PASSED: &str = "Start again tests anew, and clears this pass.";
 
 /// The title of a game with wheel force.
 fn title_of(id: &'static str) -> &'static str {
-    romset::games::find(id).map_or(id, |g| g.title)
+    romset::catalogue::find(id).map_or(id, |e| e.title)
 }
 
 fn title() -> &'static str {
@@ -112,7 +114,7 @@ pub fn paused(force: &crate::wheel_force::Force) -> Option<String> {
 /// forces, a line saying where it is, for it is the wheel's and not the
 /// game's. None where this system has no wheel force.
 pub fn row(v: &View) -> Option<Row> {
-    let ours = |g: &str| g == title() || games::PREVIEWS.iter().any(|p| title_of(p.id) == g);
+    let ours = |g: &str| g == title() || games::PREVIEWS.iter().any(|p| p.is_called(g));
     if v.game.is_some_and(|g| !ours(g)) || !matches!(v.force.system(), "linux" | "windows") {
         return None;
     }
@@ -381,14 +383,28 @@ impl Controls {
         let mut state = Row::info(STATUS, "Status", &state).help(&help);
         state.scope_line = Some(scope(v.force.system()));
         p.groups.push(Group::new("Stop and check", vec![Entry::Row(stop), grey(test, test_off), Entry::Row(state)]));
-        let previews = games::PREVIEWS.iter().map(|g| {
+        let on = games::PREVIEWS.iter().filter(|g| saved.previews.has(g.id)).count();
+        let text = if on == 0 { "All off".to_string() } else { format!("{on} on") };
+        let help = "Games whose force no wheel, or one, has tried. Each is off until you turn it on.";
+        p.groups.push(Group::new("Previews", vec![grey(Row::link(PREVIEWS, "Previews", &text).help(help), off)]));
+    }
+
+    /// The previews, each with its switch, by board.
+    pub(super) fn previews_page(&self, v: &View, p: &mut Page) {
+        let Some(here) = v.force.here() else { return };
+        let saved = here.saved;
+        let off = !(saved.on && saved.tested);
+        let row = |g: &games::Game| {
             let id = format!("{PREVIEW}{}", g.id);
             let row = Row::switch(&id, title_of(g.id), ["Off", "On"], usize::from(saved.previews.has(g.id))).help(
                 "A preview: how strong it should be is a guess. Start at 20 to 25% Strength, hands on the wheel.",
             );
-            grey(row, off)
-        });
-        p.groups.push(Group::new("Previews", previews.collect()));
+            Entry::Row(if off { row.unavailable("Needs Wheel force on") } else { row })
+        };
+        let (two, three): (Vec<_>, Vec<_>) =
+            games::PREVIEWS.iter().partition(|g| romset::catalogue::model3(g.id).is_none());
+        p.groups.push(Group::new("Model 2", two.into_iter().map(row).collect()));
+        p.groups.push(Group::new("Model 3", three.into_iter().map(row).collect()));
     }
 
     /// Keep the wheel's settings.

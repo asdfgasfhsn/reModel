@@ -12,6 +12,7 @@ mod cli;
 mod device;
 #[cfg(any(windows, test))]
 mod directinput;
+mod drive_board;
 mod engine;
 #[cfg(target_os = "linux")]
 mod evdev;
@@ -207,6 +208,21 @@ impl Presence {
         self.quiet = if here { 0 } else { self.quiet.saturating_add(1) };
         self.quiet < AWAY_FRAMES
     }
+}
+
+/// A game's frame, as either board's player has it, for [`Force::game_frame`].
+pub struct GameFrame<'a> {
+    /// The set being played.
+    pub set: &'a str,
+    pub number: u64,
+    pub proto: romset::FfProtocol,
+    /// What it sent its drive board.
+    pub sent: &'a [u8],
+    /// What the machine's own steering board was told, if it has one.
+    pub machine: Option<&'a Commands>,
+    /// Where each pedal is and rests, and the button ports.
+    pub pedals: &'a [(u8, u8)],
+    pub buttons: [u8; 4],
 }
 
 /// The named device that `b`'s steering is bound to, by the game's own lines
@@ -646,6 +662,29 @@ impl Force {
     fn tell(&self, f: impl FnOnce(&mut output::Inbox)) {
         if let Some((_, out)) = self.playing.as_ref().and_then(|p| p.out.as_ref()) {
             out.tell(f);
+        }
+    }
+
+    /// Once after each game frame: all there is to do with it ([`Force::hear`],
+    /// whether it is driven and by someone who is there, [`Force::frame`]).
+    /// `peek`: the game's RAM.
+    pub fn game_frame(
+        &mut self,
+        f: &GameFrame,
+        peek: impl Fn(u32, usize) -> Option<u32>,
+        steering: Option<&Steering>,
+    ) -> Option<String> {
+        let asks = self.hear(f.proto, f.sent, f.machine);
+        let driven = self.game().is_some() && Game::driven(f.set, peek);
+        let present = self.presence.frame(f.pedals.iter().copied(), f.buttons);
+        self.frame(f.number, asks, (driven, present), steering)
+    }
+
+    /// The next frame does not follow the last (a reset, a state loaded): the
+    /// force fades in anew, as after a frame number that jumps.
+    pub fn restarted(&mut self) {
+        if let Some(p) = &mut self.playing {
+            p.number = Some(u64::MAX - 1);
         }
     }
 

@@ -24,6 +24,75 @@ use std::time::{Duration, Instant};
 /// fall between two reads of the inputs.
 pub const FRAME: Duration = Duration::from_micros(17_385);
 
+/// One game frame of a Model 3 board (its nominal 60 Hz).
+pub const FRAME_M3: Duration = Duration::from_micros(16_667);
+
+/// A gamepad's GUID as gilrs reports it (hex).
+pub fn pad_guid(p: &gilrs::Gamepad) -> String {
+    p.uuid().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// While the check is open: the connected devices, with their elements'
+/// state (either player's pad loop, each time it reads the pads).
+pub fn see_pads(g: &gilrs::Gilrs) {
+    with(|l| {
+        if l.on {
+            l.set_pads(g.gamepads().map(|(_, p)| PadSnap::of(&p)).collect());
+        }
+    });
+}
+
+/// While the check is open: a gamepad's raw event, as gilrs gave it.
+pub fn see_pad_event(g: &gilrs::Gilrs, ev: &gilrs::Event, now: Instant) {
+    with(|l| {
+        if l.on {
+            let p = g.gamepad(ev.id);
+            l.pad_event(p.name(), &pad_guid(&p), &ev.event, now);
+        }
+    });
+}
+
+/// What each of a game's buttons holds now, read through its `bindings`
+/// (either board's: `romset::Bindings`) from the devices as they are, not
+/// the menu's gate: the `keys` held and `pad`, with the player's
+/// `tuning`, and the named devices `joy` with their `wheel` tuning (the
+/// Model 2 player's; None on Model 3, which has none yet). `frame` is the
+/// game's frame, by which a press is short.
+pub fn sample(
+    bindings: &romset::Bindings,
+    keys: &std::collections::HashSet<winit::keyboard::KeyCode>,
+    pad: Option<gilrs::Gamepad>,
+    tuning: crate::controls::Tuning,
+    (joy, wheel): (Option<&crate::joy::Joy>, crate::joy::WheelTuning),
+    frame: Duration,
+) {
+    let now = Instant::now();
+    let b = bindings;
+    let n = b.controls().buttons.len();
+    // The devices as they are: no taps held over, no gate, the one pad.
+    let axes = pad.as_ref().map(crate::controls::raw_axes);
+    let mut dirs = romset::StickDirs::default();
+    let dirs = crate::controls::read_sticks(&mut dirs, axes.as_ref(), tuning);
+    let buttons = crate::controls::buttons_down(|b| pad.as_ref().is_some_and(|p| p.is_pressed(b)));
+    let devices =
+        crate::controls::Devices { keys, axes, buttons, tuning, dirs, steer: [0.0; 8], joy, mine: None, wheel };
+    with(|l| {
+        l.frame = frame;
+        if l.acts.len() != n {
+            let acts = (0..n)
+                .map(|i| {
+                    let keys = b.button(i).iter().map(|x| x.text()).collect::<Vec<_>>().join(" / ");
+                    (b.controls().buttons[i].label(), keys)
+                })
+                .collect();
+            l.set_actions(acts);
+        }
+        for i in 0..n {
+            l.action_device(i, model2::input::held(&devices, b.button(i)), now);
+        }
+    });
+}
+
 /// The same press on two devices within this is one press delivered twice.
 const TWICE: Duration = Duration::from_millis(5);
 /// A keyboard press and a pad press within this are treated as together.

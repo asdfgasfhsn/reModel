@@ -1,0 +1,3 @@
+# remodel-play controls for model3/vf3a (only changes from its defaults); format 1
+coin = KeyP Digit1 pad:Select
+start = KeyC Digit5 pad:Start

@@ -1,0 +1,14 @@
+# Magical Truck Adventure (Model 3, `magtruck`) bezel signals (docs/games/magtruck.md, "Bezel signals"), in
+# the format of crates/romset/src/games/signals.rs: its lamps only, so far.
+# Wired: `games::m3_signals_text`, read through the Model 3 board's signal port (`model3::signals`).
+# BYTE ORDER: big-endian (no RAM words here yet; the port says so, `SignalPort::big_endian`).
+# LAMPS: REG is the offset of Model 3's one lamps port from the control latch (0xF004_0014, a byte),
+# not a Model 2 output register; MASK its bit. It fits the Model 2 limits (REG below 64, MASK a byte).
+# Found 2026-12-29 with `make m3-ram-show`'s `0xf0040014:b`, frames from power-on: the OUTPUT TEST (test
+# menu, three services from EXIT, test: LEFT PLAYER, RIGHT PLAYER; the line under the cursor is lit, no
+# test needed) and the play-through keys (tools/m3-playthrough.sh magtruck). LEFT is taken as player 1's
+# (UNCONFIRMED by a two-player run).
+lamp.start|0x14|0x04|Lamps port bit 2, LEFT PLAYER in the OUTPUT TEST (0x04 with the cursor on it, 1310 to 1600 of that run). Lit (blinking with the right one) with a credit to start: 0x0C at 2240 to 2340 of the play-through
+lamp.start2|0x14|0x08|Bit 3, RIGHT PLAYER in the OUTPUT TEST (0x08, 1610 to 1900). Blinks all through player 1's game (0x08 and 0 by turns, about 30 frames each, from 2370 of the play-through: player 2 may join)
+# Bit 0 is the coin meter. No RAM words found yet. The byte port at 0xFE04_0010 (docs/games/magtruck.md,
+# "The byte port") is not read here.

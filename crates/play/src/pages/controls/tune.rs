@@ -402,6 +402,15 @@ impl Controls {
                     );
                     p.groups.push(group("Light gun", vec![row]));
                 }
+                if v.lever_sight {
+                    let choices = ["Moves the sight", "Points"];
+                    let row = Row::switch("stick_aim", "Stick aim", choices, s.stick_point as usize).help(
+                        "Moves the sight: push the stick to move it, and it stays where you leave it. Points: the \
+                         sight goes where the stick points, and back to the middle as you let go, as the \
+                         cabinet's lever does.",
+                    );
+                    p.groups.push(group("Flight lever", vec![row]));
+                }
                 if sticks {
                     let mut rows = response("stick", "Stick", t.stick, help);
                     if gun && s.stick_point {
@@ -417,6 +426,10 @@ impl Controls {
                 let offer = self.offer.clone().unwrap_or(crate::wheel_force::Offer::Ready(None));
                 self.force_page(&offer, v, p);
                 "Wheel force"
+            }
+            Sub::Previews => {
+                self.previews_page(v, p);
+                "Previews"
             }
             Sub::Rumble => {
                 let on = s.force_feedback == ff::Mode::Rumble;
@@ -605,7 +618,12 @@ impl Controls {
             // (Tried, only the steering is also said as the game gets it:
             // every axis of the pad has to fit.)
             let of = if tried && !(analog.steering && is_stick(a.axis)) { 1 } else { 2 };
-            for (label, value) in [(analog.label(), raw), ("Game gets".into(), got)].into_iter().take(of) {
+            let name = match analog.name {
+                "stickx" => "Stick left and right".into(),
+                "sticky" => "Stick up and down".into(),
+                _ => analog.label(),
+            };
+            for (label, value) in [(name, raw), ("Game gets".into(), got)].into_iter().take(of) {
                 let reading = if two { format!("{:+.0}%", value * 100.0) } else { format!("{:.0}%", value * 100.0) };
                 out.push(Meter { label, value, centred: two, reading, watched: focused });
             }

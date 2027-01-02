@@ -19,6 +19,10 @@
 //! `cheat NAME=on` events at that frame. Not recorded: link play (refused when
 //! the game starts) and run-ahead (refused at the start; turning it on mid-way
 //! ends the recording).
+//!
+//! Both boards' games are recorded here: what is the board's own (its state
+//! file, its hash, its input bytes, the header) is its [`Subject`], a Model 2
+//! game's below and a Model 3 set's in `m3::taped`.
 
 use model2::recording::{self, End, Recording};
 use std::io::Write;
@@ -29,8 +33,9 @@ use std::time::Instant;
 pub const HASH_EVERY: u64 = 600;
 
 /// Where a recording and its sidecars go: the folder and the name (no
-/// extension). `name` is a plain name (in `<dir>/recordings/`) or a path.
-pub fn target(name: Option<&str>, game: &str, data: &Path) -> (PathBuf, String) {
+/// extension). `name` is a plain name (in `<home>/recordings/`, `home` the
+/// game's folder in the data folder) or a path.
+pub fn target(name: Option<&str>, game: &str, home: &Path) -> (PathBuf, String) {
     let strip = |n: &str| n.strip_suffix(".rmrec").unwrap_or(n).to_string();
     match name {
         Some(n) if n.contains('/') || n.contains(std::path::MAIN_SEPARATOR) => {
@@ -38,9 +43,88 @@ pub fn target(name: Option<&str>, game: &str, data: &Path) -> (PathBuf, String) 
             let file = p.file_name().map_or(String::new(), |f| strip(&f.to_string_lossy()));
             (p.parent().map_or(PathBuf::new(), Path::to_path_buf), file)
         }
-        Some(n) => (data.join(game).join("recordings"), strip(n)),
-        None => (data.join(game).join("recordings"), crate::perf::utc_name(game, std::time::SystemTime::now())),
+        Some(n) => (home.join("recordings"), strip(n)),
+        None => (home.join("recordings"), crate::perf::utc_name(game, std::time::SystemTime::now())),
     }
+}
+
+/// The game being recorded, between two frames with the next one's inputs
+/// applied.
+pub trait Subject {
+    /// The frame about to run.
+    fn frames(&self) -> u64;
+    fn hash(&mut self) -> u64;
+    /// The machine as a save file.
+    fn snapshot(&mut self) -> Vec<u8>;
+    /// The `i` line of `frame` with the input bytes as they are.
+    fn input_line(&self, frame: u64) -> String;
+    /// The names of the cheats on.
+    fn cheats(&self) -> Vec<String>;
+    /// Run-ahead is on, which a replay does not reproduce.
+    fn run_ahead(&self) -> bool;
+    /// The recording's header, with its files written beside it (`dir`,
+    /// `name`) and how it starts in words.
+    fn header(&mut self, dir: &Path, name: &str) -> Result<(Recording, String), String>;
+}
+
+impl Subject for crate::Session {
+    fn frames(&self) -> u64 {
+        self.machine.frames
+    }
+
+    fn hash(&mut self) -> u64 {
+        self.machine.bus.state_hash()
+    }
+
+    /// (No sound boards: a replay has none.)
+    fn snapshot(&mut self) -> Vec<u8> {
+        model2::save_session(&mut self.machine, None)
+    }
+
+    fn input_line(&self, frame: u64) -> String {
+        recording::input_line(frame, &self.machine.bus.inputs, &self.machine.bus.analog)
+    }
+
+    fn cheats(&self) -> Vec<String> {
+        self.machine.bus.holds.iter().map(|h| h.name.clone()).collect()
+    }
+
+    fn run_ahead(&self) -> bool {
+        self.run_ahead.is_some()
+    }
+
+    fn header(&mut self, dir: &Path, name: &str) -> Result<(Recording, String), String> {
+        let build = format!("remodel {} set {}", remodel_version::VERSION, self.game.id);
+        let mut r = Recording::new(self.game.id, &build);
+        let eeprom = self.machine.bus.eeprom.save();
+        if eeprom == self.eeprom_factory {
+            r.set("eeprom", "factory");
+        } else {
+            let file = format!("{name}.eeprom");
+            std::fs::write(dir.join(&file), &eeprom).map_err(|e| format!("{file}: {e}"))?;
+            r.set("eeprom", &format!("file {file}"));
+        }
+        if self.kept.is_some() {
+            eprintln!(
+                "--record: this game keeps settings outside the EEPROM; they are not stored, so a replay may differ"
+            );
+        }
+        if self.machine.frames == 0 {
+            return Ok((r, "from power-on".to_string()));
+        }
+        // Continue, a slot, a scene: the state the first frame runs from.
+        let (file, hash) = start_state(self, dir, name)?;
+        r.set("start", &recording::start_state_value(&file, self.machine.frames, hash));
+        Ok((r, format!("from a saved state at frame {}", self.machine.frames)))
+    }
+}
+
+/// Keep the state the first frame runs from as `NAME.start.save` in `dir`:
+/// its file's name and its hash.
+pub fn start_state(s: &mut impl Subject, dir: &Path, name: &str) -> Result<(String, u64), String> {
+    let file = format!("{name}.start.save");
+    let hash = snapshot(&dir.join(&file), s)?;
+    Ok((file, hash))
 }
 
 pub struct Rec {
@@ -70,7 +154,8 @@ struct Run {
     path: PathBuf,
     /// The frame the next sample must be (frames are sampled in order).
     next: u64,
-    last: Option<([u8; 4], [u8; 8])>,
+    /// The last `i` line's bytes (its text after the frame).
+    last: Option<String>,
     changes: u64,
     loads: u32,
     events: u64,
@@ -148,7 +233,7 @@ impl Rec {
     /// `wall`: seconds since the player started, as the events' are; the first
     /// frame's goes in the header (`first-frame-wall`) so a live replay can
     /// start its clock where the recording's first frame ran.
-    pub fn before_frame(&mut self, s: &mut crate::Session, wall: f64) {
+    pub fn before_frame(&mut self, s: &mut impl Subject, wall: f64) {
         match &self.state {
             State::Over => return,
             State::Waiting => {
@@ -161,9 +246,12 @@ impl Rec {
             State::Running(_) => {}
         }
         let State::Running(run) = &mut self.state else { return };
-        let frame = s.machine.frames;
-        if s.run_ahead.is_some() {
-            self.finish(None, Some("run-ahead was turned on, which a replay does not reproduce".to_string()));
+        let frame = s.frames();
+        if s.run_ahead() {
+            self.finish(
+                None::<&mut crate::Session>,
+                Some("run-ahead was turned on, which a replay does not reproduce".to_string()),
+            );
             return;
         }
         // A state loaded: the game did not run on from where it was. Keep the
@@ -188,7 +276,7 @@ impl Rec {
                     run.write_events(wall, frame, &texts);
                 }
                 Err(e) => {
-                    self.finish(None, Some(format!("can't keep the loaded state: {e}")));
+                    self.finish(None::<&mut crate::Session>, Some(format!("can't keep the loaded state: {e}")));
                     return;
                 }
             }
@@ -199,16 +287,17 @@ impl Rec {
             let texts = std::mem::take(&mut self.pending);
             run.write_events(wall, frame, &texts);
         }
-        let bytes = (s.machine.bus.inputs, s.machine.bus.analog);
         let mut lines = String::new();
-        if run.last != Some(bytes) {
-            lines += &recording::input_line(frame, &bytes.0, &bytes.1);
+        let line = s.input_line(frame);
+        let bytes = line.splitn(3, ' ').nth(2).unwrap_or_default();
+        if run.last.as_deref() != Some(bytes) {
+            lines += &line;
             lines.push('\n');
-            run.last = Some(bytes);
+            run.last = Some(bytes.to_string());
             run.changes += 1;
         }
         if frame.is_multiple_of(self.every) {
-            lines += &recording::hash_line(frame, s.machine.bus.state_hash());
+            lines += &recording::hash_line(frame, s.hash());
             lines.push('\n');
         }
         let _ = run.out.write_all(lines.as_bytes());
@@ -220,30 +309,12 @@ impl Rec {
     }
 
     /// Open the file and write the header.
-    fn start(&mut self, s: &mut crate::Session, wall: f64) -> Result<(), String> {
-        if s.run_ahead.is_some() {
+    fn start(&mut self, s: &mut impl Subject, wall: f64) -> Result<(), String> {
+        if s.run_ahead() {
             return Err("run-ahead is on, which a replay does not reproduce (--run-ahead 0)".into());
         }
         std::fs::create_dir_all(&self.dir).map_err(|e| format!("{}: {e}", self.dir.display()))?;
-        let mut r = Recording::new(s.game.id, &format!("remodel {} set {}", remodel_version::VERSION, s.game.id));
-        let eeprom = s.machine.bus.eeprom.save();
-        if eeprom == s.eeprom_factory {
-            r.set("eeprom", "factory");
-        } else {
-            let file = format!("{}.eeprom", self.name);
-            std::fs::write(self.dir.join(&file), &eeprom).map_err(|e| format!("{file}: {e}"))?;
-            r.set("eeprom", &format!("file {file}"));
-        }
-        let from_state = s.machine.frames != 0;
-        let from = if from_state {
-            // Continue, a slot, a scene: the state the first frame runs from.
-            let file = format!("{}.start.save", self.name);
-            let hash = snapshot(&self.dir.join(&file), s)?;
-            r.set("start", &recording::start_state_value(&file, s.machine.frames, hash));
-            format!("from a saved state at frame {}", s.machine.frames)
-        } else {
-            "from power-on".to_string()
-        };
+        let (mut r, from) = s.header(&self.dir, &self.name)?;
         r.set("settings", &self.settings);
         r.set("epoch", &crate::perf::utc_iso(std::time::SystemTime::now()));
         r.set("first-frame-wall", &format!("{wall:.3}"));
@@ -252,37 +323,32 @@ impl Rec {
             std::io::BufWriter::new(std::fs::File::create(&path).map_err(|e| format!("{}: {e}", path.display()))?);
         out.write_all(r.text().as_bytes()).map_err(|e| format!("{}: {e}", path.display()))?;
         println!("recording     {} ({from}, a state hash every {} frames)", path.display(), self.every);
-        if s.kept.is_some() {
-            eprintln!(
-                "--record: this game keeps settings outside the EEPROM; they are not stored, so a replay may differ"
-            );
-        }
         // (A state loaded before the first frame is the start, not a load.)
         self.loaded = false;
         self.state = State::Running(Run {
             out,
             path,
-            next: s.machine.frames,
+            next: s.frames(),
             last: None,
             changes: 0,
             loads: 0,
             events: 0,
-            version: 1 + u8::from(from_state),
+            version: r.version() as u8,
             began: Instant::now(),
         });
         // Cheats already on (a state that had them, or the launcher's): events at the first frame.
         let texts = cheat_events(s);
         if let State::Running(run) = &mut self.state {
-            run.write_events(0.0, s.machine.frames, &texts);
+            run.write_events(0.0, s.frames(), &texts);
         }
         Ok(())
     }
 
     /// End the recording: the last frame and its state hash if the
     /// machine is still at it (`s`; `why`: it ended before the game did).
-    pub fn finish(&mut self, s: Option<&mut crate::Session>, why: Option<String>) {
+    pub fn finish(&mut self, s: Option<&mut impl Subject>, why: Option<String>) {
         let State::Running(mut run) = std::mem::replace(&mut self.state, State::Over) else { return };
-        let hash = s.filter(|s| s.machine.frames == run.next && why.is_none()).map(|s| s.machine.bus.state_hash());
+        let hash = s.filter(|s| s.frames() == run.next && why.is_none()).map(|s| s.hash());
         let end = End { frame: Some(run.next), hash, steps: None, wall: Some(run.began.elapsed().as_secs_f64()) };
         let _ = writeln!(run.out, "{}", recording::end_line(&end));
         let _ = run.out.flush();
@@ -301,17 +367,17 @@ impl Rec {
 }
 
 /// `cheat NAME=on` for each cheat the machine holds now.
-fn cheat_events(s: &crate::Session) -> Vec<String> {
-    s.machine.bus.holds.iter().map(|h| format!("cheat {}=on", h.name)).collect()
+fn cheat_events(s: &impl Subject) -> Vec<String> {
+    s.cheats().iter().map(|n| format!("cheat {n}=on")).collect()
 }
 
-/// Write the machine's state to `path` as a save file (no sound boards:
-/// a replay has none) and give its state hash, taken after the save so it
-/// is the loaded state's (saving settles the geometrizer's pending work).
-fn snapshot(path: &Path, s: &mut crate::Session) -> Result<u64, String> {
-    let data = model2::save_session(&mut s.machine, None);
+/// Write the machine's state to `path` as a save file and give its state
+/// hash, taken after the save so it is the loaded state's (saving settles a
+/// Model 2 geometrizer's pending work).
+fn snapshot(path: &Path, s: &mut impl Subject) -> Result<u64, String> {
+    let data = s.snapshot();
     std::fs::write(path, data).map_err(|e| format!("{}: {e}", path.display()))?;
-    Ok(s.machine.bus.state_hash())
+    Ok(s.hash())
 }
 
 #[cfg(test)]
@@ -359,7 +425,7 @@ mod tests {
         assert_eq!(rec.pending.len(), 1);
         rec.pending.clear();
         rec.event(3.0, 100, "cheat free-play=on".into());
-        rec.finish(None, None);
+        rec.finish(None::<&mut crate::Session>, None);
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.starts_with("remodel-recording 3\n"), "{text}");
         let r = Recording::parse(&text).unwrap();

@@ -1,0 +1,16 @@
+# L.A. Machineguns (Model 3, `lamachin`) bezel signals (docs/games/lamachin.md, "Bezel signals"), in the
+# format of crates/romset/src/games/signals.rs: its lamps and gun outputs only, so far.
+# Wired: `games::m3_signals_text`, read through the Model 3 board's signal port (`model3::signals`).
+# BYTE ORDER: big-endian (no RAM words here yet; the port says so, `SignalPort::big_endian`).
+# LAMPS: REG is the offset of Model 3's one lamps port from the control latch (0xF004_0014, a byte),
+# not a Model 2 output register; MASK its bit. It fits the Model 2 limits (REG below 64, MASK a byte).
+# Found 2026-12-29 with `make m3-ram-show`'s `0xf0040014:b`, frames from power-on: the OUTPUT TEST (test
+# menu, three services from EXIT, test; service moves to a line, test runs it and the screen says Done:
+# START LAMP LEFT, START LAMP RIGHT, GUN ACTION LEFT, GUN ACTION RIGHT, each blinked twice, about 60
+# frames on) and the play-through keys (tools/m3-playthrough.sh lamachin), read every 8 frames. LEFT is
+# taken as player 1's and RIGHT as player 2's (the cabinet's two guns; UNCONFIRMED by a two-player run).
+lamp.start|0x14|0x04|Lamps port bit 2, START LAMP LEFT in the OUTPUT TEST (0x04 at 1410 to 1460 and 1510 to 1560 of that run). Lit with a credit: 0x8C at 1688 of the play-through, and blinking with the right one at the continue (0x0C, 5904 to 6216)
+lamp.start2|0x14|0x08|Bit 3, START LAMP RIGHT in the OUTPUT TEST (0x08 at 1710 and 1810). Blinks all through player 1's game (0x08 and 0 by turns, about 50 frames each, 1704 to 5880 of the play-through: player 2 may join)
+out.motor1|0x14|0x10|Bit 4, GUN ACTION LEFT in the OUTPUT TEST (0x10 at 2010 and 2110). Seen in play for a moment at a time (0x10 at 3250 and 0x18 at 3450, sampled every 50 frames, while player 1 shoots; shorter than the 8-frame samples elsewhere)
+out.motor2|0x14|0x20|Bit 5, GUN ACTION RIGHT in the OUTPUT TEST (0x20 at 2310 and 2410). Not seen in play (one player in the run): UNCONFIRMED there
+# Bit 7 (0x80) is lit in attract and at the title (from 616), not named by the test. Bit 0 is the coin meter.

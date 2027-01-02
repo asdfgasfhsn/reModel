@@ -825,6 +825,8 @@ fn launcher() -> Vec<Scene> {
         }),
         of("launcher-wall-100", |t| wall(t, 100, 100, 0)),
         of("launcher-wall-filtered", |t| wall(t, 27, 100, 2)),
+        of("launcher-wall-board", |t| boards(wall(t, 14, 100, 2), None)),
+        of("launcher-wall-panel", |t| boards(wall(t, 14, 100, 2), Some(1))),
         of("launcher-wall-8", |t| wall(t, 8, 8, 0)),
         of("launcher-wall-3", |t| wall(t, 3, 3, 0)),
         of("launcher-wall-1", |t| wall(t, 1, 1, 0)),
@@ -876,6 +878,16 @@ fn front(tab: usize, who: String, body: Body) -> Front {
     }
 }
 
+/// The Library with boards to filter by, the second ticked.
+fn boards(mut front: Front, panel: Option<usize>) -> Front {
+    if let Body::Wall(w) = &mut front.body {
+        let board = |(i, games)| crate::kit::front::Board { name: format!("Model {}", i + 2), games, on: i == 1 };
+        w.boards = [13, 14].into_iter().enumerate().map(board).collect();
+        w.panel = panel;
+    }
+    front
+}
+
 /// Every third game has no cover.
 fn wall(picture: TextureId, shown: usize, of: usize, filter: usize) -> Front {
     let tile = |i: usize| match i % 3 {
@@ -894,6 +906,8 @@ fn wall(picture: TextureId, shown: usize, of: usize, filter: usize) -> Front {
         line: ("Sample Speedway Championship".into(), "Model 2A · 1996 · Racing · 3 versions".into()),
         first_row: 0,
         away: false,
+        boards: Vec::new(),
+        panel: None,
     };
     front(1, who, Body::Wall(wall))
 }

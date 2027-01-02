@@ -60,6 +60,8 @@ pub struct View<'a> {
     pub settings: &'a mut GameSettings,
     /// The game's name; None: the page is about every game.
     pub game: Option<&'a str>,
+    /// The game's lever aims a sight (`romset::games::model3::lever_sight`).
+    pub lever_sight: bool,
     /// A game is running under the screen. Settings names no game
     /// (`game` is None there) but may be open over one.
     pub running: bool,
@@ -204,6 +206,8 @@ enum Sub {
     Response,
     Rumble,
     Force,
+    /// The games whose force is a preview.
+    Previews,
 }
 
 /// Waiting for an input.
@@ -549,7 +553,7 @@ impl Controls {
         if v.force.run().is_some() {
             return Vec::new();
         }
-        if self.sub == Some(Sub::Force) && v.force.here().is_none() {
+        if matches!(self.sub, Some(Sub::Force | Sub::Previews)) && v.force.here().is_none() {
             self.sub = None;
         }
         if self.setup.is_some() {
@@ -851,6 +855,10 @@ impl Controls {
                     Some(Sub::Response) => "response",
                     Some(Sub::Rumble) => "rumble",
                     Some(Sub::Force) => force::ROW,
+                    Some(Sub::Previews) => {
+                        self.sub = Some(Sub::Force);
+                        force::PREVIEWS
+                    }
                     None => return vec![Outcome::Leave],
                 };
                 return vec![Outcome::Focus(from.into())];
@@ -944,6 +952,7 @@ impl Controls {
                 v.force.look_again();
                 self.sub = Some(Sub::Force);
             }
+            force::PREVIEWS => self.sub = Some(Sub::Previews),
             "try-pad" if v.pad.connected => self.trying = Some(Try::Pad),
             "try-device" => {
                 let named = v.joy.devices(Some(v.b)).into_iter().filter(|d| d.connected && d.class == Class::Named);

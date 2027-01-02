@@ -5,6 +5,7 @@
 use super::*;
 use crate::kit::front;
 use crate::kit::poster::Tile;
+use romset::catalogue::Entry;
 
 impl Launcher {
     pub(super) fn wall_move(&mut self, nav: Nav) {
@@ -24,8 +25,8 @@ impl Launcher {
 
     /// `game`'s title's poster, for its settings. Where the launcher has not
     /// read it (a game started from the command line), it is read here, once.
-    pub fn game_poster(&mut self, ctx: &egui::Context, game: &'static romset::Game) -> Tile {
-        let card = romset::games::find(romset::variants::title_of(game.id)).unwrap_or(game);
+    pub fn game_poster(&mut self, ctx: &egui::Context, game: Entry) -> Tile {
+        let card = romset::catalogue::find(romset::catalogue::title_of(game.id)).unwrap_or(game);
         let tile = self.tile(card);
         if tile.art.is_some() {
             return tile;
@@ -34,9 +35,9 @@ impl Launcher {
             let dir = self.covers_dir();
             let (tx, rx) = std::sync::mpsc::channel();
             let _ = std::thread::Builder::new().name("sheet art".into()).spawn(move || {
-                let cover = crate::own_cover::load(card, &dir).map(|(image, letter)| {
+                let cover = crate::own_cover::load(&card, &dir).map(|(image, letter)| {
                     let image = super::covers::shrink(image, 512);
-                    crate::own_cover::lettered(&image, card, letter).unwrap_or(image)
+                    crate::own_cover::lettered(&image, &card, letter).unwrap_or(image)
                 });
                 let _ = tx.send(cover);
             });
@@ -59,17 +60,17 @@ impl Launcher {
         }
         match &cover.texture {
             Some(t) => Tile { art: Some(t.id()), ..Tile::default() },
-            None => Tile { art: None, title: Some(card.title.to_string()), note: card.year.to_string() },
+            None => Tile { art: None, title: Some(card.title.to_string()), note: year_said(&card) },
         }
     }
 
     /// Where the player's covers are.
-    pub(super) fn covers_dir(&self) -> std::path::PathBuf {
+    pub(crate) fn covers_dir(&self) -> std::path::PathBuf {
         self.covers.dir.clone().unwrap_or_else(|| crate::settings::data_dir().join("covers"))
     }
 
-    pub(super) fn tile(&self, card: &'static romset::Game) -> Tile {
-        let titled = |art| Tile { art, title: Some(card.title.to_string()), note: card.year.to_string() };
+    pub(super) fn tile(&self, card: Entry) -> Tile {
+        let titled = |art| Tile { art, title: Some(card.title.to_string()), note: year_said(&card) };
         match self.covers.tile(card.id) {
             Some(Some(_)) => Tile { art: self.covers.tile_titled(card.id).map(|t| t.id()), ..Tile::default() },
             Some(None) => titled(self.covers.placeholder().map(|t| t.id())),
@@ -78,10 +79,21 @@ impl Launcher {
         }
     }
 
+    /// A line of the Filter panel: how many games of the kind chosen are on
+    /// `board`.
+    fn board_line(&self, board: romset::BoardFamily) -> front::Board {
+        let on_it = |c: &&Entry| c.family() == board && self.filter.keeps(c, &self.recent);
+        front::Board {
+            name: board.name().to_string(),
+            games: self.cards.iter().filter(on_it).count(),
+            on: self.boards_on.contains(&board),
+        }
+    }
+
     pub(super) fn wall_data(&self, ctx: &egui::Context) -> front::Wall {
         let line = match (self.cur, self.version()) {
             (Some(card), Some(game)) => {
-                let mut facts = facts(game);
+                let mut facts = facts(&game);
                 let n = self.versions_n.get(card.id).copied().unwrap_or(1);
                 if n > 1 {
                     facts += &format!(" · {n} versions");
@@ -95,17 +107,32 @@ impl Launcher {
         front::Wall {
             filters: self.chips.iter().filter(|_| !lone).map(|f| f.label().to_string()).collect(),
             filter: self.chips.iter().position(|f| *f == self.filter).unwrap_or(0),
-            tiles: self.grid.iter().map(|c| self.tile(c)).collect(),
+            tiles: self.grid.iter().map(|c| self.tile(*c)).collect(),
             // (Beside, while Channels has a game the filter leaves out.)
             cursor: self.nearest_in_grid().unwrap_or(0),
             line,
             first_row: self.packed.1,
             away: self.picture_away(ctx),
+            boards: self.boards.iter().filter(|_| !lone).map(|&b| self.board_line(b)).collect(),
+            panel: self.filter_panel,
         }
     }
 }
 
-/// "Model 2 · 1994 · Racing".
-pub(super) fn facts(game: &romset::Game) -> String {
-    format!("{} · {} · {}", game.board.name(), game.year, game.kind.label())
+/// The year under a poster's title: none where it is not known.
+fn year_said(card: &Entry) -> String {
+    card.year.map_or_else(String::new, |y| y.to_string())
+}
+
+/// "Model 2 · 1994 · Racing": the board, the year where it is known (few
+/// Model 3 sets have theirs noted yet), the kind, and "Experimental" for a
+/// set listed only with Show experimental games on (`library::shown`).
+pub(super) fn facts(game: &Entry) -> String {
+    let year = game.year.map(|y| y.to_string());
+    let mark = (!game.ready).then(|| super::EXPERIMENTAL.to_string());
+    [Some(game.board_name().to_string()), year, Some(game.kind.label().to_string()), mark]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" · ")
 }

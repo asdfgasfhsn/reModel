@@ -42,8 +42,9 @@ pub(crate) struct OwnedModule(pub ManuallyDrop<JITModule>);
 
 impl Drop for OwnedModule {
     fn drop(&mut self) {
-        // SAFETY: the module's code is only reachable through the JIT that
-        // owns this, which is being dropped.
+        // SAFETY: the module's code is only reachable through the JITs
+        // that own this (a copro's, or the PowerPC JITs that share it
+        // through an `Arc`: this is dropped with the last of them).
         unsafe { ManuallyDrop::take(&mut self.0).free_memory() };
     }
 }
@@ -129,6 +130,8 @@ pub(crate) struct Background {
     /// Finished, by start, not yet installed: each goes in when the chip
     /// reaches it (so a boot's hot-block list doesn't all go in at once).
     received: HashMap<u32, Done>,
+    /// Some have come since `finished_of` last looked.
+    fresh: bool,
     /// A queued block being interpreted (after its start, before its
     /// end): those words aren't block starts and aren't queued.
     pub through: (u32, u32),
@@ -154,6 +157,7 @@ impl Background {
             alive: Arc::new(AtomicBool::new(true)),
             pending: HashMap::new(),
             received: HashMap::new(),
+            fresh: false,
             through: (0, 0),
         }
     }
@@ -188,6 +192,10 @@ impl Background {
             let _ = tx.send(Done { key, start, end, code });
         });
         let ticket = crate::pool::submit(self.on, urgency, job).filter(|_| urgency == Urgency::Later);
+        // A result here for an earlier job at this start (another
+        // program's, or, the PowerPC's, other instructions' or the other
+        // tier's) is stale now: what is taken for `start` is this job's.
+        self.received.remove(&start);
         self.pending.insert(start, (key, end, ticket));
     }
 
@@ -214,6 +222,7 @@ impl Background {
                 continue;
             }
             self.received.insert(d.start, d);
+            self.fresh = true;
         }
         let mut v = Vec::new();
         if wait {
@@ -229,6 +238,32 @@ impl Background {
             return v;
         }
         v.extend(self.received.remove(&want));
+        for d in &v {
+            self.settled(d);
+        }
+        v
+    }
+
+    /// Translations finished of the starts `of` picks, without waiting
+    /// (looked for only when more have come since the last look).
+    pub fn finished_of(&mut self, of: impl Fn(u32) -> bool) -> Vec<Done> {
+        self.finished(false, u32::MAX);
+        if !std::mem::take(&mut self.fresh) {
+            return Vec::new();
+        }
+        let starts: Vec<u32> = self.received.keys().copied().filter(|&s| of(s)).collect();
+        let v: Vec<Done> = starts.iter().filter_map(|s| self.received.remove(s)).collect();
+        for d in &v {
+            self.settled(d);
+        }
+        v
+    }
+
+    /// Up to `most` translations finished, of the starts `of` picks
+    /// (without waiting), to put in beside one wanted now.
+    pub fn finished_some(&mut self, most: usize, of: impl Fn(u32) -> bool) -> Vec<Done> {
+        let starts: Vec<u32> = self.received.keys().copied().filter(|&s| of(s)).take(most).collect();
+        let v: Vec<Done> = starts.iter().filter_map(|s| self.received.remove(s)).collect();
         for d in &v {
             self.settled(d);
         }

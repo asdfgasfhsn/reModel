@@ -494,3 +494,20 @@ fn issue_45_a_long_wait_is_no_records_never_a_stale_too_slow() {
     assert!(s.iter().all(|v| !(v.0 > silent && v.1 == Case::Slow)), "{s:?}");
     assert_eq!(s.last().map(|v| v.1), Some(Case::Silent), "{s:?}");
 }
+
+/// A Model 3 set's session runs on its board model's thread: what the window
+/// has of it for the overlay, the badge and a report comes across
+/// (`m3::net_tick`), a player who left as a notice.
+#[test]
+fn a_model_3_session_tells_its_window_how_it_goes() {
+    let mut plans = vec![Plan::default(), Plan::at(0.007)];
+    plans[1].leave = Some((20.0, linknet::sim::Exit::Quit));
+    let mut w = world_of("scud", 2, &Lobby { delay: Some(2), ..Lobby::default() }, plans, |n| n.set_all(lo()));
+    w.run_until(15.0);
+    let (panel, text, _) = crate::m3::net_told(&mut w.m[0].end.np, "scud", 900);
+    assert_eq!(panel.map(|p| (p.players, p.verdict.kind)), Some((2, Kind::Fine)));
+    let text = text.unwrap();
+    assert!(text.contains("scud") && text.contains("P2"), "{text}");
+    w.run_until(40.0);
+    assert_eq!(crate::m3::net_told(&mut w.m[0].end.np, "scud", 2400).2, ["p2 left - racing on alone"]);
+}

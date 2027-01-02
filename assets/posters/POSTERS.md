@@ -46,7 +46,10 @@ These hold for every picture, and no deadline changes them.
    (run from the repository root, after `make release`; `PLAY=FILE` uses another build of
    `remodel-play`; a third argument names the PNG, by default
    `out/posters/frames/GAME-SECS.png`. Unseen, unheard and
-   memory-capped; one run at a time on a shared machine.) Attract modes
+   memory-capped; one run at a time on a shared machine. GAME may be a
+   Model 3 set too; `ARGS` adds the player's options, as a Model 3 set's
+   coin and start by `--keys` where the attract mode never plays: take
+   them from `tools/m3-playthrough.sh`.) Attract modes
    differ and some loops are short: if a frame is a logo, a menu, a ranking
    or black, take another at 50, 100 or 150 seconds. Two frames in play are
    enough. Frames are for looking at and stay in `out/`. The game's own
@@ -338,6 +341,14 @@ table from `posters.json`.)
 | `manxtt` | Manx TT Superbike | racing | A superbike leaned through a seafront corner past terraced houses | Bike and rider as one leaning diagonal |
 | `motoraid` | Motor Raid | racing | A future bike rider thrusting a lance at you on a track under a red sky | A light trail S down an elevated track, the bike at its tip |
 | `waverunr` | Wave Runner | racing | A watercraft in mid-air off a wave by a chevron barrier, a rival in its spray, green headlands | A floating barrier of arrow chevrons as one curving band round a bay |
+| `scud` | Scud Race | racing | Two GT cars burst side by side out of a brick tunnel under a great arched stone arena | The arena's tiers of arches as one great curved wall, a GT car small at its foot |
+| `srally2` | Sega Rally 2 | racing | A rally car landing nose-down off a crest between stone village houses, gravel bursting | A wooden spectators' fence as one bold diagonal of posts, gravel bursting over it |
+| `daytona2` | Daytona USA 2 | racing | A stock car tumbling through the air in a red-sky canyon, the pack streaming beneath | A glass roof's steel lattice as one great arched web over the track, cars small beneath |
+| `lemans24` | Le Mans 24 | racing | Two open prototypes braking side by side into a country bend in afternoon sun, an airship overhead | A clock dial with one sweeping hand, a prototype racing round its rim |
+| `harley` | Harley-Davidson & L.A. Riders | racing | A cruiser leaned through a sunny city avenue, rear tyre smoking, trees along the kerb | Wide cruiser handlebars and a round headlamp head-on, a boulevard of palms behind |
+| `eca` | Emergency Call Ambulance | racing | An ambulance van leaping a downtown hill crest, beacons flashing, traffic swerving | A roof beacon's fan of rays sweeping a night street |
+| `dirtdvls` | Dirt Devils | racing | An open-framed buggy crashing through a canyon creek, two wings of muddy water thrown up | One huge knobbly tyre flinging clods, a small buggy on the mesa road behind |
+| `magtruck` | Magical Truck Adventure | racing | Two riders pumping a handcar flat out, a steam engine bursting from the tunnel behind them | The handcar's lever as one great seesaw across the moon, a rider at each end |
 | `vf2` | Virtua Fighter 2 | fighting | A flying side kick straight at you, the opponent knocked off the stone ring | The ring as a diamond, two fighters and one long shadow |
 | `fvipers` | Fighting Vipers | fighting | Thrown through the cage wall on a roof at night | A body-shaped hole torn in the mesh |
 | `lastbrnx` | Last Bronx | fighting | A staff swung at you on a rainy city crossing, barriers and blank billboards | A staff as one diagonal bar with its swing |
@@ -345,6 +356,10 @@ table from `posters.json`.)
 | `schamp` | Sonic Championship | fighting | A cartoon brawl cloud in a carpet ring among gold pyramids | The brawl cloud, a boot and a fist |
 | `dynamcop` | Dynamite Cop | fighting | A deck chair swung at you by a liner's pool, grey sea daylight | A liner's hull and a porthole with a fist through it |
 | `von` | Cyber Troopers Virtual-On | fighting | A stocky robot skating across a platform on water, shoulder missiles away | A braced robot and a fan of six missile trails across the poster |
+| `vf3a` | Virtua Fighter 3 | fighting | A low spinning sweep on a white beach, a fan of sand flung at you, the opponent toppling into the surf | A spiral of scuffed footprints in wet sand, the surf curling round it |
+| `fvipers2` | Fighting Vipers 2 | fighting | Armour plates bursting off under an uppercut, flying at you, a rooftop cage at blood-red dusk | A row of spiked rooftop railings against one huge red sun, a fighter leaping over |
+| `spikeout` | SpikeOut | fighting | A brawler swinging a man by the ankles through a street gang under a steel bridge | A fire escape's zigzag down a wall, a brawl on every landing |
+| `von2` | Cyber Troopers Virtual-On Oratorio Tangram | fighting | A tall one-eyed machine whirling a wrecking ball on a cable over its head in a teal arena | A machine leaping up out of a great hexagonal launch hatch |
 | `hotd` | The House of the Dead | shooting | A gaunt figure lunging at you in the mansion's courtyard | A door ajar and the shadow of a hand in its light |
 | `vcop` | Virtua Cop | shooting | A gunman pops from behind a crate, the lock-on ring closing | The lock-on ring round a man in a doorway |
 | `vcop2` | Virtua Cop 2 | shooting | Chasing a van down an avenue, a gunman at its back doors | A windscreen with one bullet star, the van ahead through it |
@@ -355,11 +370,18 @@ table from `posters.json`.)
 | `skytargt` | Sky Target | shooting | A jet rolling through a missile's corkscrew trail over a blue sea | A contrail loop with the jet at its tip |
 | `zerogun` | Zero Gunner | shooting | Seen from above, a gunship banking down an avenue between towers, rockets away | A rotor disc from above as one great ring over the street grid |
 | `pltkids` | Pilot Kids | shooting | A toy biplane banking round a table leg in a sunny playroom | A toy plane through an arch of building blocks |
+| `lostwsga` | The Lost World | shooting | An invented armoured beast charging through a shallow stream at you on a grassy plain, spray flying, the player's gun in the foreground | A hangar's great corrugated door buckled outward by something inside, torn half off its rail |
+| `oceanhun` | The Ocean Hunter | shooting | A giant invented sea creature lunging out of a sunken ship's hull at you, a harpoon gun in the foreground | An anchor chain plunging into the deep, a huge eye glinting below |
+| `swtrilgy` | Star Wars Trilogy | shooting | Two invented fighters in a twisting dogfight low through a frozen canyon, ice spray thrown up by bolts | A vast planet's rim as one great orange arc, a flight of dart fighters crossing above it |
+| `lamachin` | L.A. Machineguns | shooting | A flying gun platform banking at you over a palm boulevard at night, its gunner firing, a robot blown apart | Spent cartridge cases pouring down over a night city |
 | `topskatr` | Top Skater | sports | A skater in mid-air off a giant ramp, board grabbed, evening city | A skateboard from underneath, filling the sky |
 | `skisuprg` | Sega Ski Super G | sports | A ski racer in a tuck bursting past a gate at you | A mountain face with one S of ski track |
 | `segawski` | Sega Water Ski | sports | A water skier cutting hard off a tropical beach, a wall of spray, a dolphin, seen from the boat | A fan of spray and the tow rope |
 | `vstriker` | Virtua Striker | sports | An overhead kick, the ball coming at you, a full stadium | A goal net bulging round the ball |
 | `dynabb97` | Dynamite Baseball '97 | sports | A batter's full swing, the ball leaving the bat at you, night game | The ball huge over the floodlights |
+| `vs2` | Virtua Striker 2 | sports | A goalkeeper flying full stretch for the top corner, seen from behind the net | A corner flag bent in the wind, the ball curling from it in a dotted arc |
+| `bass` | Sega Bass Fishing | sports | A big bass leaping clear of the lake shaking a lure, a log cabin and jetty behind | A rod bent into one great arc, the line plunging into rings on the water |
+| `skichamp` | Ski Champ | sports | A skier airborne off a ridge, poles out, craggy peaks behind, seen from below | A chairlift cable across the sky with one chair, peaks behind |
 <!-- ideas:end -->
 
 ## Where everything is

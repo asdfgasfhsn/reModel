@@ -1,0 +1,31 @@
+# The Lost World (Model 3, `lostwsga`) bezel signals (docs/games/lostwsga.md, "Bezel signals"), in the
+# format of crates/romset/src/games/signals.rs.
+# Wired: `games::m3_signals_text`, read through the Model 3 board's signal port (`model3::signals`).
+# BYTE ORDER: big-endian. Every ADDR is as the PowerPC sees it and every word is read most significant
+# byte first; the port says so
+# (`SignalPort::big_endian`) and the reader turns each word.
+# LAMPS: REG is the offset of Model 3's one lamps port from the control latch (0xF004_0014, a byte),
+# not a Model 2 output register; MASK its bit. It fits the Model 2 limits (REG below 64, MASK a byte).
+# Found 2026-12-28 with `make m3-ram-search` and `m3-ram-show` (pictures with `--shots`), frames from
+# power-on, the guns at the picture's middle (`--dials 76,6e,7b,6c`): the play-through keys
+# (tools/m3-playthrough.sh lostwsga: one coin, start, player 1 shooting with a reload every fifth
+# shot) and a two-player run (two coins, start 1 and start 2, player 2 shooting the same way).
+# `lostwsgo` (its own program chips) not checked.
+gate.p1|0x1a3720:l|ge 1|Player 1 in play: the lives below, 3 from the start (2000) and 0 once the last is lost (4900 of the play-through, then CONTINUE!), 0 in attract. Evidence (2026-12-28): a 20000-frame run from power-on with no input, read every 100 frames, read it 0 at all 200 samples (the ammo word reads 5 at 161 of them, the gate hides it). The last life's loss shuts the gate in the same frame, so that one fires no event
+gate.p2|0x1a377c:l|ge 1|Player 2 in play: its lives, as player 1's (0 at all 200 samples of the no-input run, 0 all through the one-player play-through)
+game.lives.p1|0x1a3720:l|0 3|Player 1's lives, 3 at the start (the medical kits at the bottom left), one less at each wound. Confirmed against the HUD: three kits at 2100 to 3000, two at 4000 and 4500, one at 5500 of the two-player run; in the play-through 3 to 3800, 2 from 3900, 1 from 4600, 0 from 4900. 3 is the cabinet's setting as found (UNCONFIRMED: the test menu's GAME ASSIGNMENTS may set another, and then a start above 3 reads full). A copy at 0x1c1260
+game.lives.p2|0x1a377c:l|0 3|Player 2's lives, as player 1's (the kits at the bottom right). Confirmed in the two-player run: three kits at 4000 and 4500 while player 1 had two, two at 5000, one at 5500
+game.ammo.p1|0x1a3680:l|0 5|Player 1's gun, 5 loaded, one less a shot, filled again by a reload (the gun pointed off the screen). Confirmed against the bullets at the left of the picture, frame by frame: 3, 5, 4, 4, 4, 4, 4, 3, 3, 5, 4 at frames 2996 to 3029 (every third) read 3, 5, 4, 4, 4, 4, 4, 3, 3, 5, 5 (the HUD a frame behind at 3026). It reads 5 in attract (the gate hides it)
+game.ammo.p2|0x1a3684:l|0 5|Player 2's gun, as player 1's: in the two-player run with player 2 shooting on player 1's timetable, the only long to read 3, 5, 4, 3, 4 at frames 2996, 3000, 3008, 3021, 3027 as player 1's does in the play-through
+lamp.start|0x14|0x04|Lamps port bit 2, PLAYER 1 in the OUTPUT TEST (test menu, eight services from EXIT, test: PLAYER 1, PLAYER 2, ROOM LIGHT, MARS LIGHT, service moving between them), which blinks it (0x04 on, 0 off, about 30 frames each). Lit with a credit to start: read every 5 frames over 1490 to 1900 of the two-player run, the port held 0xac or 0xad at 10 of them
+lamp.start2|0x14|0x08|Bit 3, PLAYER 2 in the OUTPUT TEST, blinked as player 1's (0x08). Lit with a credit for player 2: 0xa8, 0xac or 0xad at 33 of the same samples
+event.life_lost.p1|derived|-|A life lost: player 1's lives falling, 3 to 2 at 3900 and 2 to 1 at 4600 of the play-through (inside the gate); the last, 1 to 0, shuts the gate with it
+event.life_lost.p2|derived|-|The same for player 2 (3 to 2 between 4500 and 4750, 2 to 1 between 5250 and 5500 of the two-player run)
+event.hit.p1|derived|-|A wound: this game has no health bar, so a hit is a life lost (strength 1)
+event.hit.p2|derived|-|The same for player 2
+event.shot.p1|derived|-|A shot fired: player 1's ammo falling (5 to 4 to 3 over 2999 to 3020 of the play-through, every few frames while the trigger is worked)
+event.shot.p2|derived|-|The same for player 2 (the two-player run)
+# ROOM LIGHT is bit 4 (0x10) and MARS LIGHT bit 5 (0x20) in the OUTPUT TEST: no names for them in OUTPUTS,
+# left out. MARS LIGHT is lit through play (0x20 from the start to the continue) and ROOM LIGHT after
+# it; bit 7 (0x80) is lit in attract and not named by the test; bit 0 is the coin meter. No recoil or
+# motor output was found on this port.

@@ -879,6 +879,20 @@ mod tests {
         }
     }
 
+    /// Every word a table reads: a level's, its `over` maximum or `field` word, a gate's.
+    fn table_words(t: &Table) -> Vec<Word> {
+        let extra = |l: &LevelDef| match l.scale {
+            Scale::Over(w) | Scale::FieldWord(w) => Some(w),
+            _ => None,
+        };
+        t.levels
+            .iter()
+            .flatten()
+            .flat_map(|l| [Some(l.word), extra(l)].into_iter().flatten())
+            .chain(t.gates.iter().flat_map(|g| g.terms.iter().map(|(w, _)| *w)))
+            .collect()
+    }
+
     /// The versions whose own addresses are still to be found: their bezels
     /// follow the controls (docs/bezels-reference.md, "Versions of a game").
     const NO_TABLE: [&str; 5] = ["daytonagtx", "daytonam", "dyndek2b", "dynmcopb", "dynmcopc"];
@@ -907,27 +921,347 @@ mod tests {
         for g in crate::games::ALL.iter().copied().chain(versions) {
             let t = parse(crate::games::signals_text(&crate::scopes::GameKey::of(g)))
                 .unwrap_or_else(|e| panic!("{}: {e}", g.id));
-            // Every word a table reads (a level's, its `over` maximum or `field` word, a gate's) is in the two work RAMs a game keeps its variables in.
-            let extra = |l: &LevelDef| match l.scale {
-                Scale::Over(w) | Scale::FieldWord(w) => Some(w),
-                _ => None,
-            };
-            let words = t
-                .levels
-                .iter()
-                .flatten()
-                .flat_map(|l| [Some(l.word), extra(l)].into_iter().flatten())
-                .chain(t.gates.iter().flat_map(|g| g.terms.iter().map(|(w, _)| *w)));
-            for w in words {
+            // Every word a table reads is in the two work RAMs a game keeps its variables in.
+            for w in table_words(&t) {
                 assert!(in_work_ram(&w), "{}: {:#x} is not in work RAM", g.id, w.addr);
             }
         }
+        // A Model 3 set's: every word in the board's 8 MB of work RAM (at 0, as its PowerPC sees
+        // it), every lamp on its one lamps port (0x14 from the control latch).
+        let mut tables = 0;
+        for e in crate::games::model3::SETS {
+            let key = crate::scopes::GameKey::of_set(e.id).unwrap();
+            let t = parse(crate::games::signals_text(&key)).unwrap_or_else(|e| panic!("{}: {e}", key.id));
+            tables += usize::from(!t.provided().is_empty());
+            for w in table_words(&t) {
+                assert!(w.addr as usize + w.width <= 0x80_0000, "{}: {:#x} is not in work RAM", e.id, w.addr);
+            }
+            for l in &t.lamps {
+                assert_eq!(l.reg, 0x14, "{}: {} is not on the lamps port", e.id, OUTPUTS[l.which]);
+            }
+        }
+        assert_eq!(
+            tables, 44,
+            "scud, scuda, scudj, scudplus, scudplusa, daytona2, dayto2pe, srally2, srally2x, vf3a, vf3, vf3c, vf3d, \
+             fvipers2, fvipers2o, lemans24, harley, harleya, harleyb, lostwsga, lostwsgo, spikeout, spikeofe, dirtdvls (4 sets), eca (4 sets), \
+             oceanhun, oceanhuna, lamachin, magtruck, skichamp, bass, getbass, bassdx, swtrilgy, swtrilgya, swtrilgyp, vs2, vs299a"
+        );
         let d = crate::games::find("daytona").unwrap();
         let t = parse(crate::games::signals_text(&crate::scopes::GameKey::of(d))).unwrap();
         assert_eq!(t.lamps.len(), 5);
         assert_eq!(t.gates.len(), 1);
         let speed = t.levels[0].clone().unwrap();
         assert!(crate::games::values(d).contains(&format!("speed|{:#x}:w|", speed.word.addr)));
+    }
+
+    /// A Model 3 board as its signal port gives it: the PowerPC's RAM from 0,
+    /// big-endian, and the one lamps port at 0x14 from the control latch.
+    struct M3Fake {
+        ram: Vec<u8>,
+        lamps: u8,
+    }
+
+    impl SignalPort for M3Fake {
+        fn signal_ram(&self, addr: u32, len: usize) -> Option<&[u8]> {
+            self.ram.get(addr as usize..addr as usize + len)
+        }
+        fn signal_output(&self, reg: usize) -> Option<u8> {
+            (reg == 0x14).then_some(self.lamps)
+        }
+        fn signal_controls(&self) -> crate::signal_port::ControlSignals {
+            Default::default()
+        }
+        fn big_endian(&self) -> bool {
+            true
+        }
+    }
+
+    fn m3_table(set: &str) -> Table {
+        parse(crate::games::signals_text(&crate::scopes::GameKey::of_set(set).unwrap())).unwrap()
+    }
+
+    fn m3_level(t: &Table, f: &M3Fake, name: &str) -> Option<f32> {
+        t.read(f).levels[LEVELS.iter().position(|l| *l == name).unwrap()]
+    }
+
+    /// Scud Race's table on a big-endian board: the clock (a long) opens the
+    /// gate, the speed (a halfword) and the laps (a byte) read most
+    /// significant byte first, and the view lamps are the lamps port's bits.
+    #[test]
+    fn a_big_endian_board_reads_its_words_most_significant_byte_first() {
+        let t = m3_table("scud");
+        let mut f = M3Fake { ram: vec![0; 0x20_0000], lamps: 0 };
+        // Attract: the clock 0, the gate shut, no levels.
+        f.ram[0x18111a..0x18111c].copy_from_slice(&265u16.to_be_bytes());
+        assert_eq!(t.read(&f).playing[0], Some(0.0));
+        assert_eq!(m3_level(&t, &f, "game.speed"), None);
+        // In the race: 3420 frames on the clock, 265 km/h, lap 2 (1 finished).
+        f.ram[0x104010..0x104014].copy_from_slice(&3420u32.to_be_bytes());
+        f.ram[0x181198] = 1;
+        assert_eq!(t.read(&f).playing[0], Some(1.0));
+        assert_eq!(m3_level(&t, &f, "game.speed"), Some(265.0 / 310.0));
+        assert_eq!(m3_level(&t, &f, "game.time_left"), Some(1.0));
+        assert_eq!(t.read(&f).raw[LEVELS.iter().position(|l| *l == "game.lap").unwrap()], Some(1.0));
+        // Read little-endian, 265 (0x0109) would be 0x0901, past the top.
+        assert!(u16::from_le_bytes(265u16.to_be_bytes()) > 310);
+        // The time up (0xFFFFFFFF) shuts the gate again.
+        f.ram[0x104010..0x104014].copy_from_slice(&u32::MAX.to_be_bytes());
+        assert_eq!(t.read(&f).playing[0], Some(0.0));
+        // Lamps: VIEW3 (bit 5) and LEADER (bit 7) lit, never gated.
+        f.lamps = 0xa0;
+        let o = t.read(&f).outputs;
+        let at = |n: &str| o[OUTPUTS.iter().position(|x| *x == n).unwrap()];
+        assert_eq!(
+            [at("lamp.view1"), at("lamp.view2"), at("lamp.view3"), at("lamp.view4"), at("lamp.leader")],
+            [Some(0.0), Some(0.0), Some(1.0), Some(0.0), Some(1.0)]
+        );
+        assert_eq!(at("lamp.start"), None, "scud's table leaves START out");
+    }
+
+    /// Sega Rally 2's speed and revs are IEEE singles, big-endian; its place
+    /// counts from 0 in a field of 16.
+    #[test]
+    fn a_big_endian_board_reads_its_floats_and_a_place_from_0() {
+        let t = m3_table("srally2");
+        let mut f = M3Fake { ram: vec![0; 0x30_0000], lamps: 0 };
+        f.ram[0x22cf88..0x22cf8c].copy_from_slice(&3000u32.to_be_bytes());
+        f.ram[0x22f3a8..0x22f3ac].copy_from_slice(&25.64f32.to_be_bytes());
+        f.ram[0x22f368..0x22f36c].copy_from_slice(&4500.0f32.to_be_bytes());
+        f.ram[0x22d018..0x22d01c].copy_from_slice(&15u32.to_be_bytes());
+        let speed = m3_level(&t, &f, "game.speed").unwrap();
+        assert!((speed - 25.64 / 56.0).abs() < 1e-4, "{speed}");
+        assert_eq!(m3_level(&t, &f, "game.rpm"), Some(0.5));
+        assert_eq!(m3_level(&t, &f, "game.position"), Some(0.0), "16th of 16");
+        f.ram[0x22d018..0x22d01c].copy_from_slice(&0u32.to_be_bytes());
+        assert_eq!(m3_level(&t, &f, "game.position"), Some(1.0), "first");
+        // VIEW CHANGE lit, START not: 0x28 less START is 0x28 & !0x04.
+        f.lamps = 0x28;
+        let o = t.read(&f).outputs;
+        assert_eq!(o[OUTPUTS.iter().position(|x| *x == "lamp.view1").unwrap()], Some(1.0));
+        assert_eq!(o[OUTPUTS.iter().position(|x| *x == "lamp.start").unwrap()], Some(0.0));
+    }
+
+    /// The bit `Values::events` has for `name`.
+    fn has_event(v: &Values, name: &str) -> bool {
+        v.events & (1 << EVENTS.iter().position(|e| *e == name).unwrap()) != 0
+    }
+
+    /// The racers' places count the cars ahead (0 first, 39 last of 40), and
+    /// Scud Race's versions keep their words in other places: Plus's car slot
+    /// 0x100 on with `scud`'s clock, which starts at 80 seconds; the Japanese
+    /// set's clock 0x2000 lower.
+    #[test]
+    fn the_racers_places_and_the_scud_versions_own_words() {
+        for (set, clock, start, speed, lap, place) in [
+            ("scud", 0x104010, 3420u32, 0x18111a, 0x181198, 0x1811d4),
+            ("scudj", 0x102010, 3420, 0x180e1a, 0x180eaa, 0x180ea8),
+            ("scudplus", 0x104010, 4560, 0x18121a, 0x181298, 0x1812d4),
+            ("scudplusa", 0x104010, 4560, 0x18121a, 0x181298, 0x1812d4),
+        ] {
+            let t = m3_table(set);
+            let mut f = M3Fake { ram: vec![0; 0x20_0000], lamps: 0 };
+            f.ram[speed..speed + 2].copy_from_slice(&101u16.to_be_bytes());
+            assert_eq!(t.read(&f).playing[0], Some(0.0), "{set}: attract");
+            f.ram[clock..clock + 4].copy_from_slice(&start.to_be_bytes());
+            f.ram[lap] = 2;
+            f.ram[place] = 39;
+            assert_eq!(m3_level(&t, &f, "game.time_left"), Some(1.0), "{set}");
+            assert_eq!(m3_level(&t, &f, "game.speed"), Some(101.0 / 310.0), "{set}");
+            assert_eq!(m3_level(&t, &f, "game.position"), Some(0.0), "{set}: 40th of 40");
+            f.ram[place] = 0;
+            assert_eq!(m3_level(&t, &f, "game.position"), Some(1.0), "{set}: first");
+            assert_eq!(t.read(&f).raw[LEVELS.iter().position(|l| *l == "game.lap").unwrap()], Some(2.0));
+            let v = t.read(&f);
+            assert!(has_event(&v, "event.overtake") && has_event(&v, "event.overtaken"), "{set}");
+        }
+        // Plus's laps add time: a checkpoint; the first version's clock never rises.
+        assert!(has_event(&m3_table("scudplus").read(&M3Fake { ram: vec![], lamps: 0 }), "event.checkpoint"));
+        assert!(!has_event(&m3_table("scud").read(&M3Fake { ram: vec![], lamps: 0 }), "event.checkpoint"));
+        // Daytona USA 2 and its Power Edition: one table, the place a byte of cars ahead.
+        let t = m3_table("dayto2pe");
+        let mut f = M3Fake { ram: vec![0; 0x60_0000], lamps: 0 };
+        f.ram[0x105010..0x105014].copy_from_slice(&0xb71u32.to_be_bytes());
+        f.ram[0x501149] = 37;
+        assert!((m3_level(&t, &f, "game.position").unwrap() - 2.0 / 39.0).abs() < 1e-6, "38th of 40");
+    }
+
+    /// The Lost World: each player's gate is their lives, the ammo five
+    /// rounds, the start lamps the two PLAYER lamps of its OUTPUT TEST.
+    #[test]
+    fn the_lost_world_reads_each_players_lives_and_rounds() {
+        let t = m3_table("lostwsga");
+        let mut f = M3Fake { ram: vec![0; 0x20_0000], lamps: 0 };
+        let put = |f: &mut M3Fake, at: usize, v: u32| f.ram[at..at + 4].copy_from_slice(&v.to_be_bytes());
+        // Attract: the guns read 5, no one plays.
+        put(&mut f, 0x1a3680, 5);
+        put(&mut f, 0x1a3684, 5);
+        let v = t.read(&f);
+        assert_eq!((v.playing[1], v.playing[2]), (Some(0.0), Some(0.0)));
+        assert_eq!(m3_level(&t, &f, "game.ammo.p1"), None);
+        // Player 1 alone, two lives and three rounds.
+        put(&mut f, 0x1a3720, 2);
+        put(&mut f, 0x1a3680, 3);
+        let v = t.read(&f);
+        assert_eq!((v.playing[0], v.playing[1], v.playing[2]), (Some(1.0), Some(1.0), Some(0.0)));
+        assert!((m3_level(&t, &f, "game.lives.p1").unwrap() - 2.0 / 3.0).abs() < 1e-6);
+        assert!((m3_level(&t, &f, "game.ammo.p1").unwrap() - 0.6).abs() < 1e-6);
+        assert_eq!(m3_level(&t, &f, "game.ammo.p2"), None, "player 2 not in");
+        // Player 2 joins with three.
+        put(&mut f, 0x1a377c, 3);
+        assert_eq!(m3_level(&t, &f, "game.lives.p2"), Some(1.0));
+        assert_eq!(m3_level(&t, &f, "game.ammo.p2"), Some(1.0));
+        // PLAYER 2's lamp lit, MARS LIGHT (bit 5) not a named lamp.
+        f.lamps = 0x28;
+        let o = t.read(&f).outputs;
+        let at = |n: &str| o[OUTPUTS.iter().position(|x| *x == n).unwrap()];
+        assert_eq!((at("lamp.start"), at("lamp.start2")), (Some(0.0), Some(1.0)));
+        let v = t.read(&f);
+        for e in ["event.shot.p1", "event.shot.p2", "event.life_lost.p1", "event.hit.p2"] {
+            assert!(has_event(&v, e), "{e}");
+        }
+    }
+
+    /// Virtua Striker 2: the match clock falling opens the gate; whole (in
+    /// attract and before the kick-off) and -1 (TIME UP) leave it shut. Each
+    /// version has its own word, and one not looked at has no table.
+    #[test]
+    fn virtua_striker_2_plays_while_its_clock_falls() {
+        for (set, at) in [("vs2", 0xff4e0), ("vs299a", 0xfa798)] {
+            let t = m3_table(set);
+            let mut f = M3Fake { ram: vec![0; 0x20_0000], lamps: 0 };
+            for (clock, playing) in [(0u32, 0.0), (0x1c20, 0.0), (0x1c1f, 1.0), (0xe10, 1.0), (u32::MAX, 0.0)] {
+                f.ram[at..at + 4].copy_from_slice(&clock.to_be_bytes());
+                assert_eq!(t.read(&f).playing[0], Some(playing), "{set} {clock:#x}");
+            }
+            f.ram[at..at + 4].copy_from_slice(&0xe10u32.to_be_bytes());
+            assert_eq!(m3_level(&t, &f, "game.time_left"), Some(0.5), "{set}");
+        }
+        assert!(m3_table("vs299b").provided().is_empty());
+    }
+
+    /// SpikeOut: the clock in 64ths of a second opens the gate, Spike's health
+    /// reads against the full health the game keeps beside it, and no lamps.
+    #[test]
+    fn spikeout_reads_its_clock_and_health_against_the_full_health() {
+        let t = m3_table("spikeout");
+        let mut f = M3Fake { ram: vec![0; 0x20_0000], lamps: 0xff };
+        // Attract: the demo's fighter at 10000 of 10000, the clock 0.
+        f.ram[0x1a3f02..0x1a3f06].copy_from_slice(&[0x27, 0x10, 0x27, 0x10]);
+        assert_eq!(t.read(&f).playing[0], Some(0.0));
+        assert_eq!(m3_level(&t, &f, "game.health.p1"), None);
+        // TIME 94 (0x17A2 64ths), Spike at 0x1E8 of 0x258.
+        f.ram[0x140628..0x14062a].copy_from_slice(&0x17a2u16.to_be_bytes());
+        f.ram[0x1a3f02..0x1a3f06].copy_from_slice(&[0x01, 0xe8, 0x02, 0x58]);
+        assert_eq!(t.read(&f).playing[0], Some(1.0));
+        assert!((m3_level(&t, &f, "game.health.p1").unwrap() - 488.0 / 600.0).abs() < 1e-6);
+        assert!((m3_level(&t, &f, "game.time_left").unwrap() - 6050.0 / 6336.0).abs() < 1e-6);
+        assert!(t.read(&f).outputs.iter().all(Option::is_none), "no lamps");
+    }
+
+    /// Scud Race's rev counter and gear: the revs to the limiter, the manual's
+    /// gear 1 to 4 and neutral (0) absent. SpikeOut Final Edition's gate shuts
+    /// when Spike is down though the clock holds. The lamps-only tables read
+    /// their lamps with no gate.
+    #[test]
+    fn model3_revs_gears_and_lamps_only_tables_read() {
+        let t = m3_table("scud");
+        let mut f = M3Fake { ram: vec![0; 0x20_0000], lamps: 0 };
+        f.ram[0x104010..0x104014].copy_from_slice(&3000u32.to_be_bytes());
+        f.ram[0x18124a..0x18124c].copy_from_slice(&3600u16.to_be_bytes());
+        f.ram[0x18123f] = 3;
+        assert_eq!(m3_level(&t, &f, "game.rpm"), Some(0.5));
+        assert_eq!(m3_level(&t, &f, "game.gear"), Some(3.0));
+        f.ram[0x18123f] = 0;
+        assert_eq!(m3_level(&t, &f, "game.gear"), None, "neutral");
+
+        let t = m3_table("spikeofe");
+        let mut f = M3Fake { ram: vec![0; 0x20_0000], lamps: 0 };
+        f.ram[0x140628..0x14062a].copy_from_slice(&0x912u16.to_be_bytes());
+        f.ram[0x1a3f04..0x1a3f06].copy_from_slice(&500u16.to_be_bytes());
+        assert_eq!(t.read(&f).playing[0], Some(0.0), "GAME OVER: the clock held, Spike down");
+        f.ram[0x1a3f02..0x1a3f04].copy_from_slice(&250u16.to_be_bytes());
+        assert_eq!(t.read(&f).playing[0], Some(1.0));
+        assert_eq!(m3_level(&t, &f, "game.health.p1"), Some(0.5));
+
+        let at = |n: &str| OUTPUTS.iter().position(|o| *o == n).unwrap();
+        let t = m3_table("eca");
+        let f = M3Fake { ram: vec![], lamps: 0x84 };
+        let v = t.read(&f);
+        assert_eq!((v.outputs[at("lamp.start")], v.outputs[at("lamp.view1")]), (Some(1.0), Some(0.0)));
+        let t = m3_table("oceanhun");
+        let v = t.read(&M3Fake { ram: vec![], lamps: 0x50 });
+        assert_eq!((v.outputs[at("out.motor1")], v.outputs[at("out.motor2")]), (Some(1.0), Some(0.0)));
+        // Its players' gates and their life, a float of 30.
+        let mut f = M3Fake { ram: vec![0; 0x20_0000], lamps: 0 };
+        assert_eq!(t.read(&f).playing[1], Some(0.0), "attract");
+        f.ram[0x1fc986..0x1fc988].copy_from_slice(&1u16.to_be_bytes());
+        f.ram[0x1fc9d0..0x1fc9d4].copy_from_slice(&20.0f32.to_be_bytes());
+        f.ram[0x1fc9d4..0x1fc9d8].copy_from_slice(&30.0f32.to_be_bytes());
+        assert_eq!((t.read(&f).playing[1], t.read(&f).playing[2]), (Some(1.0), Some(0.0)));
+        let h = m3_level(&t, &f, "game.health.p1").unwrap();
+        assert!((h - 2.0 / 3.0).abs() < 1e-4, "{h}");
+        assert_eq!(m3_level(&t, &f, "game.health.p2"), None, "player 2 not in the game");
+    }
+
+    /// `skichamp`'s run: its gate, the clock in frames and the speed a
+    /// float of km/h / 216.
+    #[test]
+    fn skichamp_reads_its_run() {
+        let t = m3_table("skichamp");
+        let mut f = M3Fake { ram: vec![0; 0x62_0000], lamps: 0 };
+        f.ram[0x61399c..0x6139a0].copy_from_slice(&3300u32.to_be_bytes());
+        assert_eq!(m3_level(&t, &f, "game.time_left"), None, "the select screens: the gate shut");
+        f.ram[0x1c31c6..0x1c31c8].copy_from_slice(&0x803fu16.to_be_bytes());
+        f.ram[0x61399c..0x6139a0].copy_from_slice(&1650u32.to_be_bytes());
+        f.ram[0x20150c..0x201510].copy_from_slice(&0.35f32.to_be_bytes());
+        assert_eq!(m3_level(&t, &f, "game.time_left"), Some(0.5));
+        let v = m3_level(&t, &f, "game.speed").unwrap();
+        assert!((v - 0.5).abs() < 1e-4, "{v}");
+        let v = t.read(&M3Fake { ram: vec![], lamps: 0x40 });
+        assert_eq!(v.outputs[OUTPUTS.iter().position(|o| *o == "lamp.start").unwrap()], Some(1.0));
+    }
+
+    /// The versions share a table where it was checked on their program, and
+    /// the others have none.
+    #[test]
+    fn a_model3_version_shares_its_titles_table_only_where_checked() {
+        let text = |id| crate::games::signals_text(&crate::scopes::GameKey::of_set(id).unwrap());
+        for (version, title) in [
+            ("scuda", "scud"),
+            ("vf3", "vf3a"),
+            ("vf3c", "vf3a"),
+            ("vf3d", "vf3a"),
+            ("dayto2pe", "daytona2"),
+            ("harleya", "harley"),
+            ("fvipers2o", "fvipers2"),
+            ("swtrilgya", "swtrilgy"),
+            ("oceanhuna", "oceanhun"),
+        ] {
+            assert_eq!(text(version), text(title), "{version}");
+        }
+        // Their words moved: a table of their own.
+        for (version, title) in [
+            ("scudj", "scud"),
+            ("harleyb", "harley"),
+            ("scudplus", "scud"),
+            ("srally2x", "srally2"),
+            ("lostwsgo", "lostwsga"),
+            ("spikeofe", "spikeout"),
+            ("swtrilgyp", "swtrilgy"),
+            ("ecap", "eca"),
+            ("vs299a", "vs2"),
+        ] {
+            assert!(!text(version).is_empty() && text(version) != text(title), "{version}");
+        }
+        assert_eq!(text("scudplusa"), text("scudplus"));
+        for (version, title) in [("dirtdvlsj", "dirtdvls"), ("ecau", "eca"), ("ecaj", "eca")] {
+            assert_eq!(text(version), text(title), "{version}");
+        }
+        for other in ["srally2p", "srally2pa", "vs299b", "vs215", "vf3tb"] {
+            assert_eq!(text(other), "", "{other}");
+        }
+        // A Model 2 game of the same name as a Model 3 table is its own.
+        assert_ne!(text("daytona"), text("daytona2"));
     }
 
     #[test]
@@ -1415,6 +1749,55 @@ mod tests {
         let start = doc.find(a).expect("start marker") + a.len();
         let end = doc.find(b).expect("end marker");
         let want = signals_table();
+        assert_eq!(doc[start..end].trim(), want.trim(), "regenerate the table:\n{want}");
+    }
+
+    /// The Model 3 signals-by-set table of docs/bezels-reference.md: a row a
+    /// table (a title's, or a version's own where its words moved), the sets
+    /// that read it, its signals by name.
+    fn m3_signals_table() -> String {
+        let mut out = String::from("| Game | Sets | Signals its table provides |\n|---|---|---|\n");
+        let text = |id| crate::games::signals_text(&crate::scopes::GameKey::of_set(id).unwrap());
+        let sets = crate::games::model3::SETS;
+        for (k, e) in sets.iter().enumerate() {
+            let title = e.parent.unwrap_or(e.id);
+            // A version reading its title's table, or an earlier version's, is in that row.
+            if sets[..k].iter().any(|v| (v.id == title || v.parent == Some(title)) && text(v.id) == text(e.id)) {
+                continue;
+            }
+            let t = parse(text(e.id)).unwrap();
+            let names: Vec<String> = t.provided().into_iter().map(|n| format!("`{n}`")).collect();
+            if names.is_empty() {
+                continue;
+            }
+            // The row's sets: its own, then the versions after it that read the same table.
+            let readers: Vec<&str> = std::iter::once(e.id)
+                .chain(
+                    sets.iter()
+                        .filter(|v| v.parent == Some(title) && v.id != e.id && text(v.id) == text(e.id))
+                        .map(|v| v.id),
+                )
+                .collect();
+            out.push_str(&format!(
+                "| [{}](games/{}.md) | {} | {} |\n",
+                e.title,
+                title,
+                readers.join(", "),
+                names.join(", ")
+            ));
+        }
+        out
+    }
+
+    /// The Model 3 table in the docs is the shipped tables', as the Model 2 one.
+    #[test]
+    fn the_model3_signals_table_in_the_docs_is_the_shipped_tables() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/bezels-reference.md");
+        let doc = std::fs::read_to_string(&path).expect("docs/bezels-reference.md");
+        let (a, b) = ("<!-- m3-signals-table:start -->\n", "<!-- m3-signals-table:end -->");
+        let start = doc.find(a).expect("start marker") + a.len();
+        let end = doc.find(b).expect("end marker");
+        let want = m3_signals_table();
         assert_eq!(doc[start..end].trim(), want.trim(), "regenerate the table:\n{want}");
     }
 

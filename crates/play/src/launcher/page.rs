@@ -2,6 +2,7 @@
 //! level asked for, the version's facts, its saves and its host.
 
 use super::*;
+use romset::catalogue::Entry;
 
 /// What the page is showing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -98,9 +99,9 @@ impl Hosted {
 
 /// What the page draws from, gathered before it draws.
 pub(super) struct Info {
-    pub(super) card: &'static romset::Game,
-    pub(super) game: &'static romset::Game,
-    pub(super) versions: Vec<&'static romset::Game>,
+    pub(super) card: Entry,
+    pub(super) game: Entry,
+    pub(super) versions: Vec<Entry>,
     pub(super) links: bool,
     pub(super) link_ok: bool,
     pub(super) machines: Option<usize>,
@@ -165,24 +166,11 @@ impl Launcher {
         }
     }
 
-    /// The selected game's save files and slots: read when the Saves level is entered.
-    fn read_saves(ctx: &egui::Context, game: &'static romset::Game) -> Vec<SaveItem> {
+    /// The selected game's save files and slots (`library::saves_of`,
+    /// either board's): read when the Saves level is entered.
+    fn read_saves(ctx: &egui::Context, game: Entry) -> Vec<SaveItem> {
         let mut items = Vec::new();
-        let left = [
-            (Start::Resume, "Where you left off".to_string(), saves::resume_file(game.id)),
-            (Start::Before, "Before that".to_string(), saves::before_file(game.id)),
-        ];
-        let entries = left
-            .into_iter()
-            // (A slot says it is empty; these are only there when they are.)
-            .filter(|(from, _, path)| *from == Start::Resume || path.exists())
-            .chain((0..menu::SLOTS).map(|n| {
-                (
-                    Start::Slot(n),
-                    if n == 0 { "Quick save".to_string() } else { format!("Slot {n}") },
-                    saves::slot_file(game.id, n),
-                )
-            }));
+        let entries = library::saves_of(&game).into_iter().map(|s| (s.from, s.name, s.file));
         for (from, name, path) in entries {
             let info = saves::read_info(&path);
             let thumb = info.as_ref().and_then(|i| i.thumb.as_ref()).and_then(|(png, _)| saves::read_thumb(png)).map(
@@ -201,13 +189,7 @@ impl Launcher {
 
     /// What the page draws from: the version's facts, and its saves (read
     /// when the version changes, their pictures when the Saves level is).
-    pub(super) fn page_info(
-        &mut self,
-        ctx: &egui::Context,
-        page: &mut GamePage,
-        card: &'static romset::Game,
-        game: &'static romset::Game,
-    ) -> Info {
+    pub(super) fn page_info(&mut self, ctx: &egui::Context, page: &mut GamePage, card: Entry, game: Entry) -> Info {
         if page.saves_for != Some(game.id) {
             page.saves = Self::read_saves(ctx, game);
             page.saves_for = Some(game.id);
@@ -220,10 +202,11 @@ impl Launcher {
             links: crate::link::title_links(card.id),
             link_ok: play.is_some(),
             machines: crate::link::title_machines(card.id),
-            on_screen: play.map_or(2, crate::link::max_players),
+            // (A Model 3 set's as far as its cabinets can be set up: `link::on_screen`.)
+            on_screen: play.map_or(2, |_| crate::link::on_screen(game.id).unwrap_or(2)),
             hosted: self.page_host(page, card, game.id),
-            cabinet: crate::cabinet::cabinet_players(&game.controls),
-            version_label: if versions.len() > 1 { library::version_label(game) } else { String::new() },
+            cabinet: crate::cabinet::cabinet_players(game.controls()),
+            version_label: if versions.len() > 1 { library::version_label(&game) } else { String::new() },
             versions,
         }
     }
@@ -231,8 +214,8 @@ impl Launcher {
     /// The page's host, choosing the first heard if it has none: of the
     /// version shown, `set`, else of another of the title's the player has
     /// (joining takes that version).
-    fn page_host(&self, page: &mut GamePage, card: &'static romset::Game, set: &'static str) -> Option<Hosted> {
-        if page.host.as_ref().is_some_and(|h| !library::is_version_of(h.0, card)) {
+    fn page_host(&self, page: &mut GamePage, card: Entry, set: &'static str) -> Option<Hosted> {
+        if page.host.as_ref().is_some_and(|h| !library::is_version_of(h.0, &card)) {
             page.host = None;
         }
         if page.host.is_none() {

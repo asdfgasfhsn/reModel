@@ -81,6 +81,8 @@ struct Rig {
     /// What the game told its board, sent as a frame every 17 ms while
     /// `frames`.
     board: Commands,
+    /// What a game asks, in place of that.
+    asks: Option<games::Asks>,
     /// Degrees.
     wheel: Option<f32>,
     driven: bool,
@@ -98,6 +100,7 @@ impl Rig {
             sender: Sender::new(recorder, driver),
             ms: 0,
             board: told(&[0x73]),
+            asks: None,
             wheel: Some(0.0),
             driven: true,
             present: true,
@@ -122,7 +125,7 @@ impl Rig {
         if self.frames && self.ms.is_multiple_of(17) {
             let f = Frame {
                 at: self.now,
-                asks: self.board.into(),
+                asks: self.asks.unwrap_or(self.board.into()),
                 wheel: self.wheel,
                 steps: STEPS,
                 driven: self.driven,
@@ -1481,6 +1484,56 @@ fn replay_a_log() {
     println!("{lines} frames: most force {most:.2} of full, the wheel at most {furthest:.1} degrees out");
 }
 
+/// A Model 3 game's race (`crate::m3::rumble`'s traces) through what it asks
+/// of the wheel, the engine and a made-up wheel, `REMODEL_M3_TRACE=SET:FROM:FILE`:
+/// with a light hand on it, and held to either side.
+#[test]
+#[ignore = "give it a trace: make m3-wheel-trace SET=..."]
+fn replay_a_model_3_trace() {
+    let (set, frames) = crate::m3::rumble::tests::trace(&std::env::var("REMODEL_M3_TRACE").expect("REMODEL_M3_TRACE"));
+    let game = games::find(&set).expect("a game with wheel force");
+    let proto = romset::games::m3_force_feedback(&set).unwrap();
+    for (how, held) in [("a light hand", None), ("held left", Some(-25.0f32)), ("held right", Some(25.0))] {
+        let (mut r, mut listener) = (Rig::new(Tune::default(), Driver::Logitech), games::Listener::default());
+        r.asks = Some(games::Asks::default());
+        r.run(20);
+        let mut wheel = Wheel::new(false, 20);
+        let (mut driven, mut ticks, mut on, mut over, mut most, mut sum, mut size) = (0, 0, 0, 0, 0.0f32, 0.0, 0.0);
+        let (mut turned, mut outside) = (0.0f32, 0);
+        for f in &frames {
+            r.asks = Some(listener.frame(game, proto, &f.bytes, None));
+            r.driven = games::Game::driven(&set, |at, n| f.peek(at, n));
+            driven += u32::from(r.driven);
+            for _ in 0..17 {
+                r.wheel = Some(held.unwrap_or(10.0 * f32::from(u8::from(driven > 0)) + wheel.angle));
+                r.step();
+                wheel.step(r.last, Hands::Light(0.0));
+                let p = r.last.push;
+                (ticks, on) = (ticks + 1, on + u32::from(p != 0.0));
+                outside += u32::from(!r.driven && p != 0.0);
+                over += u32::from(p.abs() > 0.15);
+                (most, sum, size) = (most.max(p.abs()), sum + f64::from(p), size + f64::from(p.abs()));
+                turned = turned.max(wheel.angle.abs());
+            }
+        }
+        let pc = |n: u32| 100.0 * f64::from(n) / f64::from(ticks);
+        let n = f64::from(on.max(1));
+        println!(
+            "{set}, {how}: {} frames, {driven} driven; a force {:.0}% of the time (after the race {outside} ms), over \
+             15% {:.1}%; most {most:.2}, mean size {:.3}, mean {:+.3}; cuts {:?}, {:?}{}",
+            frames.len(),
+            pc(on),
+            pc(over),
+            size / n,
+            sum / n,
+            r.engine.guard.cuts,
+            r.last.state,
+            if held.is_none() { format!("; the wheel at most {turned:.0} degrees out") } else { String::new() }
+        );
+        assert!(most <= 0.6);
+    }
+}
+
 // With the game itself (`make wheel-rom-test`).
 
 /// Run `id` for `frames` with `script`, each frame's bytes, what they ask for
@@ -1522,7 +1575,7 @@ fn play(
         if tapped {
             let cmds = m.bus.ff_tap.as_mut().map(std::mem::take).unwrap_or_default();
             let cmds = proto.commands(cmds, m.bus.lamp_latch(), |at| m.bus.peek(at, 1));
-            let driven = wheel.driven(|at, n| m.bus.peek(at, n));
+            let driven = games::Game::driven(id, |at, n| m.bus.peek(at, n));
             let asks = listener.frame(wheel, proto, &cmds, m.bus.drive.as_ref().and_then(|d| d.wheel()));
             each(last, &cmds, asks, driven);
         }
@@ -1615,7 +1668,7 @@ fn t19_the_machine_is_the_same_with_and_without() {
 fn t16_the_previews_never_push_the_wheel_out() {
     let script = "coin-start,gas=0xff@2300-9000,wheel=0x50@3300-3420,wheel=0xb0@3600-3720";
     std::thread::scope(|s| {
-        for g in &games::PREVIEWS {
+        for g in games::PREVIEWS.iter().filter(|g| romset::games::find(g.id).is_ok()) {
             s.spawn(move || {
                 let (mut sides, mut most, mut driven) = ([0.0f32; 2], 0.0f32, 0);
                 let done = through(g.id, script, 5000, |n, _, c| {
@@ -1698,4 +1751,63 @@ fn a_race_s_log_says_what_force_waits_for_and_when_it_is_first_sent() {
     until(&mut game, 0x57, 0.1, true, ": ready");
     game.wheel.saved.on = false;
     until(&mut game, 0x57, 0.1, true, "game: force is off: turned off in the settings");
+}
+
+/// A Model 3 race as its session hands it on, the wheel held right: off as a
+/// preview, then the pull back; none while the race is not on, in a pause, on
+/// the stop key and once it is left; it fades in anew after a loaded state.
+#[test]
+#[cfg_attr(not(force_feedback), ignore = "no wheel force on this system")]
+fn a_model_3_race_has_force_only_while_it_is_driven() {
+    let mut g = Game::new();
+    g.force.focus(true);
+    g.force.start(games::find("scuda").unwrap());
+    let mut number = 0;
+    // The last force sent of some frames, each with the race clock at `clock`.
+    let mut play = |g: &mut Game, frames: u32, clock: u32, at: f32| {
+        let mut sent = 0.0;
+        for i in 0..frames {
+            number += 1;
+            g.wheel.position = Some(at);
+            let f = GameFrame {
+                set: "scuda",
+                number,
+                proto: romset::games::m3_force_feedback("scuda").unwrap(),
+                sent: if i == 0 { &[0x17] } else { &[] },
+                machine: None,
+                pedals: &[(0xff, 0)],
+                buttons: [0; 4],
+            };
+            let peek = |at, _| (at == 0x10_4010).then_some(clock);
+            let said = g.force.game_frame(&f, peek, Some(&g.wheel)).unwrap_or_default();
+            let of = |name: &str| said.split(' ').find_map(|w| w.strip_prefix(name)?.parse::<f32>().ok());
+            sent = of("sent=").unwrap_or(0.0);
+            std::thread::sleep(17 * MS);
+        }
+        sent
+    };
+    play(&mut g, 20, 3000, 0.0);
+    play(&mut g, 60, 3000, 0.2);
+    assert!(!g.force.live(), "off until its preview is on");
+    g.wheel.saved.previews.set("scud", true);
+    play(&mut g, 20, 3000, 0.0);
+    let full = play(&mut g, 120, 3000, 0.2);
+    assert!(full < -0.1, "{full}");
+    // A state loaded.
+    g.force.restarted();
+    let anew = play(&mut g, 6, 3000, 0.2);
+    assert!(anew.abs() < full.abs() / 2.0, "{anew} of {full}");
+    play(&mut g, 120, 3000, 0.2);
+    g.force.pause();
+    std::thread::sleep(60 * MS);
+    let held = |g: &Game| g.force.playing.as_ref().unwrap().out.as_ref().unwrap().1.report().sent;
+    assert_eq!(held(&g), 0.0, "paused");
+    assert!(play(&mut g, 120, 3000, 0.2) < -0.1);
+    assert_eq!(play(&mut g, 60, 0, 0.2), 0.0, "the race is over");
+    assert!(play(&mut g, 120, 3000, 0.2) < -0.1);
+    g.force.stop_key();
+    std::thread::sleep(60 * MS);
+    assert_eq!(play(&mut g, 20, 3000, 0.2), 0.0, "F10");
+    g.force.leave();
+    assert!(!g.force.live() && !g.force.active());
 }

@@ -571,7 +571,7 @@ pub fn captured(ev: crate::pad::Event) -> Option<Capture> {
 }
 
 /// The standard-pad button gilrs reports as `b`.
-fn pad_button(b: Button) -> Option<PadButton> {
+pub(crate) fn pad_button(b: Button) -> Option<PadButton> {
     PadButton::ALL.into_iter().find(|&p| button(p) == b)
 }
 

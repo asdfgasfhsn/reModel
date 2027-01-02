@@ -18,7 +18,7 @@
 
 use gilrs::ff::{BaseEffect, BaseEffectType, Effect, EffectBuilder, Repeat};
 use gilrs::{GamepadId, Gilrs};
-use romset::{Bump, BumpReader, Bumps, Feedback, FfKind, FfProtocol, Ground, Jolts, Under};
+use romset::{Bump, BumpReader, Bumps, Decoded, Feedback, FfKind, FfProtocol, Ground, Jolts, Under};
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
@@ -333,8 +333,8 @@ fn jolt(forces: &VecDeque<f32>) -> f32 {
 pub struct Step {
     /// The command bytes the game wrote this frame.
     pub raw: Vec<u8>,
-    /// What each decoded to (`None`: not decoded, no rumble).
-    pub decoded: Vec<Option<Feedback>>,
+    /// What each said (a request, not decoded, no change, or stop).
+    pub decoded: Vec<Decoded>,
     /// The bump read from the game's RAM.
     pub bump: Option<&'static Bump>,
     /// The rumble in force after the frame, 0 to 1.
@@ -364,6 +364,14 @@ pub struct Driver {
     turning: u32,
     /// The ground rumble is on, and says what UNCENTERING would.
     on_ground: bool,
+    /// A held vibration's level (`FfKind::Vibrate`: the Model 3 drive
+    /// boards'), until the game ends it.
+    held: f32,
+    /// The frames it has been held for.
+    holding: u32,
+    /// The board runs its shakes (`FfProtocol::gates_on`): on until the
+    /// game says otherwise, so a state loaded in play still shakes.
+    gate: bool,
 }
 
 impl Driver {
@@ -378,6 +386,9 @@ impl Driver {
             wheel: VecDeque::new(),
             turning: 0,
             on_ground: false,
+            held: 0.0,
+            holding: 0,
+            gate: true,
         }
     }
 
@@ -462,14 +473,27 @@ impl Driver {
         let mut force = self.forces.back().copied().unwrap_or(0.0);
         let mut decoded = Vec::with_capacity(cmds.len());
         for &c in cmds {
-            let d = self.protocol.decode(c);
+            let d = self.protocol.read(c);
             decoded.push(d);
-            let Some(f) = d else { continue };
-            match f.kind {
-                FfKind::Force => force = f.signed(),
-                FfKind::Uncenter if self.on_ground => {}
-                FfKind::Kick | FfKind::Uncenter if f.strength > 0.0 => self.event(f.strength, playing),
-                _ => {}
+            if let Some(on) = self.protocol.gates_on(c) {
+                self.gate = on;
+            }
+            match d {
+                Decoded::Is(f) => match f.kind {
+                    FfKind::Force => force = f.signed(),
+                    // (A shake the board would not run: ignored.)
+                    FfKind::Vibrate if !self.gate => {}
+                    FfKind::Vibrate => self.held = f.strength,
+                    FfKind::Uncenter if self.on_ground => {}
+                    FfKind::Kick | FfKind::Uncenter if f.strength > 0.0 => self.event(f.strength, playing),
+                    _ => {}
+                },
+                // (Not decoded, or about something else: the force goes on.)
+                Decoded::Unknown | Decoded::Keep => {}
+                Decoded::Stop => {
+                    self.held = 0.0;
+                    self.event = (0.0, 0);
+                }
             }
         }
         if let Some(b) = bump {
@@ -495,7 +519,12 @@ impl Driver {
         }
         let level = self.scraping(bump.is_some());
         let now = if self.event.1 > 0 { self.event.0 } else { 0.0 };
-        Step { raw: cmds.to_vec(), decoded, bump, now, motors: motors(felt(now) * self.fade() * level, gain) }
+        // A held vibration is played as it is, less in a long scrape (the
+        // racers'; a fish's pull goes on); an event as it is felt.
+        self.holding = if self.held > 0.0 { self.holding + 1 } else { 0 };
+        let long = self.holding > SCRAPE_FRAMES && matches!(self.protocol, FfProtocol::Nibble { .. });
+        let m = (felt(now) * self.fade() * level).max(self.held * if long { SCRAPE_LEVEL } else { 1.0 });
+        Step { raw: cmds.to_vec(), decoded, bump, now: now.max(self.held), motors: motors(m, gain) }
     }
 
     /// Paused, left or quitting: everything stops and nothing is held.
@@ -505,6 +534,7 @@ impl Driver {
         self.turning = 0;
         self.scrape = (0, SCRAPE_PAUSE);
         self.event = (0.0, 0);
+        self.held = 0.0;
         Motors::OFF
     }
 }
@@ -782,8 +812,10 @@ pub fn log_line(frame: u64, step: &Step, sink: &str) -> String {
         .decoded
         .iter()
         .map(|d| match d {
-            None => "-".to_string(),
-            Some(f) => feedback_text(f),
+            Decoded::Unknown => "-".to_string(),
+            Decoded::Keep => "=".to_string(),
+            Decoded::Stop => "x".to_string(),
+            Decoded::Is(f) => feedback_text(f),
         })
         .collect::<Vec<_>>()
         .join(" ");
@@ -792,6 +824,13 @@ pub fn log_line(frame: u64, step: &Step, sink: &str) -> String {
         "{frame} raw={raw} decoded=[{dec}]{bump} now={:.2} motors={}/{} sink={sink}",
         step.now, step.motors.strong, step.motors.weak
     )
+}
+
+/// One `--ff-log` line for a game whose commands are not decoded: the
+/// frame and its bytes as they are.
+pub fn raw_line(frame: u64, raw: &[u8]) -> String {
+    let raw = raw.iter().map(|b| format!("{b:02x}")).collect::<Vec<_>>().join(",");
+    format!("{frame} raw={raw} not decoded")
 }
 
 fn feedback_text(f: &Feedback) -> String {
@@ -818,6 +857,28 @@ mod tests {
         assert_eq!(motors(1.0, 0), Motors::OFF);
         assert_eq!(motors(1.0, 50), Motors { strong: 32768, weak: 32768 });
         assert_eq!(motors(0.5, 50).strong, 16384);
+    }
+
+    #[test]
+    fn the_lever_shakes_only_with_its_servo_on() {
+        let mut d = Driver::new(FfProtocol::Lever);
+        // As `swtrilgy` sends them: idle, the attract mode's 0x61 0x71
+        // (which the board never runs), the servo on, a hit and its stop.
+        let got = play(
+            &mut d,
+            &[
+                Some(0xc0),
+                Some(0x61),
+                Some(0x71),
+                Some(0x13),
+                Some(0xc8),
+                Some(0x75),
+                Some(0x03),
+                Some(0x70),
+                Some(0x60),
+            ],
+        );
+        assert_eq!(got, [0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0]);
     }
 
     #[test]
@@ -1090,6 +1151,90 @@ mod tests {
         assert!(r.frame(None, None, &[0x42], None, 0.0).0.now > 0.0);
     }
 
+    /// `Rally2`'s games send their force on every frame of a race, `srally2`
+    /// with a random shake of the road in it: none of it is a pad's.
+    #[test]
+    fn rally2_s_force_is_no_rumble() {
+        for id in ["srally2", "eca", "ecau", "ecaj", "ecap"] {
+            let p = romset::games::m3_force_feedback(id).unwrap();
+            let mut r = Run::new(p, romset::games::bumps::bumps(id), Mode::Rumble, Some(100));
+            for c in [0x48, 0x00, 0x08, 0x00, 0x7f, 0x3f, 0x7f, 0x3f, 0xc1, 0x54, 0xd1].repeat(20) {
+                assert_eq!(r.frame(None, None, &[c], None, 0.0).0.motors, Motors::OFF, "{id} {c:#x}");
+            }
+        }
+    }
+
+    /// A racer's vibration along a wall, or on the grass, settles after a
+    /// second as a Model 2 game's scrape does; a fish's pull does not.
+    #[test]
+    fn a_long_vibration_settles() {
+        for (p, settles) in
+            [(FfProtocol::Nibble { side_full: 14, sided: true, from: 1 }, true), (FfProtocol::RodBoard, false)]
+        {
+            let on = if settles { 0x3c } else { 0x5c };
+            let mut d = Driver::new(p);
+            let first = d.frame(&[on], None, 0.0, 100).motors;
+            let mut last = first;
+            for _ in 0..SCRAPE_FRAMES + 5 {
+                last = d.frame(&[], None, 0.0, 100).motors;
+            }
+            assert_eq!(last, if settles { motors(0.8 * SCRAPE_LEVEL, 100) } else { first });
+            d.frame(&[if settles { 0x30 } else { 0x50 }], None, 0.0, 100);
+            assert_eq!(d.frame(&[on], None, 0.0, 100).motors, first, "a new one is whole");
+        }
+    }
+
+    /// The Model 3 nibble protocol: the vibration held through the other
+    /// classes, kicks as events that end on their own, and a new game state
+    /// stopping everything.
+    #[test]
+    fn nibble_keeps_levels_and_ends_pulses() {
+        let mut d = Driver::new(FfProtocol::Nibble { side_full: 7, sided: false, from: 1 });
+        let held = d.frame(&[0x3f], None, 0.0, 100).motors;
+        assert_eq!(held, Motors { strong: 65535, weak: 65535 });
+        // Other classes, and frames with nothing: no change.
+        for b in [&[0x10][..], &[], &[0x2b, 0x05], &[0x90], &[0x50]] {
+            let s = d.frame(b, None, 0.0, 100);
+            assert_eq!(s.motors, held, "{b:x?}");
+        }
+        assert!(log_line(1, &d.frame(&[0x12], None, 0.0, 100), "none").contains("decoded=[=]"));
+        // `0x30` ends the vibration.
+        assert_eq!(d.frame(&[0x30], None, 0.0, 100).motors, Motors::OFF);
+        // A kick: a pulse that ends by itself after PULSE_FRAMES, whatever
+        // the game sends (or does not) in between.
+        let s = d.frame(&[0x63], None, 0.0, 100);
+        assert!(s.now > 0.0 && s.motors.strong > 0);
+        for k in 1..PULSE_FRAMES {
+            assert!(d.frame(if k == 2 { &[0x30, 0x12] } else { &[] }, None, 0.0, 100).motors.strong > 0, "{k}");
+        }
+        assert_eq!(d.frame(&[], None, 0.0, 100).motors, Motors::OFF);
+        // A kick over a weaker vibration, then the vibration again.
+        d.frame(&[0x33], None, 0.0, 100);
+        assert_eq!(d.frame(&[0x4f], None, 0.0, 100).now, 1.0);
+        // (A hard one fades out over its tail.)
+        for _ in 1..PULSE_FRAMES + TAIL_FRAMES {
+            d.frame(&[], None, 0.0, 100);
+        }
+        assert!((d.frame(&[], None, 0.0, 100).now - 3.0 / 15.0).abs() < 1e-6);
+        // A new game state stops the vibration and a kick at once.
+        d.frame(&[0x67], None, 0.0, 100);
+        let s = d.frame(&[0xc9], None, 0.0, 100);
+        assert_eq!((s.motors, s.decoded[0]), (Motors::OFF, Decoded::Stop));
+        assert!(log_line(1, &s, "none").contains("decoded=[x]"));
+        assert_eq!(d.frame(&[], None, 0.0, 100).motors, Motors::OFF);
+    }
+
+    /// A kick plays on both motors alike, whichever side it pushes
+    /// (`motors`: a pad's motors differ in feel, not in side).
+    #[test]
+    fn nibble_kicks_play_both_motors() {
+        let mut d = Driver::new(FfProtocol::Nibble { side_full: 7, sided: true, from: 1 });
+        for c in [0x57, 0x67, 0x47] {
+            let m = d.frame(&[c], None, 0.0, 100).motors;
+            assert!(m.strong > 0 && m.strong == m.weak, "{c:#x}: {m:?}");
+        }
+    }
+
     #[test]
     fn pause_stops_everything() {
         let mut d = Driver::new(FfProtocol::Rally);
@@ -1266,5 +1411,6 @@ mod tests {
         let s = d.frame(&[0xdf], None, 0.0, 100);
         let l = log_line(12, &s, "none");
         assert_eq!(l, "12 raw=df decoded=[kick:-1.00] now=1.00 motors=65535/65535 sink=none");
+        assert_eq!(raw_line(7, &[0x1f, 0x93]), "7 raw=1f,93 not decoded");
     }
 }

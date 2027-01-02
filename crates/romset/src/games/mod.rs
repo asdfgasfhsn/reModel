@@ -19,6 +19,10 @@ mod lastbrnx;
 mod link;
 mod link_variants;
 mod manxtt;
+pub mod model3;
+pub mod model3_controls;
+mod model3_files;
+pub mod model3_link;
 mod motoraid;
 pub mod opsettings;
 mod overrev;
@@ -127,6 +131,121 @@ pub fn pokes(game: &Game) -> &'static str {
     }
 }
 
+/// A Model 3 set's pokes (`games/pokes/model3/SET.txt`, a folder of their
+/// own so a Model 3 set's table never meets a Model 2 game's): the same
+/// lines as [`pokes`], over the board's RAM, found by running the game
+/// (`remodel m3-ram`, docs/cheats-model3.md). The addresses are the
+/// program's: a version of a title gets its table only where its program
+/// is the same (listed here by hand once that is checked), never by being
+/// its parent's clone. Empty where there are none.
+pub fn m3_pokes(set: &str) -> &'static str {
+    match set {
+        "harley" => include_str!("pokes/model3/harley.txt"),
+        "harleyb" => include_str!("pokes/model3/harleyb.txt"),
+        "lemans24" => include_str!("pokes/model3/lemans24.txt"),
+        "srally2" => include_str!("pokes/model3/srally2.txt"),
+        "scud" | "scuda" => include_str!("pokes/model3/scud.txt"),
+        "scudj" => include_str!("pokes/model3/scudj.txt"),
+        "scudplus" | "scudplusa" => include_str!("pokes/model3/scudplus.txt"),
+        // ecau and ecaj: their own first and last program chips, the same RAM (checked).
+        "eca" | "ecau" | "ecaj" => include_str!("pokes/model3/eca.txt"),
+        "ecap" => include_str!("pokes/model3/ecap.txt"),
+        "daytona2" | "dayto2pe" => include_str!("pokes/model3/daytona2.txt"),
+        // vf3 and vf3c: the rev C program, checked to keep the addresses; vf3d: rev D, the same.
+        "vf3a" | "vf3" | "vf3c" | "vf3d" => include_str!("pokes/model3/vf3a.txt"),
+        "vs2" => include_str!("pokes/model3/vs2.txt"),
+        "vs299a" => include_str!("pokes/model3/vs299a.txt"),
+        // fvipers2o: the older program, checked to keep the addresses.
+        "fvipers2" | "fvipers2o" => include_str!("pokes/model3/fvipers2.txt"),
+        "bass" => include_str!("pokes/model3/bass.txt"),
+        "getbass" => include_str!("pokes/model3/getbass.txt"),
+        "bassdx" => include_str!("pokes/model3/bassdx.txt"),
+        "lostwsga" => include_str!("pokes/model3/lostwsga.txt"),
+        "lostwsgo" => include_str!("pokes/model3/lostwsgo.txt"),
+        "swtrilgy" | "swtrilgya" => include_str!("pokes/model3/swtrilgy.txt"),
+        "swtrilgyp" => include_str!("pokes/model3/swtrilgyp.txt"),
+        // oceanhuna: its own program, checked to keep the addresses.
+        "oceanhun" | "oceanhuna" => include_str!("pokes/model3/oceanhun.txt"),
+        "skichamp" => include_str!("pokes/model3/skichamp.txt"),
+        _ => "",
+    }
+}
+
+/// A word of a Model 3 game's program that leaves out what is beside the
+/// 4:3 screen: where it is in the RAM, as the game has it, and as it is
+/// while the picture is wider (`model3::Machine::widen`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WideWord {
+    pub addr: u32,
+    pub game: u32,
+    pub wide: u32,
+}
+
+/// Set `set`'s [`WideWord`]s: none for most, whose games send the board
+/// what is beside the screen too. By the program, as [`m3_pokes`].
+pub fn m3_wide(set: &str) -> &'static [WideWord] {
+    const NOP: u32 = 0x6000_0000;
+    match set {
+        // Its stands, in 20 parts round the pitch: the test of a part's
+        // spheres against the view goes on to "not seen" at the left and at
+        // the right edge (docs/games/vs2.md, "Wide views: the stands").
+        "vs2" => &[
+            WideWord { addr: 0x52140, game: 0x4085_0068, wide: NOP },
+            WideWord { addr: 0x52154, game: 0x4084_0054, wide: NOP },
+        ],
+        // The same test in the first board's programs.
+        "vs215" => &[
+            WideWord { addr: 0x51574, game: 0x4085_0068, wide: NOP },
+            WideWord { addr: 0x51588, game: 0x4084_0054, wide: NOP },
+        ],
+        "vs215o" => &[
+            WideWord { addr: 0x511d8, game: 0x4085_0068, wide: NOP },
+            WideWord { addr: 0x511ec, game: 0x4084_0054, wide: NOP },
+        ],
+        _ => &[],
+    }
+}
+
+/// How a Model 3 set's bytes to its drive board (`model3::bus::FF_PORTS`,
+/// read with `remodel m3-boot --ff-log FILE`) decode to force feedback
+/// (`FfProtocol`, docs/force-feedback.md), or `None`: not decoded, no
+/// rumble, and no Rumble tab in the set's menu. A set gets a protocol here
+/// once its bytes have been read from runs of the game, as the Model 2
+/// games' were: each version listed was logged through a race and sends
+/// the same classes of byte as the one the protocol was read from
+/// (docs/force-feedback.md, "Stage 2"). `srally2x` sends `srally2`'s bytes,
+/// which a pad cannot use, and its hits have not been looked for: none.
+pub fn m3_force_feedback(set: &str) -> Option<crate::FfProtocol> {
+    use crate::FfProtocol::{self, Nibble};
+    match set {
+        "srally2" | "eca" | "ecau" | "ecaj" | "ecap" => Some(FfProtocol::Rally2),
+        "scud" | "scuda" | "scudj" | "scudplus" | "scudplusa" => Some(Nibble { side_full: 7, sided: true, from: 1 }),
+        "lemans24" => Some(Nibble { side_full: 7, sided: false, from: 4 }),
+        "daytona2" | "dayto2pe" => Some(Nibble { side_full: 14, sided: true, from: 1 }),
+        "dirtdvls" => Some(FfProtocol::Kicks),
+        // Nothing sent, or nothing that says a hit: from the game's RAM.
+        "harley" | "harleya" | "harleyb" | "magtruck" => Some(FfProtocol::Ram),
+        "bass" => Some(FfProtocol::RodClutch),
+        "getbass" | "bassdx" => Some(FfProtocol::RodBoard),
+        "swtrilgy" | "swtrilgya" => Some(FfProtocol::Lever),
+        // Player 1's mount's reaction, the lamps byte's bit 6 (both
+        // programs: docs/games/oceanhun.md, "Rumble").
+        "oceanhun" | "oceanhuna" => Some(FfProtocol::LampPulse { bit: 0x40 }),
+        _ => None,
+    }
+}
+
+/// The words of its RAM the rumble of Model 3 set `id` is read from
+/// (`bumps`, `ground`), in order of address: the player's board model hands
+/// them on with each frame, and `remodel m3-ram SET trace` writes them.
+pub fn m3_feedback_words(id: &str) -> Vec<crate::ground::Word> {
+    let ground = ground::ground(id).into_iter().flat_map(|g| g.words());
+    let mut all: Vec<_> = bumps::bumps(id).words().chain(ground).collect();
+    all.sort_unstable();
+    all.dedup();
+    all
+}
+
 /// The set's named game values (`remodel ram values`,
 /// docs/uplift-studio.md, "Named values"): lines of
 /// `NAME|ADDR:WIDTH[:signed|:float]|what it is, how it was found`, work-RAM
@@ -146,6 +265,9 @@ pub fn values(game: &Game) -> &'static str {
 /// version shares its parent's table only where running both showed that the
 /// addresses hold the same values (docs/bezels-reference.md, "Versions of a game").
 pub fn signals_text(game: &crate::scopes::GameKey) -> &'static str {
+    if game.board_family == crate::BoardFamily::Model3.slug() {
+        return m3_signals_text(game.id);
+    }
     match game.id {
         "daytona" | "daytonas" | "daytonase" | "daytonat" | "daytonata" => include_str!("signals/daytona.txt"),
         "dayton93" => include_str!("signals/dayton93.txt"),
@@ -183,6 +305,72 @@ pub fn signals_text(game: &crate::scopes::GameKey) -> &'static str {
         "vstrikro" => include_str!("signals/vstrikro.txt"),
         "dynamcop" | "dyndeka2" => include_str!("signals/dynamcop.txt"),
         "topskatr" | "topskatrj" | "topskatru" => include_str!("signals/topskatr.txt"),
+        _ => "",
+    }
+}
+
+/// A Model 3 set's surround signals (`games/signals/model3/SET.txt`, in the
+/// format of [`signals::parse`], over the board's RAM as its PowerPC sees it,
+/// big-endian, the lamps on the lamps port: [`signals_text`] gives them for a
+/// Model 3 set's key). Like a poke table, only for the program it was found
+/// in: a version shares its title's where the table says it was checked
+/// there (`scuda`, `dayto2pe`, `harleya`; `vf3`, `vf3c` and `vf3d`, whose cheats
+/// share `vf3a`'s addresses), a version whose words moved has its own
+/// (`scudj`, `harleyb`, `scudplus` with `scudplusa`, `srally2x`, `lostwsgo`,
+/// `spikeofe`), and the others (`srally2p`, which stops before its test
+/// menu, ...) have none until they are checked. A table of lamps only (no
+/// RAM words) is shared by every version whose OUTPUT TEST lights the same
+/// bits (`dirtdvls`'s, `eca`'s). Empty where there are none.
+pub fn m3_signals_text(set: &str) -> &'static str {
+    match set {
+        "scud" | "scuda" => include_str!("signals/model3/scud.txt"),
+        "scudj" => include_str!("signals/model3/scudj.txt"),
+        "scudplus" | "scudplusa" => include_str!("signals/model3/scudplus.txt"),
+        "daytona2" | "dayto2pe" => include_str!("signals/model3/daytona2.txt"),
+        "srally2" => include_str!("signals/model3/srally2.txt"),
+        "srally2x" => include_str!("signals/model3/srally2x.txt"),
+        "vf3a" | "vf3" | "vf3c" | "vf3d" => include_str!("signals/model3/vf3a.txt"),
+        "lemans24" => include_str!("signals/model3/lemans24.txt"),
+        "harley" | "harleya" => include_str!("signals/model3/harley.txt"),
+        "harleyb" => include_str!("signals/model3/harleyb.txt"),
+        "lostwsga" => include_str!("signals/model3/lostwsga.txt"),
+        "lostwsgo" => include_str!("signals/model3/lostwsgo.txt"),
+        "spikeout" => include_str!("signals/model3/spikeout.txt"),
+        "spikeofe" => include_str!("signals/model3/spikeofe.txt"),
+        "fvipers2" | "fvipers2o" => include_str!("signals/model3/fvipers2.txt"),
+        // Lamps (and gun outputs) only so far; the versions' OUTPUT TESTs light the same bits.
+        "dirtdvls" | "dirtdvlsa" | "dirtdvlsg" | "dirtdvlsj" => include_str!("signals/model3/dirtdvls.txt"),
+        "eca" | "ecau" | "ecaj" => include_str!("signals/model3/eca.txt"),
+        "ecap" => include_str!("signals/model3/ecap.txt"),
+        "oceanhun" | "oceanhuna" => include_str!("signals/model3/oceanhun.txt"),
+        "skichamp" => include_str!("signals/model3/skichamp.txt"),
+        "lamachin" => include_str!("signals/model3/lamachin.txt"),
+        "magtruck" => include_str!("signals/model3/magtruck.txt"),
+        "bass" => include_str!("signals/model3/bass.txt"),
+        "getbass" => include_str!("signals/model3/getbass.txt"),
+        "bassdx" => include_str!("signals/model3/bassdx.txt"),
+        "swtrilgy" | "swtrilgya" => include_str!("signals/model3/swtrilgy.txt"),
+        "swtrilgyp" => include_str!("signals/model3/swtrilgyp.txt"),
+        "vs2" => include_str!("signals/model3/vs2.txt"),
+        "vs299a" => include_str!("signals/model3/vs299a.txt"),
+        _ => "",
+    }
+}
+
+/// A Model 3 set's named game values (`games/values/model3/SET.txt`, the
+/// lines of [`values`] over the board's RAM, read big-endian as its
+/// PowerPC reads them; `remodel m3-ram SET values`). Empty where there
+/// are none; like a poke table, only for the program it was found in.
+pub fn m3_values(set: &str) -> &'static str {
+    match set {
+        "harley" => include_str!("values/model3/harley.txt"),
+        "harleyb" => include_str!("values/model3/harleyb.txt"),
+        "lemans24" => include_str!("values/model3/lemans24.txt"),
+        "srally2" => include_str!("values/model3/srally2.txt"),
+        "eca" | "ecau" | "ecaj" => include_str!("values/model3/eca.txt"),
+        "vf3a" | "vf3" | "vf3c" | "vf3d" => include_str!("values/model3/vf3a.txt"),
+        "vs2" => include_str!("values/model3/vs2.txt"),
+        "fvipers2" | "fvipers2o" => include_str!("values/model3/fvipers2.txt"),
         _ => "",
     }
 }
@@ -237,6 +425,72 @@ pub fn find(id: &str) -> Result<&'static Game, Error> {
     title(id)
         .or_else(|| crate::variants::get(id).and_then(crate::variants::resolve))
         .ok_or_else(|| Error::UnknownGame(id.to_string()))
+}
+
+#[cfg(test)]
+mod ff_tests {
+    use super::*;
+
+    /// The Model 3 sets decoded are the racers whose drive boards were
+    /// read, each version checked, and the fishing rod's three sets; the
+    /// rest have none.
+    #[test]
+    fn model_3_force_feedback_is_for_the_racers_read() {
+        use crate::FfProtocol::{self, Nibble};
+        let mut got: Vec<_> = model3::SETS.iter().filter(|e| m3_force_feedback(e.id).is_some()).map(|e| e.id).collect();
+        let mut want = [
+            "srally2",
+            "eca",
+            "ecau",
+            "ecaj",
+            "ecap",
+            "scud",
+            "scuda",
+            "scudj",
+            "scudplus",
+            "scudplusa",
+            "daytona2",
+            "dayto2pe",
+            "lemans24",
+            "dirtdvls",
+            "harley",
+            "harleya",
+            "harleyb",
+            "magtruck",
+            "bass",
+            "getbass",
+            "bassdx",
+            "swtrilgy",
+            "swtrilgya",
+            // Not a racer: its mounts' reaction, on the lamps port.
+            "oceanhun",
+            "oceanhuna",
+        ];
+        want.sort_unstable();
+        got.sort_unstable();
+        assert_eq!(got, want);
+        for set in ["srally2", "eca", "ecau", "ecaj", "ecap"] {
+            assert_eq!(m3_force_feedback(set), Some(FfProtocol::Rally2), "{set}");
+        }
+        assert_eq!(m3_force_feedback("daytona2"), Some(Nibble { side_full: 14, sided: true, from: 1 }));
+        assert_eq!(m3_force_feedback("scudplus"), Some(Nibble { side_full: 7, sided: true, from: 1 }));
+        assert_eq!(m3_force_feedback("lemans24"), Some(Nibble { side_full: 7, sided: false, from: 4 }));
+        assert_eq!(m3_force_feedback("dirtdvls"), Some(FfProtocol::Kicks));
+        for set in ["harley", "harleya", "harleyb", "magtruck"] {
+            assert!(m3_force_feedback(set) == Some(FfProtocol::Ram) && !bumps::bumps(set).list.is_empty(), "{set}");
+        }
+        assert_eq!(m3_force_feedback("bass"), Some(FfProtocol::RodClutch));
+        assert_eq!(m3_force_feedback("getbass"), Some(FfProtocol::RodBoard));
+        assert_eq!(m3_force_feedback("bassdx"), Some(FfProtocol::RodBoard));
+        assert_eq!(m3_force_feedback("oceanhun"), Some(FfProtocol::LampPulse { bit: 0x40 }));
+        for set in ["swtrilgy", "swtrilgya"] {
+            assert_eq!(m3_force_feedback(set), Some(FfProtocol::Lever), "{set}");
+        }
+        // (The prototype sends its lever's board nothing but 0x00.)
+        for set in ["vf3a", "vs2", "dirtdvlsa", "srally2x", "srally2p", "srally2pa", "swtrilgyp", "nonesuch"] {
+            assert_eq!(m3_force_feedback(set), None, "{set}");
+        }
+    }
 }
 
 /// The CRC-32 of the chip with SHA-1 `sha1`, if the table ([`chip_crcs`]) has it.

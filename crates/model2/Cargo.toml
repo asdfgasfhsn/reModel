@@ -10,8 +10,11 @@ name = "model2"
 
 [dependencies]
 remodel-state.workspace = true
+remodel-motion.workspace = true
+remodel-eeprom.workspace = true
 i960.workspace = true
 remodel-romset.workspace = true
+remodel-hud.workspace = true
 mb86235.workspace = true
 mb86234.workspace = true
 adsp2106x.workspace = true

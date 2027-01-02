@@ -1,0 +1,12 @@
+# Sega Bass Fishing Deluxe (Model 3, `bassdx`) bezel signals (docs/games/bass.md, "Bezel signals"), in
+# the format of crates/romset/src/games/signals.rs: when the game is being played, so far.
+# Wired: `games::m3_signals_text`, read through the Model 3 board's signal port (`model3::signals`).
+# BYTE ORDER: big-endian, as the PowerPC reads its RAM (`SignalPort::big_endian`).
+# Found 2026-12-30 with `make m3-ram-show`: `bass`'s two clock words at another place in this program,
+# the minutes at 0x1316FC and the seconds at 0x131700 (the cheat's hold-clock word). Both read 0 all
+# through 18,000 frames of attract with no keys; non-zero in the play-through (two more coins: a new
+# cabinet takes 2 credits) by frame 4060 until the time is up (0 by frame 11,900).
+gate|0x1316fc:l|gt 0|The clock's minutes: the game is being played while it or the seconds is above 0
+gate|0x131700:l|gt 0|The clock's seconds
+# No level (the clock is two words), no lamps: the OUTPUT TEST is `getbass`'s (PULL MECHA, SWING MECHA,
+# VIBE MECHA, REEL BRAKE), no lamp; the lamps port read 0 all through the play-through.

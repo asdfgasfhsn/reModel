@@ -1,0 +1,12 @@
+[package]
+name = "remodel-eeprom"
+description = "93C46 serial EEPROM (64 x 16 bits), as the Model 2 and Model 3 boards keep their settings in"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[lib]
+name = "eeprom"
+
+[dependencies]
+remodel-state.workspace = true

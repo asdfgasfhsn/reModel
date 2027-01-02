@@ -569,6 +569,330 @@
     "colour": "#f3e1b5",
     "paper": "#061837"
    }
+  },
+  "scud": {
+   "title": "Scud Race",
+   "kind": "racing",
+   "lines": [
+    "Scud Race"
+   ],
+   "accent": "#ff8a1c",
+   "ink": {
+    "where": "top",
+    "lines": [
+     "Scud Race"
+    ],
+    "colour": "#f3e1b5",
+    "paper": "#260e09"
+   }
+  },
+  "srally2": {
+   "title": "Sega Rally 2",
+   "kind": "racing",
+   "lines": [
+    "Sega Rally 2"
+   ],
+   "accent": "#f2c230",
+   "ink": {
+    "where": "top",
+    "lines": [
+     "Sega Rally 2"
+    ],
+    "colour": "#f3e1b5",
+    "paper": "#232a0c"
+   }
+  },
+  "daytona2": {
+   "title": "Daytona USA 2",
+   "kind": "racing",
+   "lines": [
+    "Daytona USA 2"
+   ],
+   "accent": "#ff3a2a",
+   "ink": {
+    "where": "bottom",
+    "lines": [
+     "Daytona USA 2"
+    ],
+    "colour": "#f3e1b5",
+    "paper": "#0a2147"
+   }
+  },
+  "lemans24": {
+   "title": "Le Mans 24",
+   "kind": "racing",
+   "lines": [
+    "Le Mans 24"
+   ],
+   "accent": "#3aa0ff",
+   "ink": {
+    "where": "bottom",
+    "lines": [
+     "Le Mans 24"
+    ],
+    "colour": "#f3e1b5",
+    "paper": "#060d1f"
+   }
+  },
+  "harley": {
+   "title": "Harley-Davidson & L.A. Riders",
+   "kind": "racing",
+   "lines": [
+    "Harley-Davidson",
+    "& L.A. Riders"
+   ],
+   "accent": "#ff7a1c",
+   "ink": {
+    "where": "top",
+    "lines": [
+     "Harley-Davidson",
+     "& L.A. Riders"
+    ],
+    "colour": "#f3e1b5",
+    "paper": "#2c110a"
+   }
+  },
+  "eca": {
+   "title": "Emergency Call Ambulance",
+   "kind": "racing",
+   "lines": [
+    "Emergency Call",
+    "Ambulance"
+   ],
+   "accent": "#ff3b3b",
+   "ink": {
+    "where": "top",
+    "lines": [
+     "Emergency Call",
+     "Ambulance"
+    ],
+    "colour": "#f3e1b5",
+    "paper": "#061626"
+   }
+  },
+  "vf3a": {
+   "title": "Virtua Fighter 3",
+   "kind": "fighting",
+   "lines": [
+    "Virtua",
+    "Fighter 3"
+   ],
+   "accent": "#2ad4d0",
+   "ink": {
+    "where": "top",
+    "lines": [
+     "Virtua",
+     "Fighter 3"
+    ],
+    "colour": "#f3e1b5",
+    "paper": "#130e4e"
+   }
+  },
+  "fvipers2": {
+   "title": "Fighting Vipers 2",
+   "kind": "fighting",
+   "lines": [
+    "Fighting",
+    "Vipers 2"
+   ],
+   "accent": "#ff4a2a",
+   "ink": {
+    "where": "bottom",
+    "lines": [
+     "Fighting",
+     "Vipers 2"
+    ],
+    "colour": "#f3e1b5",
+    "paper": "#31160e"
+   }
+  },
+  "vs2": {
+   "title": "Virtua Striker 2",
+   "kind": "sports",
+   "lines": [
+    "Virtua Striker 2"
+   ],
+   "accent": "#ffd23a",
+   "ink": {
+    "where": "top",
+    "lines": [
+     "Virtua Striker 2"
+    ],
+    "colour": "#f3e1b5",
+    "paper": "#052612"
+   }
+  },
+  "bass": {
+   "title": "Sega Bass Fishing",
+   "kind": "sports",
+   "lines": [
+    "Sega Bass",
+    "Fishing"
+   ],
+   "accent": "#7fe05a",
+   "ink": {
+    "where": "top",
+    "lines": [
+     "Sega Bass",
+     "Fishing"
+    ],
+    "colour": "#f3e1b5",
+    "paper": "#022c28"
+   }
+  },
+  "skichamp": {
+   "title": "Ski Champ",
+   "kind": "sports",
+   "lines": [
+    "Ski Champ"
+   ],
+   "accent": "#ff5ab4",
+   "ink": {
+    "where": "bottom",
+    "lines": [
+     "Ski Champ"
+    ],
+    "colour": "#f3e1b5",
+    "paper": "#091626"
+   }
+  },
+  "lostwsga": {
+   "title": "The Lost World",
+   "kind": "shooting",
+   "lines": [
+    "The Lost World"
+   ],
+   "accent": "#9fd24a",
+   "ink": {
+    "where": "bottom",
+    "lines": [
+     "The Lost World"
+    ],
+    "colour": "#f3e1b5",
+    "paper": "#24280e"
+   }
+  },
+  "oceanhun": {
+   "title": "The Ocean Hunter",
+   "kind": "shooting",
+   "lines": [
+    "The Ocean",
+    "Hunter"
+   ],
+   "accent": "#2ae0c0",
+   "ink": {
+    "where": "bottom",
+    "lines": [
+     "The Ocean",
+     "Hunter"
+    ],
+    "colour": "#f3e1b5",
+    "paper": "#002b36"
+   }
+  },
+  "swtrilgy": {
+   "title": "Star Wars Trilogy",
+   "kind": "shooting",
+   "lines": [
+    "Star Wars",
+    "Trilogy"
+   ],
+   "accent": "#4aa8ff",
+   "ink": {
+    "where": "top",
+    "lines": [
+     "Star Wars",
+     "Trilogy"
+    ],
+    "colour": "#f3e1b5",
+    "paper": "#09121d"
+   }
+  },
+  "dirtdvls": {
+   "title": "Dirt Devils",
+   "kind": "racing",
+   "lines": [
+    "Dirt Devils"
+   ],
+   "accent": "#ff9440",
+   "ink": {
+    "where": "top",
+    "lines": [
+     "Dirt Devils"
+    ],
+    "colour": "#f3e1b5",
+    "paper": "#330326"
+   }
+  },
+  "lamachin": {
+   "title": "L.A. Machineguns",
+   "kind": "shooting",
+   "lines": [
+    "L.A.",
+    "Machineguns"
+   ],
+   "accent": "#ffd34a",
+   "ink": {
+    "where": "bottom",
+    "lines": [
+     "L.A.",
+     "Machineguns"
+    ],
+    "colour": "#f3e1b5",
+    "paper": "#071231"
+   }
+  },
+  "spikeout": {
+   "title": "SpikeOut",
+   "kind": "fighting",
+   "lines": [
+    "SpikeOut"
+   ],
+   "accent": "#58d66e",
+   "ink": {
+    "where": "bottom",
+    "lines": [
+     "SpikeOut"
+    ],
+    "colour": "#f3e1b5",
+    "paper": "#1a1a1c"
+   }
+  },
+  "von2": {
+   "title": "Cyber Troopers Virtual-On Oratorio Tangram",
+   "kind": "fighting",
+   "lines": [
+    "Virtual-On",
+    "Oratorio Tangram"
+   ],
+   "accent": "#ffe04a",
+   "ink": {
+    "where": "bottom",
+    "lines": [
+     "Virtual-On",
+     "Oratorio Tangram"
+    ],
+    "colour": "#f3e1b5",
+    "paper": "#170b2f"
+   }
+  },
+  "magtruck": {
+   "title": "Magical Truck Adventure",
+   "kind": "racing",
+   "lines": [
+    "Magical Truck",
+    "Adventure"
+   ],
+   "accent": "#ff9ad2",
+   "ink": {
+    "where": "top",
+    "lines": [
+     "Magical Truck",
+     "Adventure"
+    ],
+    "colour": "#f3e1b5",
+    "paper": "#0a2616"
+   }
   }
  }
 }

@@ -27,8 +27,10 @@ the wire test the game runs at boot.
   this layout (it doesn't tell layouts apart much: gunblade passes it with
   empty sockets). The chips' roles came from the numbering of the other 2B
   sets and their contents; the emulator's .dat was used only as a list of
-  file names. *Unconfirmed:* the samples' order against the sound
-  program's table (by analogy with `gunblade`).
+  file names. *Confirmed (by running it, 2027-01-02):*
+  the samples are packed too, with no gap for an empty socket 33: a
+  play-through's sound commands and a run of 384 made-up ones read both
+  megabytes of `.34` at `0xA00000` and nothing past `0xBFFFFF`.
 - *Confirmed (by running it):* it has **no copro data ROMs** and no
   protection device. Both SHARC programs are its own uploads: the copro
   program (3,112 words) and a geometrizer program (3,040 words, code hash
@@ -160,7 +162,7 @@ Surveyed for the tile-sky seam (`docs/games/daytona.md`, "Wide views: the sky se
 ## Next
 
 1. Play it by hand, and player 2.
-2. The sound by ear, and the sample order against the sound program.
+2. The sound by ear.
 3. Later stages: the coin-start script stands still and takes damage.
 4. What the real drive board answers, and what the command bytes mean
    (the motion).

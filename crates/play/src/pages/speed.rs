@@ -37,27 +37,7 @@ pub(super) fn build(cx: &Cx, out: &mut Out) {
         rows.push(row);
     }
     out.group("Input lag", rows);
-    let help = "The board's 57.5 frames a second. Off runs one a refresh: about 4% fast.";
-    let mut rows =
-        vec![out.switch(cx, ("exact", "Exact arcade speed"), &["exact"], s.exact, help, |t, v| t.s.exact = v)];
-    let (id, help) = (("smooth", "In-between frames"), "Draws extra frames for screens faster than 60 Hz.");
-    if !fixed {
-        rows.push(if s.geo_chip {
-            out.unavailable(cx, id, &["smooth"], "Needs the Native geometrizer", help)
-        } else {
-            out.switch(cx, id, &["smooth"], s.smooth, help, |t, v| t.s.smooth = v)
-        });
-    }
-    if let Some(vrr) = cx.vrr {
-        let help = "For a G-Sync or FreeSync display, full screen: the display follows the game.";
-        let row = out.switch(cx, ("vrr", "Variable refresh"), &[], vrr, help, |t, v| {
-            if let Some(to) = t.prefs.vrr.as_deref_mut() {
-                *to = v;
-            }
-        });
-        rows.push(every_game(row));
-    }
-    out.group("Speed", rows);
+    pace(cx, out);
     if let Some(o) = cx.overlay {
         let modes = Mode::ALL.iter().map(|m| (*m, m.label().to_string())).collect();
         let help = "Frame rate and speed over the game. F7 cycles it while playing.";
@@ -76,4 +56,40 @@ pub(super) fn build(cx: &Cx, out: &mut Out) {
         });
         out.group("Overlay", vec![every_game(mode), every_game(corner)]);
     }
+}
+
+/// The game's pace: in Display, and a chapter of a game's settings, where
+/// players look for it.
+pub(super) fn pace(cx: &Cx, out: &mut Out) {
+    let (s, view) = (cx.s, cx.view);
+    let fixed = view.running || view.link.is_some();
+    // (The board's own speed: `Offers::exact_help`.)
+    let help = view.offers.exact_help;
+    let mut rows =
+        vec![out.switch(cx, ("exact", "Exact arcade speed"), &["exact"], s.exact, help, |t, v| t.s.exact = v)];
+    let (id, help) = (("smooth", "In-between frames"), "Draws extra frames for screens faster than 60 Hz.");
+    if !fixed {
+        // (A Model 3 set's in-betweens are its lister's, whatever the geometrizer.)
+        rows.push(if s.geo_chip && !view.offers.model3 {
+            out.unavailable(cx, id, &["smooth"], "Needs the Native geometrizer", help)
+        } else {
+            out.switch(cx, id, &["smooth"], s.smooth, help, |t, v| t.s.smooth = v)
+        });
+    }
+    if let Some(vrr) = cx.vrr {
+        let help = "For a G-Sync or FreeSync display, full screen: the display follows the game.";
+        let row = out.switch(cx, ("vrr", "Variable refresh"), &[], vrr, help, |t, v| {
+            if let Some(to) = t.prefs.vrr.as_deref_mut() {
+                *to = v;
+            }
+        });
+        let mut row = every_game(row);
+        if let Entry::Row(row) = &mut row {
+            // (Among rows that are one game's it says that it is not.)
+            row.beside = cx.game().then(|| (false, "Every game".into()));
+        }
+        rows.push(row);
+    }
+    // (The chapter has the name already.)
+    out.group(if cx.game() { "" } else { "Speed" }, rows);
 }

@@ -58,6 +58,30 @@ fn find_eocd(data: &[u8]) -> Result<usize, String> {
         .ok_or_else(|| "not a zip archive".to_string())
 }
 
+/// The size, packed size and local header offset of a record, each taken
+/// from its Zip64 extra field (header 1) where the record has `0xFFFFFFFF`
+/// for it: an archive written by a Zip64 tool can say so of every member,
+/// however small, and give the values there, eight bytes each, in that
+/// order, only for the fields so marked.
+fn zip64(extras: &[u8], mut fields: [usize; 3]) -> [usize; 3] {
+    let mut at = 0;
+    while let (Some(id), Some(len)) = (u16_at(extras, at), u16_at(extras, at + 2)) {
+        let body = extras.get(at + 4..at + 4 + len as usize).unwrap_or(&[]);
+        if id == 1 {
+            let mut next = body.as_chunks::<8>().0.iter().map(|b| u64::from_le_bytes(*b) as usize);
+            for f in fields.iter_mut().filter(|f| **f == 0xFFFF_FFFF) {
+                match next.next() {
+                    Some(v) => *f = v,
+                    None => break,
+                }
+            }
+            break;
+        }
+        at += 4 + len as usize;
+    }
+    fields
+}
+
 /// The records of a central directory (`cd` starts at its first record).
 fn parse_entries(cd: &[u8], count: usize) -> Result<Vec<Entry>, String> {
     let mut o = 0;
@@ -76,6 +100,8 @@ fn parse_entries(cd: &[u8], count: usize) -> Result<Vec<Entry>, String> {
         let comment = u16_at(cd, o + 32).ok_or("truncated")? as usize;
         let local = field(42)? as usize;
         let name = String::from_utf8_lossy(cd.get(o + 46..o + 46 + name_len).ok_or("truncated")?).into_owned();
+        let extras = cd.get(o + 46 + name_len..o + 46 + name_len + extra).ok_or("truncated")?;
+        let [size, packed, local] = zip64(extras, [size, packed, local]);
         entries.push(Entry { name, method, packed, size, crc, local });
         o += 46 + name_len + extra + comment;
     }
@@ -142,6 +168,11 @@ impl Zip {
             Backing::Memory(d) => d.get(off..off.checked_add(len)?).map(<[u8]>::to_vec),
             Backing::File(p) => {
                 let mut f = File::open(p).ok()?;
+                // (The sizes are the archive's word: none past its end.)
+                let end = off.checked_add(len)? as u64;
+                if end > f.metadata().ok()?.len() {
+                    return None;
+                }
                 f.seek(SeekFrom::Start(off as u64)).ok()?;
                 let mut b = vec![0; len];
                 f.read_exact(&mut b).ok()?;
@@ -185,10 +216,11 @@ impl Zip {
             }
             let skip =
                 30 + u16_at(&head, 26).ok_or("truncated")? as usize + u16_at(&head, 28).ok_or("truncated")? as usize;
-            let raw = self.bytes(local + skip, packed).ok_or_else(|| format!("{stored}: truncated"))?;
+            let at = local.checked_add(skip).ok_or("truncated")?;
+            let raw = self.bytes(at, packed).ok_or_else(|| format!("{stored}: truncated"))?;
             let out = match method {
                 0 => raw,
-                8 => png::zlib::inflate(&raw).map_err(|e| format!("{stored}: {e}"))?,
+                8 => png::zlib::inflate_within(&raw, size.saturating_add(1)).map_err(|e| format!("{stored}: {e}"))?,
                 m => return Err(format!("{stored}: unsupported compression method {m}")),
             };
             if out.len() != size || png::crc32(&out) != crc {
@@ -267,6 +299,38 @@ pub(crate) mod tests {
             assert_eq!(z.read("epr-1.15").unwrap().unwrap(), body);
             assert!(z.read("missing").is_none());
         }
+    }
+
+    /// A record that leaves its sizes to the Zip64 extra field (as the
+    /// `srally2x` zip in `rom/model3/` does for every member) has them
+    /// from there; its offset, given, stays; other extra fields come first.
+    #[test]
+    fn zip64_sizes_come_from_their_extra_field() {
+        let mut extras = vec![0x0a, 0, 4, 0, 9, 9, 9, 9, 1, 0, 16, 0];
+        extras.extend(0x40_0000u64.to_le_bytes());
+        extras.extend(0x39_c067u64.to_le_bytes());
+        assert_eq!(zip64(&extras, [0xFFFF_FFFF, 0xFFFF_FFFF, 1234]), [0x40_0000, 0x39_c067, 1234]);
+        assert_eq!(zip64(&[], [1, 2, 3]), [1, 2, 3]);
+    }
+
+    /// Sizes and places past the archive's end are errors, not allocations.
+    #[test]
+    fn a_member_that_says_it_is_huge_is_an_error() {
+        let path = std::env::temp_dir().join(format!("remodel-zip-huge-{}", std::process::id()));
+        let data = archive_of(&[("a.bin", &[7; 300])], 8);
+        std::fs::write(&path, &data).unwrap();
+        for backing in [Backing::File(path.clone()), Backing::Memory(data.clone())] {
+            let mut z = Zip { backing, ..Zip::parse(data.clone()).unwrap() };
+            assert_eq!(z.read("a.bin").unwrap().unwrap(), [7; 300]);
+            let good = (z.entries[0].packed, z.entries[0].local, z.entries[0].size);
+            for (packed, local, size) in
+                [(usize::MAX, good.1, good.2), (good.0, usize::MAX - 31, good.2), (good.0, good.1, 10)]
+            {
+                (z.entries[0].packed, z.entries[0].local, z.entries[0].size) = (packed, local, size);
+                assert!(z.read("a.bin").unwrap().is_err());
+            }
+        }
+        std::fs::remove_file(&path).unwrap();
     }
 
     #[test]

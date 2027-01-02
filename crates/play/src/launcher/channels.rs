@@ -3,10 +3,12 @@
 //! no filter, view or return from a game can lose it. The kit draws both
 //! views (`kit::front`).
 
+// (A set of either board: `kit::spec::Entry` is a row of the kit.)
 use super::covers::Want;
 use super::*;
 use crate::kit::front::{self, Body, Cap, Channel, Event, Front, Hint as Entry, Item, LeftOff, Live};
 use crate::kit::marquee;
+use romset::catalogue::Entry as Set;
 use romset::VariantKind;
 
 /// A channel's picture, preview and cover alike: the original 4:3, the bezel
@@ -72,7 +74,7 @@ impl Launcher {
     }
 
     /// The card `by` places from the selected one, round the list.
-    fn neighbour(&self, by: i32) -> Option<&'static romset::Game> {
+    fn neighbour(&self, by: i32) -> Option<Set> {
         let n = self.every.len() as i32;
         let cur = self.cur?;
         let at = self.every.iter().position(|g| g.id == cur.id)? as i32;
@@ -83,7 +85,7 @@ impl Launcher {
     /// full, and a small copy of every card, the nearest first.
     pub(super) fn channel_art(&mut self, ctx: &egui::Context) {
         let Some(card) = self.cur else { return };
-        let shown = |card: &'static romset::Game| library::chosen_version(card, &self.versions_of(card), &self.chosen);
+        let shown = |card: Set| library::chosen_version(card, &self.versions_of(card), &self.chosen);
         let mut full = vec![shown(card)];
         for other in [1, -1].into_iter().filter_map(|by| self.neighbour(by)) {
             let other = shown(other);
@@ -92,9 +94,9 @@ impl Launcher {
             }
         }
         let at = self.cards.iter().position(|c| c.id == card.id).unwrap_or(0);
-        let mut cards: Vec<(usize, &'static romset::Game)> = self.cards.iter().copied().enumerate().collect();
+        let mut cards: Vec<(usize, Set)> = self.cards.iter().copied().enumerate().collect();
         cards.sort_by_key(|(i, _)| i.abs_diff(at));
-        let cards: Vec<&'static romset::Game> = cards.into_iter().map(|c| c.1).collect();
+        let cards: Vec<Set> = cards.into_iter().map(|c| c.1).collect();
         let picture = self.pictures.get(shown(card).id).map(|p| p.as_path());
         let want = Want { full: &full, cards: &cards, picture };
         self.covers.frame(ctx, want, &mut self.posters, &mut self.blurs);
@@ -126,6 +128,12 @@ impl Launcher {
             if self.newcomer().is_some() && ctx.input_mut(z) {
                 clicks.push(Click::Players);
             }
+            // (F is the Library's filter; the pad's View too, where there is one.)
+            let filter = self.view_filters() && (join || key(egui::Key::F));
+            if filter {
+                self.turn_filter_panel();
+            }
+            let join = join && !filter;
             if self.together {
                 // (There the lit host is the one meant.)
                 if (join || join_key) && self.together_lit().is_some() {
@@ -139,6 +147,9 @@ impl Launcher {
         }
         for nav in navs {
             self.front_nav(nav, clicks);
+        }
+        if !self.view_filters() {
+            self.filter_panel = None;
         }
         // (Again, for what the presses moved to: its cover, this frame.)
         self.channel_art(ctx);
@@ -169,6 +180,12 @@ impl Launcher {
                         self.set_filter(f);
                     }
                 }
+                Event::FilterPanel => self.turn_filter_panel(),
+                Event::Board(i) => {
+                    self.filter_panel = Some(i);
+                    self.toggle_board(i);
+                }
+                Event::NoBoards => self.no_boards(),
                 Event::Tile(i) | Event::Play(i) => {
                     if let Some(&game) = self.grid.get(i) {
                         self.select(game);
@@ -198,11 +215,25 @@ impl Launcher {
                 Nav::Accept => clicks.push(Click::TogetherChoose(self.together_cursor())),
                 _ => self.together_move(nav),
             },
+            // The Filter panel has the arrows, A, X and B while it is open.
+            Nav::Up | Nav::Down if self.filter_panel.is_some() => {
+                let last = self.boards.len().saturating_sub(1);
+                self.filter_panel =
+                    self.filter_panel.map(|i| if nav == Nav::Up { i.saturating_sub(1) } else { (i + 1).min(last) });
+            }
+            Nav::Accept if self.filter_panel.is_some() => {
+                self.filter_panel.into_iter().for_each(|i| self.toggle_board(i))
+            }
+            Nav::Saves if self.filter_panel.is_some() => self.no_boards(),
+            Nav::Back if self.filter_panel.is_some() => self.filter_panel = None,
+            Nav::Left | Nav::Right if self.filter_panel.is_some() => {}
+            // (A filter that leaves nothing leaves nothing to start.)
+            Nav::Accept | Nav::Saves if wall && self.grid.is_empty() => {}
             // A plays and X opens the game's page, in both views.
             Nav::Accept => clicks.extend(self.cur.map(Click::PlayCard)),
             Nav::Saves => clicks.extend(self.cur.map(Click::OpenCard)),
             // (The filter is the Wall's: Channels shows no sign of it.)
-            Nav::Back if wall && self.filter != Filter::All => self.set_filter(Filter::All),
+            Nav::Back if wall && self.filtering() => self.show_all(),
             Nav::Back => clicks.push(Click::Quit),
             Nav::PrevFilter if wall => self.cycle_filter(-1),
             Nav::NextFilter if wall => self.cycle_filter(1),
@@ -256,7 +287,7 @@ impl Launcher {
     /// What the preview window shows of the chosen game while its preview is
     /// on the way: the game, its poster and the poster with its title on (a
     /// player's own cover: the same twice). None where no window is up.
-    pub fn window_art(&self) -> Option<(&'static romset::Game, egui::TextureId, egui::TextureId)> {
+    pub fn window_art(&self) -> Option<(Set, egui::TextureId, egui::TextureId)> {
         let up = self.mode == ViewMode::Channels && !self.together || self.page.is_some();
         let card = self.cur.filter(|_| up)?;
         let item = self.item(card);
@@ -264,9 +295,9 @@ impl Launcher {
     }
 
     /// What stands `by` places from the chosen game.
-    fn item(&self, card: &'static romset::Game) -> Item {
+    fn item(&self, card: Set) -> Item {
         let game = library::chosen_version(card, &self.versions_of(card), &self.chosen);
-        let cover = self.poster_of(card, game);
+        let cover = self.poster_of(&card, &game);
         let stand_in = cover.is_none() && self.covers.bare(game.id);
         // (A version's own cover is shown as it is: the lettered poster of
         // its title must not stand in for it.)
@@ -285,7 +316,7 @@ impl Launcher {
     /// The poster of `card` at the version `game`, its title not on it (the
     /// stand-in in the screen); with `titled::bake` the one place posters are
     /// looked up (a version may have a cover where its title has none).
-    fn poster_of(&self, card: &romset::Game, game: &romset::Game) -> Option<&egui::TextureHandle> {
+    fn poster_of(&self, card: &Set, game: &Set) -> Option<&egui::TextureHandle> {
         self.posters.get(game.id).or_else(|| self.covers.tile(card.id).flatten())
     }
 
@@ -297,10 +328,10 @@ impl Launcher {
     }
 
     /// Right of the title: where the chosen version was left.
-    fn left_off(&self, card: &'static romset::Game, game: &'static romset::Game) -> LeftOff {
+    fn left_off(&self, card: Set, game: Set) -> LeftOff {
         let versions = self.versions_of(card);
         let picture = self.pictures.get(game.id).and_then(|p| self.covers.picture(p)).map(|t| t.id());
-        let version = if versions.len() > 1 { library::version_label(game) } else { String::new() };
+        let version = if versions.len() > 1 { library::version_label(&game) } else { String::new() };
         let from = |at: SystemTime, head: String| {
             let mut line = crate::saves::day_and_time(at);
             if !version.is_empty() {
@@ -336,7 +367,8 @@ impl Launcher {
             let uv = Rect::from_min_size(pos2(x, y), vec2(w, h));
             Live { set: p.set, texture: p.texture, uv, alpha: p.alpha, light: p.light }
         });
-        let live = shown_live.filter(|p| p.set == game.id);
+        let playing = shown_live.filter(|p| p.set == game.id);
+        let live = playing;
         let gone = shown_live.filter(|p| p.set != game.id);
         let window = view.window.filter(|w| w.set == game.id);
         let busy = view.progress.filter(|_| live.is_none() && view.no_preview.is_none());
@@ -350,12 +382,12 @@ impl Launcher {
                 Some(broken) => format!("Can't start: {broken}"),
                 None => format!("No preview: {why}"),
             },
-            None if view.resting && live.is_some() => "Preview resting. Any button wakes it.".into(),
+            None if view.resting && playing.is_some() => "Preview resting. Any button wakes it.".into(),
             None => String::new(),
         };
         let version = (versions.len() > 1).then(|| {
             let at = versions.iter().position(|g| g.id == game.id).unwrap_or(0);
-            let mut name = library::version_label(game);
+            let mut name = library::version_label(&game);
             match romset::variants::get(game.id).map(|v| v.kind) {
                 Some(VariantKind::Hack) => name += " · Hack",
                 Some(VariantKind::Prototype) => name += " · Prototype",
@@ -363,7 +395,7 @@ impl Launcher {
             }
             (format!("{} of {}", at + 1, versions.len()), name)
         });
-        let mut facts = super::wall::facts(game);
+        let mut facts = super::wall::facts(&game);
         if let Some(cabinet) = cabinet_words(game.cabinet) {
             facts = format!("{facts} · {cabinet}");
         }
@@ -422,6 +454,15 @@ impl Launcher {
             out.push(entry(either(Cap::B, "Esc"), marquee::SHOWCASE, Nav::Back));
             return out;
         }
+        if wall && self.filter_panel.is_some() {
+            out.push(moving(either(Cap::Key("D-pad"), "Arrows"), "Move"));
+            out.push(entry(either(Cap::A, "Enter"), "Tick", Nav::Accept));
+            if !self.boards_on.is_empty() {
+                out.push(entry(either(Cap::X, "S"), "Every board", Nav::Saves));
+            }
+            out.push(entry(either(Cap::B, "Esc"), "Close", Nav::Back));
+            return out;
+        }
         // (With one game there is nowhere to go.)
         if wall && self.grid.len() > 1 {
             out.push(moving(either(Cap::Key("D-pad"), "Arrows"), "Move"));
@@ -438,21 +479,24 @@ impl Launcher {
         let place = self.place();
         let blocked = place.is_some_and(|p| p.why_not.is_some() || view.no_preview.and_then(broken_file).is_some());
         let a = if blocked { "Game page" } else { "Play" };
-        out.push(entry(either(Cap::A, "Enter"), a, Nav::Accept));
-        if !blocked {
+        let none = wall && self.grid.is_empty();
+        if !none {
+            out.push(entry(either(Cap::A, "Enter"), a, Nav::Accept));
+        }
+        if !blocked && !none {
             out.push(entry(either(Cap::X, "S"), "Game page", Nav::Saves));
         }
         // (Not where it would only open the panel, as A does.)
         let no_use = |c: &Continue| blocked && self.version().is_some_and(|g| g.id == c.game.id);
         if let Some(c) = view.cont.filter(|c| !no_use(c)) {
             // (Another version of this title: by its own name.)
-            let here = self.cur.is_some_and(|card| library::is_version_of(c.game.id, card));
+            let here = self.cur.is_some_and(|card| library::is_version_of(c.game.id, &card));
             let other = here && self.version().is_some_and(|g| g.id != c.game.id);
-            let name = if other { library::version_label(c.game) } else { c.game.title.to_string() };
+            let name = if other { library::version_label(&c.game) } else { c.game.title.to_string() };
             out.push(entry(either(Cap::Y, "C"), &format!("Continue {name}"), Nav::Continue));
         }
         out.push(entry(either(Cap::Key("Start"), "Tab"), &settings, Nav::Settings));
-        let back = if wall && self.filter != Filter::All { "All games" } else { "Quit" };
+        let back = if wall && self.filtering() { "All games" } else { "Quit" };
         out.push(entry(either(Cap::B, "Esc"), back, Nav::Back));
         out
     }
@@ -494,7 +538,11 @@ impl Launcher {
         // (Together shows its hosts itself.)
         let lobby = self.net_page.is_some();
         let banner = self.lan_hosts.first().filter(|_| !self.together && !lobby).map(|f| {
-            let title = romset::games::find(&f.game).map_or_else(|_| f.game.clone(), |g| g.title.to_string());
+            let title = romset::catalogue::find(&f.game).map_or_else(|| f.game.clone(), |g| g.title.to_string());
+            // (On the Library the pad's View filters.)
+            if pad && self.view_filters() {
+                return format!("{} is hosting {title} · join under Together", f.name);
+            }
             format!(
                 "{} is hosting {title} · {} to join",
                 f.name,
@@ -616,7 +664,7 @@ mod tests {
         let view = tests_view(&r);
         assert!(r.l.front_data(&ctx, &view).banner.is_some());
         let game = r.l.version().unwrap();
-        r.l.show_net(crate::netpage::NetPage::host(game, cfg, host, 0));
+        r.l.show_net(crate::netpage::NetPage::host(crate::netpage::NetGame::of(&game), cfg, host, 0));
         r.l.say("Sam is hosting".to_string());
         let front = r.l.front_data(&ctx, &view);
         assert_eq!((front.banner, front.who), (None, String::new()));
@@ -645,7 +693,7 @@ mod tests {
             check_every: 10,
         };
         let host = linknet::Host::bind(cfg.clone(), "127.0.0.1:0".parse().unwrap()).unwrap();
-        r.l.show_net(crate::netpage::NetPage::host(game, cfg, host, 0));
+        r.l.show_net(crate::netpage::NetPage::host(crate::netpage::NetGame::of(&game), cfg, host, 0));
         settle(&mut r);
         r.actions.clear();
         r.press(1, Nav::Up).press(1, Nav::Accept);
@@ -709,7 +757,7 @@ mod tests {
     #[test]
     fn a_version_s_own_cover_stands_in_place_of_the_lettered_poster() {
         let mut r = rig(&["daytona", "daytonase"], &["daytona"]);
-        let version = romset::games::find("daytonase").unwrap();
+        let version = romset::catalogue::find("daytonase").unwrap();
         let view = tests_view(&r);
         r.l.apply(Click::SetVersion(version), &view, &mut r.actions);
         settle(&mut r);
@@ -779,7 +827,7 @@ mod tests {
         r.l.open_together();
         settle(&mut r);
         assert!(r.l.front.painted("Host"));
-        let game = romset::games::find("daytona").unwrap();
+        let game = romset::catalogue::find("daytona").unwrap();
         let cfg = linknet::Config {
             game: "daytona".into(),
             rom_hash: 0,
@@ -792,7 +840,7 @@ mod tests {
             timeout: std::time::Duration::from_secs(5),
             check_every: 0,
         };
-        r.l.show_net(crate::netpage::NetPage::pick(game, cfg, String::new(), Vec::new()));
+        r.l.show_net(crate::netpage::NetPage::pick(crate::netpage::NetGame::of(&game), cfg, String::new(), Vec::new()));
         settle(&mut r);
         assert!(!r.l.front.painted("Host"), "{:?}", r.texts());
     }
@@ -1273,6 +1321,42 @@ mod tests {
         settle(&mut r);
         assert_eq!((r.selected(), r.l.filter), ("vf2", Filter::All));
         assert!(focused(&r));
+    }
+
+    /// Boards are ticked in the Filter panel, with a kind or without: View
+    /// (F) opens it, and B shuts it, then clears the filter, then quits.
+    #[test]
+    fn the_filter_panel_ticks_boards() {
+        let mut r = wall(&["hotd", "srallyc", "vcop", "scud", "vf3a"], &[]);
+        r.press(1, Nav::View);
+        assert_eq!(r.l.filter_panel, Some(0));
+        r.press(1, Nav::Down).press(1, Nav::Down).press(1, Nav::Accept);
+        assert_eq!((r.l.filter_panel, r.l.counts()), (Some(1), (2, 5)));
+        assert!(r.actions.is_empty(), "A ticks, it does not play");
+        assert!(focused(&r));
+        // With a kind: one game; with one it has none of: none, and A starts nothing.
+        r.l.set_filter(Filter::Kind(romset::Kind::Racing));
+        assert_eq!((r.selected(), r.l.counts().0), ("scud", 1));
+        assert_eq!(r.l.filter_said(), "Racing, Model 3");
+        r.l.set_filter(Filter::Kind(romset::Kind::Shooting));
+        r.press(1, Nav::Back);
+        assert_eq!((r.l.filter_panel, r.l.counts().0), (None, 0));
+        r.press(1, Nav::Accept).press(1, Nav::Saves);
+        assert!(r.actions.is_empty() && r.l.page.is_none());
+        r.press(1, Nav::Back);
+        assert_eq!(r.l.counts(), (5, 5));
+        // The keys, and both ticked is every game.
+        r.key(egui::Key::F);
+        r.press(1, Nav::Accept).press(1, Nav::Down).press(1, Nav::Accept);
+        assert_eq!(r.l.counts(), (5, 5));
+        r.press(1, Nav::Saves);
+        assert!(r.l.boards_on.is_empty());
+        r.key(egui::Key::F);
+        assert_eq!(r.l.filter_panel, None);
+        // One board alone: nothing to filter by.
+        let mut r = wall(&SET, &[]);
+        r.key(egui::Key::F);
+        assert_eq!(r.l.filter_panel, None);
     }
 
     #[test]

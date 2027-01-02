@@ -106,7 +106,7 @@ renderers read:
 The format is in `crates/model2/src/capture.rs`. Captures are derived from
 the game, so they live under `out/`.
 
-## Results (`topskatr`, RTX 2080 SUPER, Vulkan)
+## Results (`topskatr`, an NVIDIA desktop GPU, Vulkan)
 
 21 frames from boot to mid-race, up to 2,400 polygons per frame.
 
@@ -140,7 +140,7 @@ How the GPU output compares with the software renderer:
 `make gpu-check GPU_OPTS="--aa 8 --depth"` prints, after the comparison,
 the whole frame on the GPU (3D layer, compose and the readback, which
 dominates at 1080p) for each configuration, the mean over the captured
-frames. RTX 2080 SUPER, Vulkan, 21 frames each (ms; the first column is
+frames. An NVIDIA desktop GPU, Vulkan, 21 frames each (ms; the first column is
 `off`):
 
 | | off | 4x | 8x | depth | 4x+depth | 8x+depth |
@@ -181,10 +181,18 @@ pixels read the small copy, with a 4 x 4 mean, the glow's blur (12 taps) and,
 from Cabinet, the reflection's blur (12 more); the glass's shadow and glare
 are arithmetic. Cabinet and Showroom differ in strengths only.
 
+A Model 3 set (this branch) is drawn round by the same pass and the same
+session code (`surround::session::Surround`): its session owns a
+`surround_gpu::Surround` on the player's device (it draws inline on the
+window's thread, its shots too, where a Model 2 game draws on the draw
+thread's `Core`), runs it after the board's picture and before the menu,
+and asks the player to keep the surface copyable while a job reads the
+picture back, by the Model 2 game's rule (`sync_surface_copy`).
+
 Both passes are measured with timestamp queries round the pass alone (the
 encoder's, not a frame's): `cargo test -p remodel-play --release -- --ignored
 --nocapture surround_pass_cost`, a 4:3 picture covering 90% of the height, a
-grey opaque frame for the "opaque frame" rows, 140 runs each on an RTX 2080 SUPER, Vulkan (ms, the mean).
+grey opaque frame for the "opaque frame" rows, 140 runs each on an NVIDIA desktop GPU, Vulkan (ms, the mean).
 The table sets the border-only draw (after) against the full-window pass it
 replaced (before):
 
@@ -513,7 +521,7 @@ sits in the renderer (`crates/gpu/src/temporal.rs`, `temporal.wgsl`, the
   captured frames (`docs/usage.md`).
 
 Cost and memory (`temporal-check --bench`) are tabled in
-`docs/enhancements.md`: on an RTX A2000 Laptop, TAA about 1.1 ms over off
+`docs/enhancements.md`: on an NVIDIA laptop GPU, TAA about 1.1 ms over off
 at 1080p and 4.4 ms at 4K, 67% about the same as off, 50% less; 71 MB of
 targets at 1080p and 100%. Measured before `CLIP_SLACK` and the C = 0.75
 cubic, not since; neither adds work (the same 5 taps).

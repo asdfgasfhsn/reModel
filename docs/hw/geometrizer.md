@@ -712,7 +712,12 @@ being the newest. That is interpolation, never a guess at frame N+1, and
 it costs one game frame (about 17 ms) of latency: what shows is always
 somewhere between the last two frames. The 2D tile layers stay on the
 game's frames. Code: `crates/model2/src/smooth.rs`, the hooks in
-`geo_native.rs` and `geo_native_2c.rs`, `Engine::set_smooth` in `geo.rs`.
+`geo_native.rs` and `geo_native_2c.rs`, `Engine::set_smooth` in `geo.rs`;
+the matching and blending (`Plan`) are in the `motion` crate
+(`crates/motion`), which the Model 3 player's smooth motion uses too
+(`docs/hw/model3.md`, "Smooth motion"): it hints `Plan::hinted` with the
+matches its scene graph already gives, which are taken first; `Plan::new`
+is that with no hints, so Model 2's plans are as before.
 
 **Only with the native geometrizer** (`geometrizer-2b.md`,
 `geometrizer-2c.md`): it runs a frame's list again, which the chip

@@ -1,0 +1,15 @@
+# Emergency Call Ambulance prototype (Model 3, `ecap`) bezel signals (docs/games/eca.md, "Bezel signals"),
+# in the format of crates/romset/src/games/signals.rs: `eca`'s (signals/model3/eca.txt) at `ecap`'s own
+# places. Its program is its own, so its words are elsewhere: the HUD's block is 0x23160 on from `eca`'s
+# (found 2026-12-30 by searching its own play-through, tools/m3-playthrough.sh ecap with `eca` as parent:
+# the gear 1, 2, 2, 2, 3 and the health at frames 4400 to 8000, read against its HUD's pictures; the rest
+# at the same offsets from them as in `eca`, then read against the HUD).
+# BYTE ORDER: big-endian (`SignalPort::big_endian`). LAMPS as `eca`'s: its OUTPUT TEST lights the same bits.
+gate|0x2cf228:l|eq 6|A case is being driven, as `eca`'s word: 6 from 4300 to 8700 of the play-through (the drive, to the patient lost), 0 at every other sample of it (every 100 frames to 12000) and of a 20000-frame run from power-on with no input
+game.speed|0x2cf37c:l:float|0 6.5|The speed, `eca`'s float: 1.159, 0.841, 4.185 at frames 5000, 6000, 8000 with its HUD at 15, 11, 56 mph (24, 18, 90 km/h; about 21.6 km/h a unit)
+game.rpm|0x2cf8c8:l:float|0 6000|The revs, `eca`'s float (3005, 2151, 2401, 4412 at frames 5000 to 8000, the needle following). MAX as `eca`'s, unconfirmed
+game.gear|0x2cf8d0:l|raw|valid 1 4|The automatic's gear: 1, 2, 2, 2, 3 at frames 4400, 5000, 6000, 7000, 8000 with its HUD's AT the same
+game.health.p1|0x2cf280:l|0 5870|The patient's health the HUD shows: 5781 = 98 at 4400, 5164 = 87 at 5000, 3790 = 64, 2483 = 42, 1250 = 21 at 6000 to 8000 (about 58.7 a point, as `eca`'s), 0 when lost
+lamp.start|0x14|0x04|Lamps port bit 2, START LAMP (the OUTPUT TEST, as `eca`'s)
+lamp.view1|0x14|0x78|Bits 3 to 6 together, VIEW CHANGE LAMP (the OUTPUT TEST, as `eca`'s)
+# Its distance to the hospital (0x3f7928:l, feet) is not used: it holds a pointer during the case's film.

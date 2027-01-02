@@ -28,10 +28,11 @@ pub mod dsb1;
 pub mod soundtrack;
 
 pub use decoder::Event;
-use decoder::MpegChip;
+use decoder::{MpegChip, Wiring};
 pub use dsb1::Dsb1;
 pub use soundtrack::{Manifest, Replacement, Soundtrack};
 use std::collections::{HashMap, VecDeque};
+use std::sync::Arc;
 
 /// 68000 clock: 33 MHz / 3.
 pub const CPU_HZ: u64 = 11_000_000;
@@ -58,6 +59,8 @@ struct Bus {
     tx: Vec<u8>,
     tick_pending: bool,
     chip: MpegChip,
+    /// The decoder's second player, on a board whose firmware uses it.
+    second: Option<MpegChip>,
     upload: u64,
     /// Unmapped accesses by address; bit 31 set for writes.
     unmapped: HashMap<u32, u64>,
@@ -89,6 +92,7 @@ impl Bus {
             0xd00001 => {
                 if self.latch & 0x20 != 0 && v & 0x20 == 0 {
                     self.chip.reset();
+                    self.second.iter_mut().for_each(MpegChip::reset);
                 }
                 if v & 0x10 == 0 {
                     self.tick_pending = false;
@@ -96,7 +100,10 @@ impl Bus {
                 self.latch = v;
             }
             0xe00001 => self.upload += 1,
-            0xe00003 => self.chip.write(v),
+            0xe00003 => {
+                self.chip.write(v);
+                self.second.iter_mut().for_each(|c| c.write(v));
+            }
             _ => *self.unmapped.entry(a | 0x8000_0000).or_default() += 1,
         }
     }
@@ -182,6 +189,7 @@ impl Dsb2 {
             tx: Vec::new(),
             tick_pending: false,
             chip: MpegChip::new(mpeg),
+            second: None,
             upload: 0,
             unmapped: HashMap::new(),
         };
@@ -200,6 +208,18 @@ impl Dsb2 {
             diagnostics: true,
         };
         d.cpu.reset(&mut d.bus);
+        d
+    }
+
+    /// The board with both of its decoder's players and all four of its
+    /// outputs, as Model 3's firmware uses them (docs/hw/model3.md, "The
+    /// music board"). `topskatr`'s uses one player and wires the outputs
+    /// another way: [`Dsb2::new`].
+    pub fn new_two_players(program: &[u8], mpeg: Vec<u8>) -> Self {
+        let mut d = Dsb2::new(program, Vec::new());
+        let mpeg = Arc::new(mpeg);
+        d.bus.chip = MpegChip::wired(mpeg.clone(), Wiring::Player(0));
+        d.bus.second = Some(MpegChip::wired(mpeg, Wiring::Player(1)));
         d
     }
 
@@ -228,6 +248,11 @@ impl Dsb2 {
                 self.phase -= 1.0;
                 self.hist.rotate_left(1);
                 self.hist[3] = self.bus.chip.next();
+                if let Some(c) = &mut self.bus.second {
+                    let (l, r) = c.next();
+                    self.hist[3].0 += l;
+                    self.hist[3].1 += r;
+                }
             }
             let (l, r) = cubic(&self.hist, self.phase as f32);
             let (rl, rr) = self.bus.chip.replacement_next();
@@ -238,8 +263,11 @@ impl Dsb2 {
                 *self.pcs.entry(self.cpu.pc).or_default() += 1;
                 let t = self.out_samples;
                 self.events.extend(self.bus.chip.events.drain(..).map(|e| (t, e)));
+                let second = self.bus.second.iter_mut().flat_map(|c| c.events.drain(..));
+                self.events.extend(second.map(|e| (t, e)));
             } else {
                 self.bus.chip.events.clear();
+                self.bus.second.iter_mut().for_each(|c| c.events.clear());
             }
         }
     }
@@ -268,7 +296,8 @@ impl Dsb2 {
     }
 
     pub fn stats(&self) -> Stats {
-        Stats { upload_bytes: self.bus.upload, frames: self.bus.chip.frames, ..self.stats.clone() }
+        let frames = self.bus.chip.frames + self.bus.second.as_ref().map_or(0, |c| c.frames);
+        Stats { upload_bytes: self.bus.upload, frames, ..self.stats.clone() }
     }
 
     /// Decoder events so far, with their time in 44.1 kHz output samples.
@@ -305,7 +334,7 @@ impl Dsb2 {
     }
 
     pub fn playing(&self) -> bool {
-        self.bus.chip.playing()
+        self.bus.chip.playing() || self.bus.second.as_ref().is_some_and(MpegChip::playing)
     }
 
     /// The firmware's track table: entry n - 1 is the MPEG ROM range
@@ -361,7 +390,31 @@ pub(crate) fn cubic(h: &[(f32, f32); 4], t: f32) -> (f32, f32) {
 // Save states. ROMs and diagnostics (PC histogram, events, forwarded bytes,
 // unmapped accesses) stay as they are.
 state::fields!(Dsb2 { cpu, bus, stats, tick_cycles, next_tick, next_rx, out_samples, phase, hist });
-state::fields!(Bus { ram, latch, rx, rx_queue, tick_pending, chip, upload });
+// The second player follows, on a board that has one: a state of one that
+// has not is as it always was.
+impl state::State for Bus {
+    fn save(&self, w: &mut state::Writer) {
+        let Bus { ram, latch, rx, rx_queue, tick_pending, chip, second, upload, .. } = self;
+        ram.save(w);
+        latch.save(w);
+        rx.save(w);
+        rx_queue.save(w);
+        tick_pending.save(w);
+        chip.save(w);
+        upload.save(w);
+        second.iter().for_each(|c| c.save(w));
+    }
+    fn load(&mut self, r: &mut state::Reader) -> Result<(), state::Error> {
+        self.ram.load(r)?;
+        self.latch.load(r)?;
+        self.rx.load(r)?;
+        self.rx_queue.load(r)?;
+        self.tick_pending.load(r)?;
+        self.chip.load(r)?;
+        self.upload.load(r)?;
+        self.second.iter_mut().try_for_each(|c| c.load(r))
+    }
+}
 state::fields!(Stats { instructions, cycles, ticks, rx_bytes, overruns, upload_bytes, frames });
 
 #[cfg(test)]

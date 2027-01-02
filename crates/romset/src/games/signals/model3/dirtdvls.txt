@@ -1,0 +1,17 @@
+# Dirt Devils (Model 3, `dirtdvls`, `dirtdvlsa`, `dirtdvlsg`, `dirtdvlsj`) bezel signals (docs/games/dirtdvls.md,
+# "Bezel signals"), in the format of crates/romset/src/games/signals.rs: its lamps only, so far.
+# Wired: `games::m3_signals_text`, read through the Model 3 board's signal port (`model3::signals`).
+# BYTE ORDER: big-endian (no RAM words here yet; the port says so, `SignalPort::big_endian`).
+# LAMPS: REG is the offset of Model 3's one lamps port from the control latch (0xF004_0014, a byte),
+# not a Model 2 output register; MASK its bit. It fits the Model 2 limits (REG below 64, MASK a byte).
+# Found 2026-12-29 with `make m3-ram-show`'s `0xf0040014:b` (the byte last written to the lamps port),
+# frames from power-on: the OUTPUT TEST (test menu, three services from EXIT, test), which lights each
+# line by itself in turn, 60 frames each, and names it on the screen (HEAD LAMP LEFT, CENTER, RIGHT,
+# START BUTTON LAMP, VIEW CHANGE BUTTON LAMP), and the play-through keys (tools/m3-playthrough.sh
+# dirtdvls). The three versions' OUTPUT TESTs light the same bits in the same order (same frames).
+lamp.start|0x14|0x04|Lamps port bit 2, START BUTTON LAMP in the OUTPUT TEST ([ON ] with 0x04, frames 1290 to 1340 of that run). Lit (blinking) with a credit to start: from the coins at 4000 to the start (4010 to 4290 of the play-through)
+lamp.view1|0x14|0x08|Bit 3, VIEW CHANGE BUTTON LAMP in the OUTPUT TEST ([ON ] with 0x08, 1350 to 1400). Lit all through the race (from 5030 of the play-through, with the head lamps' bits over it)
+# HEAD LAMP LEFT is bit 4 (0x10), CENTER bit 5 (0x20), RIGHT bit 6 (0x40) in the OUTPUT TEST: no names
+# for them in OUTPUTS, left out. In the race they light one at a time in turn, all three now and then
+# (0x78), and all three blink together in attract (0x70). Bit 0 is the coin meter. No RAM words found
+# yet: no gate, speed or place.

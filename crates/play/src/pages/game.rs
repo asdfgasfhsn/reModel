@@ -9,21 +9,27 @@ fn coins(view: &View) -> bool {
     view.game.and_then(|g| crate::link::play_for(g.id)).is_some_and(|p| p.free_play.is_some())
 }
 
-/// The Cabinet chapter has a row.
+/// A Model 3 set whose linked cabinets can be put on free play: one game
+/// alone has it as a choice of its own Coins row (`own_record`).
+fn linked_coins(view: &View) -> bool {
+    view.game.is_none() && view.entry().is_some_and(|e| romset::games::model3_link::has_free_play(e.id))
+}
+
+/// The Cabinet chapter has a row: either board's set (`View::entry`).
 pub(super) fn has_cabinet(view: &View) -> bool {
-    view.game.is_some() && !view.running || coins(view)
+    view.entry().is_some() && !view.running || coins(view)
 }
 
-/// The Players chapter has a row.
+/// The Players chapter has a row: either board's set that links.
 pub(super) fn has_players(view: &View) -> bool {
-    view.game.and_then(|g| crate::link::play_for(g.id)).is_some()
+    view.entry().and_then(|e| crate::link::play_for(e.id)).is_some()
 }
 
-/// The rows of the game's own record (`cabset`): none where the game is
-/// linked, or its layout is not measured.
+/// The rows of the game's own record (`cabset`), either board's set: none
+/// where the game is linked, or its layout is not measured.
 fn own_record(cx: &Cx, out: &mut Out, rows: &mut Vec<Entry>) {
     let view = cx.view;
-    let Some(game) = view.game.filter(|_| cx.game() && !view.running && view.link.is_none()) else { return };
+    let Some(game) = view.entry().filter(|_| cx.game() && !view.running && view.link.is_none()) else { return };
     let Some(list) = cx.cabinet.rows().filter(|_| cx.cabinet.set() == Some(game.id)) else { return };
     if view.playing.is_some() && cx.cabinet.waits() {
         let help = "Uses the changes now. It ends the game in progress.";
@@ -66,6 +72,21 @@ pub(super) fn cabinet(cx: &Cx, out: &mut Out) {
             }),
         );
     }
+    if linked_coins(view) {
+        use crate::link::FreePlay;
+        let list = vec![(FreePlay::Auto, "On".to_string()), (FreePlay::Off, "As its Coins setting".to_string())];
+        let now = if s.free_play.on(true) { FreePlay::Auto } else { FreePlay::Off };
+        let help = "Linked games start without coins, from the next start. In a network game each player's own counts.";
+        rows.push(out.pick(
+            cx,
+            ("free_play", "Free play in linked games"),
+            &["free_play"],
+            list,
+            &now,
+            help,
+            |t, v| t.s.free_play = v,
+        ));
+    }
     if cx.game() && super::sight::applies(view) {
         rows.push(super::sight::row(cx, out));
     }
@@ -106,7 +127,7 @@ pub(super) fn cabinet(cx: &Cx, out: &mut Out) {
 /// Who plays, and what a game for two or more machines takes.
 pub(super) fn players(cx: &Cx, out: &mut Out) {
     let (s, view) = (cx.s, cx.view);
-    if view.game.and_then(|g| crate::link::play_for(g.id)).is_none() {
+    if !has_players(view) {
         return;
     }
     let mut here = Vec::new();
@@ -124,15 +145,17 @@ pub(super) fn players(cx: &Cx, out: &mut Out) {
             ("link_pack", "Texture pack in link play"),
             "Which of the split screen's views draw the pack. The game is the same either way.",
         );
-        here.push(if !s.pack {
-            out.unavailable(cx, id, &["link_pack"], "Texture pack is off", help)
+        // (There are no texture packs for a Model 3 set.)
+        if view.offers.model3 {
+        } else if !s.pack {
+            here.push(out.unavailable(cx, id, &["link_pack"], "Texture pack is off", help));
         } else {
             let mut list = crate::link::PackViews::choices(view.link.unwrap_or(4));
             if !list.iter().any(|o| o.0 == s.link_pack) {
                 list.push((s.link_pack, format!("Views {}", s.link_pack.name())));
             }
-            out.pick(cx, id, &["link_pack"], list, &s.link_pack, help, |t, v| t.s.link_pack = v)
-        });
+            here.push(out.pick(cx, id, &["link_pack"], list, &s.link_pack, help, |t, v| t.s.link_pack = v));
+        }
     }
     out.group("On this screen", here);
     let list = (0..=6u32)

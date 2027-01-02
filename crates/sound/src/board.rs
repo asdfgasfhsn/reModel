@@ -87,7 +87,14 @@ impl m68k::Bus for BoardBus {
             },
             SAMPLE_BASE.. => {
                 self.stats.sample_rom_reads += 1;
-                Self::rom8(&self.samples, addr - SAMPLE_BASE).unwrap_or(0xff)
+                match Self::rom8(&self.samples, addr - SAMPLE_BASE) {
+                    Some(b) => b,
+                    // Past the last chip: a layout that is wrong shows here.
+                    None => {
+                        self.unmapped(addr, false);
+                        0xff
+                    }
+                }
             }
             _ => {
                 self.unmapped(addr, false);

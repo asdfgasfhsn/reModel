@@ -1,0 +1,17 @@
+# Ski Champ (Model 3, `skichamp`) bezel signals (docs/games/skichamp.md, "Bezel signals"), in the format
+# of crates/romset/src/games/signals.rs: the run's gate, clock and speed, and the start lamp.
+# Wired: `games::m3_signals_text`, read through the Model 3 board's signal port (`model3::signals`).
+# BYTE ORDER: big-endian. Every ADDR is as the PowerPC sees it and every word is read most significant
+# byte first; the port says so (`SignalPort::big_endian`).
+# LAMPS: REG is the offset of Model 3's one lamps port from the control latch (0xF004_0014, a byte),
+# not a Model 2 output register; MASK its bit. It fits the Model 2 limits (REG below 64, MASK a byte).
+# Frames are from power-on with the play-through keys (tools/m3-playthrough.sh skichamp: two coins,
+# start, a skier, the dials turned on a timetable), found 2026-12-30 with `make m3-ram-search`.
+gate|0x1c31c6:w|ge 1|A run in play: 0x803F from the frame the clock starts and the skier sets off (4280 of the play-through, read every 20 frames) to the end of TIME IS UP (9150, the frame the speed word turns to -0), through the CheckPoint's extend; 0 before (the credit, SELECT PLAYER, the helicopter, READY) and after (the rank, GAME OVER). Found by searching for the words 0 in attract and after the game and still through the run, then keeping those 0 at every sample of a no-input run: read every 250 frames from 500 to 20000 with no input, it read 0 at all 79 samples while the speed word below read a skier's speed at 76 of them (the attract mode's demo runs)
+game.speed|0x20150c:l:float|0.7|The skier's speed, an IEEE single in units a frame: km/h = floor(v * 216). Confirmed against the HUD digits: 132, 123 and 115 km/h at frames 4760, 4900 and 5100 of a run with both dials at rest (0x88 from 4500) read 0.6116, 0.5709, 0.5358 (the only word of that ratio among the falling ones). MAX 0.7 (151 km/h) is the top seen (137 km/h) rounded up, not a limit the game states. It reads -0 outside a run and a demo skier's speed in attract (the gate hides it)
+game.time_left|0x61399c:l|0 3300|The area's clock in frames, 0xCE4 (3300) at the start, the HUD showing v / 60 (55 at the start, 00 at 0). Confirmed by the cheat (held, the HUD shows 55 and the run goes on through the CheckPoint into AREA2) and against the digits (11 at frame 8100, 00 from 8800). The CheckPoint adds 1200, the 20 s of EXTEND TIME (0x36C at 6700, 0x7B8 at 6800, 100 frames run off between). It reads 0xCE4 at the select screens and 0 in attract (the gate hides both); 0x212254 and 0x612570 are copies the game makes from it
+event.checkpoint|derived|-|A CheckPoint passed: the clock rising (0x36C at 6700 to 0x7B8 at 6800 of the play-through), inside the gate
+lamp.start|0x14|0x40|Lamps port bit 6, SELECT LAMP 3 in the OUTPUT TEST (test menu, four services from EXIT, test; service moves to a line, test turns it ON and OFF: 0x40 at 2305 to 2380 of that run): SELECT 3 is the cabinet's start button (its INPUT TEST). In the play-through, read every 20 frames, it is lit with the credit (1960 to 1980, before the start press) and never in the run
+# SELECT LAMP 1 and 2 are bits 4 and 5 (0x10 at 1905, 0x20 at 2105 of the OUTPUT TEST run; the play-through
+# lights bit 4 at the credit (1920) and blinks bit 5 through SELECT PLAYER (2060 to 3180), none in the run): no names for them in OUTPUTS, left out. FOOT CONTROLLER
+# CLUTCH and MOTOR change nothing on the lamps port (the drive board's). Bit 0 is the coin meter.

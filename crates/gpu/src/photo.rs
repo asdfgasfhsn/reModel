@@ -128,12 +128,7 @@ pub fn panic_text(p: &(dyn std::any::Any + Send)) -> String {
 
 /// Run `f` on `t`, and put `get`'s value back with `set` however `f`
 /// ends, a panic included (which then goes on).
-pub(crate) fn restoring<T, S, R>(
-    t: &mut T,
-    get: impl Fn(&T) -> S,
-    set: impl Fn(&mut T, S),
-    f: impl FnOnce(&mut T) -> R,
-) -> R {
+pub fn restoring<T, S, R>(t: &mut T, get: impl Fn(&T) -> S, set: impl Fn(&mut T, S), f: impl FnOnce(&mut T) -> R) -> R {
     let saved = get(t);
     let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(t)));
     set(t, saved);
@@ -164,8 +159,14 @@ pub struct Request<'a> {
 }
 
 /// The passes' pipelines and the last picture's depth (for picking a
-/// focus distance).
-pub(crate) struct Photo {
+/// focus distance). The Model 2 renderer keeps one for its photos
+/// ([`Renderer::photo`]); another board's renderer draws its picture and
+/// depth its own way and hands them to the same passes
+/// ([`Photo::depth`], [`Photo::post`]: `gpu::PhotoPasses`), so a photo
+/// looks the same whichever board it is of.
+pub struct Photo {
+    device: wgpu::Device,
+    queue: wgpu::Queue,
     depth: wgpu::RenderPipeline,
     depth_layout: wgpu::BindGroupLayout,
     accum: [wgpu::RenderPipeline; 2],
@@ -284,7 +285,7 @@ fn pipeline(
 }
 
 impl Photo {
-    pub fn new(device: &wgpu::Device) -> Self {
+    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
         let layout = |label: &str, entries: &[wgpu::BindGroupLayoutEntry]| {
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some(label), entries })
         };
@@ -306,6 +307,8 @@ impl Photo {
         let add = Some(wgpu::BlendState { color: add, alpha: add });
         let both = |f: &dyn Fn(wgpu::TextureFormat) -> wgpu::RenderPipeline| [f(AUX_FORMAT), f(FORMAT)];
         Photo {
+            device: device.clone(),
+            queue: queue.clone(),
             depth: pipeline(device, &depth_layout, &m_depth, "vs_depth", "fs_depth", IZ_FORMAT, None, true),
             accum: both(&|f| pipeline(device, &accum_layout, &m_accum, "vs_full", "fs_accum", f, add, false)),
             tile: pipeline(device, &tile_layout, &m_post, "vs_full", "fs_tile", IZ_FORMAT, None, false),
@@ -354,7 +357,7 @@ pub(crate) fn depth_triangles(polys: &[Poly], placed: &[Placed]) -> Vec<f32> {
 /// One Sutherland-Hodgman step: the part of the polygon with coordinate
 /// `axis` above (or below) `edge`, 1/z interpolated linearly (it is linear
 /// in screen space).
-fn clip(pts: &[[f32; 3]], axis: usize, edge: f32, keep_above: bool) -> Vec<[f32; 3]> {
+pub(crate) fn clip(pts: &[[f32; 3]], axis: usize, edge: f32, keep_above: bool) -> Vec<[f32; 3]> {
     let inside = |p: &[f32; 3]| if keep_above { p[axis] >= edge } else { p[axis] <= edge };
     let mut out = Vec::with_capacity(pts.len() + 2);
     for i in 0..pts.len() {
@@ -374,30 +377,24 @@ fn params(values: &[[u8; 4]]) -> Vec<u8> {
     values.iter().flatten().copied().collect()
 }
 
-impl Renderer {
-    /// What a photo draw sets and puts back (for tests).
-    #[cfg(test)]
-    pub(crate) fn photo_state(&self) -> ((bool, bool), u32, f32) {
-        (self.photo_hide, self.bloom_extra, self.photo_near)
-    }
-
+impl Photo {
     /// The photo pass's texture `label`: the one kept from the last call
     /// if it is this size and format, else a new one (the old is dropped).
-    fn photo_texture(&mut self, label: &'static str, w: u32, h: u32, format: wgpu::TextureFormat) -> wgpu::Texture {
+    pub fn texture(&mut self, label: &'static str, w: u32, h: u32, format: wgpu::TextureFormat) -> wgpu::Texture {
         let (w, h) = (w.max(1), h.max(1));
-        let photo = self.photo.as_mut().expect("photo state");
-        if let Some((_, t)) = photo.kept.iter().find(|(l, _)| *l == label) {
+        if let Some((_, t)) = self.kept.iter().find(|(l, _)| *l == label) {
             if t.width() == w && t.height() == h && t.format() == format {
                 return t.clone();
             }
         }
-        photo.kept.retain(|(l, _)| *l != label);
+        self.kept.retain(|(l, _)| *l != label);
         let usage = if label == "photo depth test" {
             wgpu::TextureUsages::RENDER_ATTACHMENT
         } else {
             wgpu::TextureUsages::RENDER_ATTACHMENT
                 | wgpu::TextureUsages::TEXTURE_BINDING
                 | wgpu::TextureUsages::COPY_SRC
+                | wgpu::TextureUsages::COPY_DST
         };
         let t = self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some(label),
@@ -409,40 +406,28 @@ impl Renderer {
             usage,
             view_formats: &[],
         });
-        self.photo.as_mut().unwrap().kept.push((label, t.clone()));
+        self.kept.push((label, t.clone()));
         t
     }
 
-    /// Free what a big photo left on the GPU: the photo pass's textures
-    /// and the renderer's kept targets (3D layer, multisampled colour and
-    /// depth, temporal history, bloom levels), all made again at the next
-    /// draw's size. Call after a photo or when leaving photo mode.
-    pub fn photo_release(&mut self) {
-        if let Some(p) = &mut self.photo {
-            p.kept.clear();
-            p.iz = None;
-            p.last = None;
-        }
-        self.photo_depth = None;
-        (self.photo_hide, self.bloom_extra, self.photo_near) = ((false, false), 0, 0.0);
-        self.textures.clear();
-        self.texture_used.clear();
-        self.bloom.release();
-        let _ = self.device.poll(wgpu::PollType::Wait { submission_index: None, timeout: None });
+    /// Let go of the photo's textures, its depth and its last picture
+    /// (made again at the next photo's size).
+    pub fn release(&mut self) {
+        self.kept.clear();
+        self.iz = None;
+        self.last = None;
     }
 
-    /// The photo pass's depth: called from `encode_frame` when a photo's
-    /// depth is wanted (`photo_depth`), with the frame's polygons.
-    pub(crate) fn encode_photo_depth(
-        &mut self,
+    /// Encode the depth pass: triangles of (x, y, 1/z) in the picture's
+    /// pixels (`size`), the nearest kept, into `targets` (the 1/z image
+    /// and its depth test).
+    pub(crate) fn encode_depth(
+        &self,
         enc: &mut wgpu::CommandEncoder,
-        polys: &[Poly],
-        placed: &[Placed],
+        verts: &[f32],
         targets: &(wgpu::TextureView, wgpu::TextureView),
         size: (u32, u32),
     ) {
-        let Some(photo) = &self.photo else { return };
-        let verts = depth_triangles(polys, placed);
         let uniform = params(&[size.0 as f32, size.1 as f32, 0.0, 0.0].map(f32::to_le_bytes));
         let uniform = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("photo depth params"),
@@ -451,7 +436,7 @@ impl Renderer {
         });
         let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("photo depth"),
-            layout: &photo.depth_layout,
+            layout: &self.depth_layout,
             entries: &[wgpu::BindGroupEntry { binding: 0, resource: uniform.as_entire_binding() }],
         });
         let vbuf = (!verts.is_empty()).then(|| {
@@ -481,11 +466,336 @@ impl Renderer {
             ..Default::default()
         });
         if let Some(vbuf) = &vbuf {
-            pass.set_pipeline(&photo.depth);
+            pass.set_pipeline(&self.depth);
             pass.set_bind_group(0, &bind, &[]);
             pass.set_vertex_buffer(0, vbuf.slice(..));
             pass.draw(0..(verts.len() / 3) as u32, 0..1);
         }
+    }
+
+    /// The depth of a picture `w` by `h` drawn some other way than the
+    /// Model 2 renderer's: triangles of (x, y, 1/z) in its pixels (see-
+    /// through polygons left out), into the photo's 1/z image, which
+    /// [`Photo::post`] then takes. Submits.
+    pub fn depth(&mut self, verts: &[f32], w: u32, h: u32) -> wgpu::Texture {
+        let iz = self.texture("photo depth", w, h, IZ_FORMAT);
+        let zbuf = self.texture("photo depth test", w, h, Z_FORMAT);
+        let targets = (iz.create_view(&Default::default()), zbuf.create_view(&Default::default()));
+        let mut enc = self.device.create_command_encoder(&Default::default());
+        self.encode_depth(&mut enc, verts, &targets, (w, h));
+        self.queue.submit([enc.finish()]);
+        iz
+    }
+
+    /// Depth of field and the look over `scene` (the picture, `w` by `h`,
+    /// with `iz` its 1/z from [`Photo::depth`]); the HUD (`hud`: the
+    /// picture with it and without, where they differ) laid sharp over
+    /// it; then the finish into `target` (`format`) at `origin`, `out`
+    /// pixels: brought down to that size, aberration, grain, letterbox.
+    /// `wide`: work in 16-bit floats (else 8 bits). Submits.
+    #[allow(clippy::too_many_arguments)]
+    pub fn post(
+        &mut self,
+        scene: &wgpu::TextureView,
+        iz: wgpu::Texture,
+        hud: Option<(&wgpu::TextureView, &wgpu::TextureView)>,
+        look: &Look,
+        (w, h): (u32, u32),
+        wide: bool,
+        target: &wgpu::TextureView,
+        format: wgpu::TextureFormat,
+        origin: (u32, u32),
+        out: (u32, u32),
+    ) {
+        let view_of = |t: &wgpu::Texture| t.create_view(&Default::default());
+        let (hdr, wide) = if wide { (0, AUX_FORMAT) } else { (1, FORMAT) };
+        let tiles = self.texture("photo tiles", w.div_ceil(TILE), h.div_ceil(TILE), IZ_FORMAT);
+        let post = self.texture("photo post", w, h, wide);
+        let (hud_view, hudless_view) = match hud {
+            Some((a, b)) => (a.clone(), b.clone()),
+            None => (scene.clone(), scene.clone()),
+        };
+        let fl = f32::to_le_bytes;
+        let ul = u32::to_le_bytes;
+        let post_params = params(&[
+            fl(w as f32),
+            fl(h as f32),
+            fl(1.0 / look.focus.max(1e-6)),
+            fl(look.aperture * h as f32),
+            fl((look.aperture * 2.5).min(0.06) * h as f32),
+            fl(look.bokeh),
+            fl(2f32.powf(look.exposure)),
+            fl(look.contrast),
+            fl(look.saturation),
+            fl(look.warmth),
+            fl(look.tint),
+            fl(look.vignette),
+            ul(hud.is_some() as u32),
+            ul(look.seed),
+            fl(0.0),
+            fl(0.0),
+        ]);
+        let post_params = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("photo post params"),
+            contents: &post_params,
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        let iz_view = view_of(&iz);
+        let tiles_view = view_of(&tiles);
+        let tile_bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("photo tile"),
+            layout: &self.tile_layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: post_params.as_entire_binding() },
+                tex(2, &iz_view),
+            ],
+        });
+        let post_bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("photo post"),
+            layout: &self.post_layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: post_params.as_entire_binding() },
+                tex(1, scene),
+                tex(2, &iz_view),
+                tex(3, &tiles_view),
+                tex(4, &hud_view),
+                tex(5, &hudless_view),
+            ],
+        });
+        let n_side = (w as f32 / out.0.max(1) as f32).ceil().clamp(1.0, 8.0) as u32;
+        let finish_params = params(&[
+            fl(w as f32),
+            fl(h as f32),
+            fl(out.0 as f32),
+            fl(out.1 as f32),
+            fl(origin.0 as f32),
+            fl(origin.1 as f32),
+            fl(look.letterbox),
+            fl(look.grain),
+            fl(look.aberration),
+            ul(n_side),
+            ul(look.seed),
+            fl(0.0),
+        ]);
+        let finish_params = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("photo finish params"),
+            contents: &finish_params,
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        let post_view = view_of(&post);
+        let finish_bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("photo finish"),
+            layout: &self.finish_layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: finish_params.as_entire_binding() },
+                tex(1, &post_view),
+            ],
+        });
+        let (device, layout, module) = (&self.device, &self.finish_layout, &self.finish_module);
+        let finish = self
+            .finish
+            .entry(format)
+            .or_insert_with(|| pipeline(device, layout, module, "vs_full", "fs_finish", format, None, false))
+            .clone();
+        let mut enc = self.device.create_command_encoder(&Default::default());
+        let full = |enc: &mut wgpu::CommandEncoder,
+                    view: &wgpu::TextureView,
+                    pipe: &wgpu::RenderPipeline,
+                    bind: &wgpu::BindGroup,
+                    clear: bool,
+                    viewport: Option<(u32, u32, u32, u32)>| {
+            let load = if clear { wgpu::LoadOp::Clear(wgpu::Color::BLACK) } else { wgpu::LoadOp::Load };
+            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("photo"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations { load, store: wgpu::StoreOp::Store },
+                })],
+                ..Default::default()
+            });
+            if let Some((x, y, w, h)) = viewport {
+                pass.set_viewport(x as f32, y as f32, w as f32, h as f32, 0.0, 1.0);
+            }
+            pass.set_pipeline(pipe);
+            pass.set_bind_group(0, bind, &[]);
+            pass.draw(0..3, 0..1);
+        };
+        full(&mut enc, &tiles_view, &self.tile, &tile_bind, true, None);
+        full(&mut enc, &post_view, &self.post[hdr], &post_bind, true, None);
+        full(&mut enc, target, &finish, &finish_bind, true, Some((origin.0, origin.1, out.0, out.1)));
+        self.queue.submit([enc.finish()]);
+        self.iz = Some(iz);
+        self.last = Some(LastPhoto { format, origin, out, pipeline: finish, bind: finish_bind });
+    }
+
+    /// Add `image` (a picture of [`Photo::texture`]'s or a renderer's,
+    /// `weight` of it) into `sum` (motion blur's average, the size of
+    /// `image`, of the format [`Photo::sum`] makes); `first` clears it
+    /// before. `wide`: `sum` is 16-bit floats (else 8 bits). Submits.
+    pub fn accumulate(&self, image: &wgpu::TextureView, sum: &wgpu::TextureView, weight: f32, first: bool, wide: bool) {
+        let u = params(&[weight, 0.0, 0.0, 0.0].map(f32::to_le_bytes));
+        let u = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("photo accum params"),
+            contents: &u,
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("photo accum"),
+            layout: &self.accum_layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: u.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(image) },
+            ],
+        });
+        let mut enc = self.device.create_command_encoder(&Default::default());
+        {
+            let load = if first { wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT) } else { wgpu::LoadOp::Load };
+            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("photo accum"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: sum,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations { load, store: wgpu::StoreOp::Store },
+                })],
+                ..Default::default()
+            });
+            pass.set_pipeline(&self.accum[if wide { 0 } else { 1 }]);
+            pass.set_bind_group(0, &bind, &[]);
+            pass.draw(0..3, 0..1);
+        }
+        self.queue.submit([enc.finish()]);
+    }
+
+    /// Motion blur's sum for a picture `w` by `h` ([`Photo::accumulate`]):
+    /// kept as the photo's other textures are. `wide`: 16-bit floats.
+    pub fn sum(&mut self, w: u32, h: u32, wide: bool) -> wgpu::Texture {
+        self.texture("photo sum", w, h, if wide { AUX_FORMAT } else { FORMAT })
+    }
+
+    /// Draw the last photo into `target` again, as [`Photo::post`] last
+    /// did (its final pass only, from the picture it kept): for a window
+    /// that shows the same photo while only what is over it changes. False,
+    /// drawing nothing, if there is none for this format, origin and size.
+    pub fn again(
+        &mut self,
+        target: &wgpu::TextureView,
+        format: wgpu::TextureFormat,
+        origin: (u32, u32),
+        out: (u32, u32),
+    ) -> bool {
+        let Some(last) = self.last.as_ref() else { return false };
+        if (last.format, last.origin, last.out) != (format, origin, out) {
+            return false;
+        }
+        let mut enc = self.device.create_command_encoder(&Default::default());
+        {
+            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("photo again"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: target,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                ..Default::default()
+            });
+            pass.set_viewport(origin.0 as f32, origin.1 as f32, out.0 as f32, out.1 as f32, 0.0, 1.0);
+            pass.set_pipeline(&last.pipeline);
+            pass.set_bind_group(0, &last.bind, &[]);
+            pass.draw(0..3, 0..1);
+        }
+        self.queue.submit([enc.finish()]);
+        true
+    }
+
+    /// The last photo's 1/z at pixel (`x`, `y`) of its supersampled
+    /// picture, if one was drawn there (0: nothing, or infinitely far).
+    /// Blocks: native only.
+    pub fn iz_at(&self, x: u32, y: u32) -> Option<f32> {
+        // A fault (or a lost device) is no answer, not a panic.
+        catch(&self.device, || self.iz_read(x, y)).ok().flatten()
+    }
+
+    fn iz_read(&self, x: u32, y: u32) -> Option<f32> {
+        let iz = self.iz.as_ref()?;
+        if x >= iz.width() || y >= iz.height() {
+            return None;
+        }
+        let buf = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("photo pick"),
+            size: 256,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut enc = self.device.create_command_encoder(&Default::default());
+        enc.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture: iz,
+                mip_level: 0,
+                origin: wgpu::Origin3d { x, y, z: 0 },
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buf,
+                layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(256), rows_per_image: None },
+            },
+            wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+        );
+        self.queue.submit([enc.finish()]);
+        let slice = buf.slice(..);
+        slice.map_async(wgpu::MapMode::Read, |_| {});
+        let _ = self.device.poll(wgpu::PollType::Wait { submission_index: None, timeout: None });
+        let data = slice.get_mapped_range().ok()?;
+        Some(f32::from_le_bytes([data[0], data[1], data[2], data[3]]))
+    }
+}
+
+impl Renderer {
+    /// What a photo draw sets and puts back (for tests).
+    #[cfg(test)]
+    pub(crate) fn photo_state(&self) -> ((bool, bool), u32, f32) {
+        (self.photo_hide, self.bloom_extra, self.photo_near)
+    }
+
+    /// The photo pass's texture `label` (`Photo::texture`).
+    fn photo_texture(&mut self, label: &'static str, w: u32, h: u32, format: wgpu::TextureFormat) -> wgpu::Texture {
+        self.photo.as_mut().expect("photo state").texture(label, w, h, format)
+    }
+
+    /// Free what a big photo left on the GPU: the photo pass's textures
+    /// and the renderer's kept targets (3D layer, multisampled colour and
+    /// depth, temporal history, bloom levels), all made again at the next
+    /// draw's size. Call after a photo or when leaving photo mode.
+    pub fn photo_release(&mut self) {
+        if let Some(p) = &mut self.photo {
+            p.release();
+        }
+        self.photo_depth = None;
+        (self.photo_hide, self.bloom_extra, self.photo_near) = ((false, false), 0, 0.0);
+        self.textures.clear();
+        self.texture_used.clear();
+        self.bloom.release();
+        let _ = self.device.poll(wgpu::PollType::Wait { submission_index: None, timeout: None });
+    }
+
+    /// The photo pass's depth: called from `encode_frame` when a photo's
+    /// depth is wanted (`photo_depth`), with the frame's polygons.
+    pub(crate) fn encode_photo_depth(
+        &mut self,
+        enc: &mut wgpu::CommandEncoder,
+        polys: &[Poly],
+        placed: &[Placed],
+        targets: &(wgpu::TextureView, wgpu::TextureView),
+        size: (u32, u32),
+    ) {
+        let Some(photo) = &self.photo else { return };
+        photo.encode_depth(enc, &depth_triangles(polys, placed), targets, size);
     }
 
     /// Draw a photo of `f` (a board frame, with `req`'s geometry in place
@@ -526,7 +836,7 @@ impl Renderer {
         }
         let (w, h) = (req.view.width as u32, req.view.height as u32);
         if self.photo.is_none() {
-            self.photo = Some(Box::new(Photo::new(&self.device)));
+            self.photo = Some(Box::new(Photo::new(&self.device, &self.queue)));
         }
         // Photos are drawn without the temporal pass: its history and
         // targets, at the window's size, would only sit there (they are
@@ -556,39 +866,7 @@ impl Renderer {
             self.present_board(f, Some((shot.stream, shot.points)), None, &req.view, &image_view, FORMAT, (0, 0));
             if let Some(sum) = &sum {
                 let photo = self.photo.as_ref().unwrap();
-                let u = params(&[1.0 / n as f32, 0.0, 0.0, 0.0].map(f32::to_le_bytes));
-                let u = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some("photo accum params"),
-                    contents: &u,
-                    usage: wgpu::BufferUsages::UNIFORM,
-                });
-                let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                    label: Some("photo accum"),
-                    layout: &photo.accum_layout,
-                    entries: &[
-                        wgpu::BindGroupEntry { binding: 0, resource: u.as_entire_binding() },
-                        wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&image_view) },
-                    ],
-                });
-                let mut enc = self.device.create_command_encoder(&Default::default());
-                {
-                    let sum_view = view_of(sum);
-                    let load = if i == 0 { wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT) } else { wgpu::LoadOp::Load };
-                    let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-                        label: Some("photo accum"),
-                        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                            view: &sum_view,
-                            depth_slice: None,
-                            resolve_target: None,
-                            ops: wgpu::Operations { load, store: wgpu::StoreOp::Store },
-                        })],
-                        ..Default::default()
-                    });
-                    pass.set_pipeline(&photo.accum[hdr]);
-                    pass.set_bind_group(0, &bind, &[]);
-                    pass.draw(0..3, 0..1);
-                }
-                self.queue.submit([enc.finish()]);
+                photo.accumulate(&image_view, &view_of(sum), 1.0 / n as f32, i == 0, hdr == 0);
             }
         }
         self.photo_near = 0.0;
@@ -604,147 +882,24 @@ impl Renderer {
             (with, without)
         });
         (self.photo_hide, self.bloom_extra) = saved;
-        let tiles = self.photo_texture("photo tiles", w.div_ceil(TILE), h.div_ceil(TILE), IZ_FORMAT);
-        let post = self.photo_texture("photo post", w, h, wide);
-        let photo = self.photo.as_ref().unwrap();
-        let look = &req.look;
         let scene = sum.as_ref().map_or_else(|| image_view.clone(), view_of);
-        let (hud_view, hudless_view) = match &hud {
-            Some((a, b)) => (view_of(a), view_of(b)),
-            None => (image_view.clone(), image_view.clone()),
-        };
-        let fl = f32::to_le_bytes;
-        let ul = u32::to_le_bytes;
-        let post_params = params(&[
-            fl(w as f32),
-            fl(h as f32),
-            fl(1.0 / look.focus.max(1e-6)),
-            fl(look.aperture * h as f32),
-            fl((look.aperture * 2.5).min(0.06) * h as f32),
-            fl(look.bokeh),
-            fl(2f32.powf(look.exposure)),
-            fl(look.contrast),
-            fl(look.saturation),
-            fl(look.warmth),
-            fl(look.tint),
-            fl(look.vignette),
-            ul(req.hud as u32),
-            ul(look.seed),
-            fl(0.0),
-            fl(0.0),
-        ]);
-        let post_params = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("photo post params"),
-            contents: &post_params,
-            usage: wgpu::BufferUsages::UNIFORM,
-        });
-        let iz_view = view_of(&iz);
-        let tiles_view = view_of(&tiles);
-        let tile_bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("photo tile"),
-            layout: &photo.tile_layout,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: post_params.as_entire_binding() },
-                tex(2, &iz_view),
-            ],
-        });
-        let post_bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("photo post"),
-            layout: &photo.post_layout,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: post_params.as_entire_binding() },
-                tex(1, &scene),
-                tex(2, &iz_view),
-                tex(3, &tiles_view),
-                tex(4, &hud_view),
-                tex(5, &hudless_view),
-            ],
-        });
-        let n_side = (w as f32 / out.0.max(1) as f32).ceil().clamp(1.0, 8.0) as u32;
-        let finish_params = params(&[
-            fl(w as f32),
-            fl(h as f32),
-            fl(out.0 as f32),
-            fl(out.1 as f32),
-            fl(origin.0 as f32),
-            fl(origin.1 as f32),
-            fl(look.letterbox),
-            fl(look.grain),
-            fl(look.aberration),
-            ul(n_side),
-            ul(look.seed),
-            fl(0.0),
-        ]);
-        let finish_params = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("photo finish params"),
-            contents: &finish_params,
-            usage: wgpu::BufferUsages::UNIFORM,
-        });
-        let post_view = view_of(&post);
-        let finish_bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("photo finish"),
-            layout: &photo.finish_layout,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: finish_params.as_entire_binding() },
-                tex(1, &post_view),
-            ],
-        });
-        let photo = self.photo.as_mut().unwrap();
-        let finish = photo
-            .finish
-            .entry(format)
-            .or_insert_with(|| {
-                pipeline(
-                    &self.device,
-                    &photo.finish_layout,
-                    &photo.finish_module,
-                    "vs_full",
-                    "fs_finish",
-                    format,
-                    None,
-                    false,
-                )
-            })
-            .clone();
-        let photo = self.photo.as_ref().unwrap();
-        let mut enc = self.device.create_command_encoder(&Default::default());
-        let full = |enc: &mut wgpu::CommandEncoder,
-                    view: &wgpu::TextureView,
-                    pipe: &wgpu::RenderPipeline,
-                    bind: &wgpu::BindGroup,
-                    clear: bool,
-                    viewport: Option<(u32, u32, u32, u32)>| {
-            let load = if clear { wgpu::LoadOp::Clear(wgpu::Color::BLACK) } else { wgpu::LoadOp::Load };
-            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("photo"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations { load, store: wgpu::StoreOp::Store },
-                })],
-                ..Default::default()
-            });
-            if let Some((x, y, w, h)) = viewport {
-                pass.set_viewport(x as f32, y as f32, w as f32, h as f32, 0.0, 1.0);
-            }
-            pass.set_pipeline(pipe);
-            pass.set_bind_group(0, bind, &[]);
-            pass.draw(0..3, 0..1);
-        };
-        full(&mut enc, &tiles_view, &photo.tile, &tile_bind, true, None);
-        full(&mut enc, &post_view, &photo.post[hdr], &post_bind, true, None);
-        full(&mut enc, target, &finish, &finish_bind, true, Some((origin.0, origin.1, out.0, out.1)));
-        self.queue.submit([enc.finish()]);
-        let photo = self.photo.as_mut().unwrap();
-        photo.iz = Some(iz);
-        photo.last = Some(LastPhoto { format, origin, out, pipeline: finish, bind: finish_bind });
+        let hud = hud.as_ref().map(|(a, b)| (view_of(a), view_of(b)));
+        let wide = self.temporal.supported;
+        self.photo.as_mut().unwrap().post(
+            &scene,
+            iz,
+            hud.as_ref().map(|(a, b)| (a, b)),
+            &req.look,
+            (w, h),
+            wide,
+            target,
+            format,
+            origin,
+            out,
+        );
     }
 
-    /// Draw the last photo into `target` again, as [`Renderer::photo`] last
-    /// did (its final pass only, from the picture it kept): for a window
-    /// that shows the same photo while only what is over it changes. False,
-    /// drawing nothing, if there is none for this format, origin and size.
+    /// Draw the last photo into `target` again (`Photo::again`).
     pub fn photo_again(
         &mut self,
         target: &wgpu::TextureView,
@@ -752,73 +907,12 @@ impl Renderer {
         origin: (u32, u32),
         out: (u32, u32),
     ) -> bool {
-        let Some(last) = self.photo.as_ref().and_then(|p| p.last.as_ref()) else { return false };
-        if (last.format, last.origin, last.out) != (format, origin, out) {
-            return false;
-        }
-        let mut enc = self.device.create_command_encoder(&Default::default());
-        {
-            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("photo again"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: target,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                ..Default::default()
-            });
-            pass.set_viewport(origin.0 as f32, origin.1 as f32, out.0 as f32, out.1 as f32, 0.0, 1.0);
-            pass.set_pipeline(&last.pipeline);
-            pass.set_bind_group(0, &last.bind, &[]);
-            pass.draw(0..3, 0..1);
-        }
-        self.queue.submit([enc.finish()]);
-        true
+        self.photo.as_mut().is_some_and(|p| p.again(target, format, origin, out))
     }
 
-    /// The last photo's 1/z at pixel (`x`, `y`) of its supersampled
-    /// picture, if one was drawn there (0: nothing, or infinitely far).
-    /// Blocks: native only.
+    /// The last photo's 1/z at pixel (`x`, `y`) (`Photo::iz_at`).
     pub fn photo_iz_at(&self, x: u32, y: u32) -> Option<f32> {
-        // A fault (or a lost device) is no answer, not a panic.
-        catch(&self.device, || self.photo_iz_read(x, y)).ok().flatten()
-    }
-
-    fn photo_iz_read(&self, x: u32, y: u32) -> Option<f32> {
-        let iz = self.photo.as_ref()?.iz.as_ref()?;
-        if x >= iz.width() || y >= iz.height() {
-            return None;
-        }
-        let buf = self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("photo pick"),
-            size: 256,
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-            mapped_at_creation: false,
-        });
-        let mut enc = self.device.create_command_encoder(&Default::default());
-        enc.copy_texture_to_buffer(
-            wgpu::TexelCopyTextureInfo {
-                texture: iz,
-                mip_level: 0,
-                origin: wgpu::Origin3d { x, y, z: 0 },
-                aspect: wgpu::TextureAspect::All,
-            },
-            wgpu::TexelCopyBufferInfo {
-                buffer: &buf,
-                layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(256), rows_per_image: None },
-            },
-            wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
-        );
-        self.queue.submit([enc.finish()]);
-        let slice = buf.slice(..);
-        slice.map_async(wgpu::MapMode::Read, |_| {});
-        let _ = self.device.poll(wgpu::PollType::Wait { submission_index: None, timeout: None });
-        let data = slice.get_mapped_range().ok()?;
-        Some(f32::from_le_bytes([data[0], data[1], data[2], data[3]]))
+        self.photo.as_ref()?.iz_at(x, y)
     }
 }
 

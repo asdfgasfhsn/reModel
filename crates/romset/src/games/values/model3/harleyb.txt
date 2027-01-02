@@ -1,0 +1,5 @@
+# Harley-Davidson & L.A. Riders, revision B (Model 3, `harleyb`) named values: NAME|ADDR:b|w|l[:signed|:float]|note. Its program keeps
+# `harley`'s words 8 bytes on (found by searching for the clock, 2027-01-01). Checked on it with
+# the play-through keys (tools/m3-playthrough.sh harleyb); harley.txt says what each is.
+# Big-endian, as the PowerPC reads them.
+time-left|0x20c62c:l|The ride's time left in frames: 0x12c0 at the start, 0xdc5 at frame 4500 (the HUD's 58), 0x7e9 at 6000 (33)

@@ -5,6 +5,7 @@
 use super::*;
 use crate::kit::poster::Tile;
 use crate::kit::together::{HostCard, Shelf, ShelfItem, Together, LOBBY};
+use romset::catalogue::Entry;
 
 /// What a row of Together does.
 #[derive(Clone, Copy)]
@@ -12,15 +13,15 @@ enum Target {
     /// Join this host (of `lan_hosts`).
     Join(usize),
     /// The game's Play together panel, on "Host a network game".
-    Host(&'static romset::Game),
+    Host(Entry),
     /// Two on one cabinet: the Players screen.
-    Cabinet(&'static romset::Game),
+    Cabinet(Entry),
     /// Two linked machines on this screen.
-    Split(&'static romset::Game),
+    Split(Entry),
 }
 
 impl Target {
-    fn card(self) -> Option<&'static romset::Game> {
+    fn card(self) -> Option<Entry> {
         match self {
             Target::Join(_) => None,
             Target::Host(c) | Target::Cabinet(c) | Target::Split(c) => Some(c),
@@ -52,7 +53,7 @@ impl Launcher {
                 };
                 host.push((Target::Host(card), detail));
             }
-            if crate::cabinet::cabinet_players(&version.controls) > 1 {
+            if crate::cabinet::cabinet_players(version.controls()) > 1 {
                 here.push((Target::Cabinet(card), "One cabinet".to_string()));
             } else if split {
                 here.push((Target::Split(card), "Split screen".to_string()));

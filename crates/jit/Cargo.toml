@@ -13,6 +13,7 @@ adsp2106x.workspace = true
 i960.workspace = true
 mb86234.workspace = true
 mb86235.workspace = true
+ppc.workspace = true
 
 # Native code generation only exists off the browser build: there the crate
 # is empty (docs/jit.md, "WebAssembly").

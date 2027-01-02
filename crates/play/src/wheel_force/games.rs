@@ -2,13 +2,15 @@
 //! (docs/force-feedback.md, section 10). `indy500` tells its steering board,
 //! whose model works the force out; `stcc` tells the same board; `daytona`
 //! speaks nearly the same commands, each once; the others work the force out
-//! themselves and send a side and a level each frame. All but `indy500` are
-//! previews: no real wheel has played them, and each is off until the player
-//! turns it on.
+//! themselves and send a side and a level each frame. The Model 3 racers
+//! follow (section 10.1): `lemans24` has the same steering board, `scud`,
+//! `daytona2` and `dirtdvls` another ([`drive_board`]), `srally2` and `eca`
+//! send levels. All but `indy500` are previews: no real wheel has played
+//! them, and each is off until the player turns it on.
 
-use super::GAME;
+use super::{drive_board, GAME};
 use model2::wheel_board::{Commands, Effect};
-use romset::{Feedback, FfProtocol};
+use romset::{Decoded, Feedback, FfProtocol};
 
 /// What a game asks of its wheel at a moment.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -51,6 +53,12 @@ enum How {
     Board { steers: bool },
     /// The same commands, kept here: the machine has no such board.
     Once,
+    /// As `Once`, its pushes below level 4 the pull of a corner
+    /// (`lemans24`, docs/games/lemans24.md).
+    Corners,
+    /// The other drive board's commands ([`drive_board`]), its strongest push
+    /// at this level.
+    Drive { most: u8 },
     /// A side and a level each frame.
     Level,
 }
@@ -59,26 +67,40 @@ enum How {
 #[derive(Debug)]
 pub struct Game {
     pub id: &'static str,
+    /// Its other versions that say the same, each with words of its own that
+    /// say when it is driven ([`Game::driven`]).
+    versions: &'static [&'static str],
     how: How,
 }
 
 const fn game(id: &'static str, how: How) -> Game {
-    Game { id, how }
+    Game { id, versions: &[], how }
+}
+
+const fn with(id: &'static str, versions: &'static [&'static str], how: How) -> Game {
+    Game { id, versions, how }
 }
 
 /// The previews, in the order of their bits in [`Previews`] (so new ones go
 /// last).
-pub static PREVIEWS: [Game; 5] = [
+pub static PREVIEWS: [Game; 11] = [
     game("stcc", How::Board { steers: true }),
     game("daytona", How::Once),
     game("srallyc", How::Level),
     game("sgt24h", How::Level),
     game("overrev", How::Level),
+    // Model 3's.
+    with("scud", &["scuda", "scudj", "scudplus"], How::Drive { most: 7 }),
+    with("daytona2", &["dayto2pe"], How::Drive { most: 14 }),
+    game("lemans24", How::Corners),
+    game("srally2", How::Level),
+    game("dirtdvls", How::Drive { most: 7 }),
+    with("eca", &["ecau", "ecaj", "ecap"], How::Level),
 ];
 static INDY500: Game = game(GAME, How::Board { steers: false });
 
 pub fn find(id: &str) -> Option<&'static Game> {
-    std::iter::once(&INDY500).chain(&PREVIEWS).find(|g| g.id == id)
+    std::iter::once(&INDY500).chain(&PREVIEWS).find(|g| g.id == id || g.versions.contains(&id))
 }
 
 impl Game {
@@ -86,26 +108,35 @@ impl Game {
         self.id != GAME
     }
 
+    /// Whether `name` is its title, or a version's as the player names it.
+    pub fn is_called(&self, name: &str) -> bool {
+        let named = |id: &str| {
+            romset::catalogue::find(id).is_some_and(|e| e.title == name) || romset::catalogue::display_name(id) == name
+        };
+        named(self.id) || self.versions.iter().any(|id| named(id))
+    }
+
     /// Whether it is being driven: boards are also sent centring outside a
-    /// race. As its ground table says, or for a game without one its bumps.
-    pub fn driven(&self, peek: impl Fn(u32, usize) -> Option<u32>) -> bool {
-        if let Some(((at, len), from, to)) = romset::games::ground::ground(self.id).map(|g| g.only_while) {
+    /// race. As the ground table of its version `set` says, or for one without
+    /// its bumps.
+    pub fn driven(set: &str, peek: impl Fn(u32, usize) -> Option<u32>) -> bool {
+        if let Some(((at, len), from, to)) = romset::games::ground::ground(set).map(|g| g.only_while) {
             return peek(at, len as usize).is_some_and(|v| (from..=to).contains(&v));
         }
-        let b = romset::games::bumps::bumps(self.id);
+        let b = romset::games::bumps::bumps(set);
         !b.and_while.is_empty() && b.driving(peek)
     }
 }
 
 /// The previews a wheel's player has turned on.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Previews(u8);
+pub struct Previews(u16);
 
 #[cfg(test)]
 pub const NONE: Previews = Previews(0);
 
 impl Previews {
-    fn bit(id: &str) -> u8 {
+    fn bit(id: &str) -> u16 {
         PREVIEWS.iter().position(|g| g.id == id).map_or(0, |i| 1 << i)
     }
 
@@ -141,6 +172,8 @@ impl Previews {
 /// A push `daytona` sent lasts so many frames, 0.3 s: it says so once and,
 /// along a wall, takes it back only seconds later.
 const ONCE_FRAMES: u32 = 17;
+/// `lemans24`'s pushes from this level on are blows and kerbs.
+const CORNER: u8 = 4;
 /// A level that is not said again for so many frames is over, 0.15 s.
 const LEVEL_FRAMES: u32 = 9;
 
@@ -168,9 +201,12 @@ impl Listener {
         self.since = self.since.saturating_add(1);
         match game.how {
             How::Board { steers } => Asks { steers, ..machine.copied().unwrap_or_default().into() },
-            How::Once => {
+            How::Once | How::Corners | How::Drive { .. } => {
                 for &c in sent {
-                    self.board.command(c);
+                    match game.how {
+                        How::Drive { most } => drive_board::tell(&mut self.board, c, most),
+                        _ => self.board.command(c),
+                    }
                     if matches!(self.board.effect(), Effect::Left(_) | Effect::Right(_) | Effect::Outwards(_)) {
                         self.since = 0;
                     } else {
@@ -180,14 +216,18 @@ impl Listener {
                 if self.since >= ONCE_FRAMES {
                     self.board = self.rest;
                 }
-                self.board.into()
+                let corner = matches!(self.board.effect(), Effect::Left(n) | Effect::Right(n) if n < CORNER);
+                Asks { steers: game.how == How::Corners && corner, ..self.board.into() }
             }
             How::Level => {
                 for &c in sent {
                     // (A byte that is no level, `srallyc`'s `15` between two of
                     // them, leaves the last one.)
-                    if let Some(f) = proto.decode(c) {
-                        (self.push, self.since) = (level(proto, f), 0);
+                    match proto.read(c) {
+                        Decoded::Is(f) => (self.push, self.since) = (level(proto, f), 0),
+                        // (`ecap` says so of the same level again.)
+                        Decoded::Keep => self.since = 0,
+                        _ => {}
                     }
                 }
                 if self.since >= LEVEL_FRAMES {
@@ -216,7 +256,8 @@ mod tests {
 
     fn hear(id: &str, frames: &[&[u8]]) -> Vec<Asks> {
         let (game, mut l) = (find(id).unwrap(), Listener::default());
-        let proto = romset::games::find(id).unwrap().force_feedback.unwrap();
+        let m2 = romset::games::find(id).ok().and_then(|g| g.force_feedback);
+        let proto = m2.or(romset::games::m3_force_feedback(id)).unwrap();
         frames.iter().map(|sent| l.frame(game, proto, sent, None)).collect()
     }
 
@@ -225,14 +266,27 @@ mod tests {
     #[test]
     fn each_game_can_be_heard() {
         for g in PREVIEWS.iter().chain([&INDY500]) {
-            let game = romset::games::find(g.id).unwrap();
+            let Ok(game) = romset::games::find(g.id) else {
+                for &set in g.versions.iter().chain([&g.id]) {
+                    let e = romset::catalogue::model3(set).unwrap();
+                    assert!(romset::games::m3_force_feedback(set).is_some(), "{set}");
+                    assert!(e.controls().analogs.iter().any(|a| a.steering), "{set}");
+                    assert!(!Game::driven(set, |_, _| Some(0)) && !Game::driven(set, |_, _| None), "{set}");
+                    assert!([1, 6].iter().any(|&v| Game::driven(set, |_, _| Some(v))), "{set}");
+                    assert!(std::ptr::eq(find(set).unwrap(), g), "{set}");
+                }
+                continue;
+            };
             assert!(game.force_feedback.is_some() && game.controls.analogs.iter().any(|a| a.steering), "{}", g.id);
             let board = matches!(game.drive_board, Some(romset::DriveBoard::Wheel { .. }));
             assert_eq!(board, matches!(g.how, How::Board { .. }), "{}", g.id);
-            assert!(!g.driven(|_, _| Some(0)) && !g.driven(|_, _| None), "{}", g.id);
-            assert!((1..4).any(|v| g.driven(|_, _| Some(v))), "{}", g.id);
+            assert!(!Game::driven(g.id, |_, _| Some(0)) && !Game::driven(g.id, |_, _| None), "{}", g.id);
+            assert!((1..4).any(|v| Game::driven(g.id, |_, _| Some(v))), "{}", g.id);
         }
-        assert!(find("topskatr").is_none());
+        // (Harley sends nothing; nobody has looked when the others are driven.)
+        for none in ["topskatr", "harley", "scudplusa", "srally2x", "srally2p"] {
+            assert!(find(none).is_none(), "{none}");
+        }
     }
 
     /// Time Attack never sets the flag a race has: its clock says it.
@@ -245,9 +299,9 @@ mod tests {
                 _ => Some(0),
             }
         };
-        let g = find("overrev").unwrap();
-        assert!(g.driven(held(1, 62)) && g.driven(held(1, 0)) && g.driven(held(0, 47)));
-        assert!(!g.driven(held(0, 0)), "menus and demos");
+        let driven = |flag, clock| Game::driven("overrev", held(flag, clock));
+        assert!(driven(1, 62) && driven(1, 0) && driven(0, 47));
+        assert!(!driven(0, 0), "menus and demos");
     }
 
     #[test]
@@ -294,5 +348,42 @@ mod tests {
         quiet.extend([&[][..]; LEVEL_FRAMES as usize]);
         let heard = hear("srallyc", &quiet);
         assert_eq!((heard[1].push, heard.last().unwrap().push), (Some(0.5), Some(0.0)));
+    }
+
+    /// Recorded in `srally2` and `eca`: left is `0x01` to `0x3F`.
+    #[test]
+    fn rally_2_sends_its_force_as_levels() {
+        for id in ["srally2", "eca", "ecap"] {
+            let p = |c: &[&[u8]]| hear(id, c).last().unwrap().push.unwrap();
+            assert_eq!([0x3f, 0x7f, 0x00, 0x40, 0xc9].map(|c| p(&[&[c]])), [-0.5, 0.5, 0.0, 0.0, 0.0], "{id}");
+            let mut same: Vec<&[u8]> = vec![&[0x20]];
+            same.extend([&[0x90][..]; 30]);
+            assert!(p(&same) < -0.2, "{id}: the same again");
+        }
+    }
+
+    /// `lemans24`'s corner pulls are the steering's; its kerbs are blows.
+    #[test]
+    fn le_mans_tells_the_board_indy_has() {
+        let heard = hear("lemans24", &[&[0x51], &[0x30], &[0x65], &[0x63], &[0x2b]]);
+        let effects = heard.iter().map(|a| a.board.effect()).collect::<Vec<_>>();
+        use Effect::*;
+        assert_eq!(effects, [Left(1), Centre(0), Right(5), Right(3), Brake(3)]);
+        assert_eq!(heard.iter().map(|a| a.steers).collect::<Vec<_>>(), [true, false, false, true, false]);
+    }
+
+    /// Recorded in `scud`: a hit on the right, then the pull back 56 frames on.
+    #[test]
+    fn a_hit_in_scud_gives_way_to_the_centring() {
+        let mut frames: Vec<&[u8]> = vec![&[0xc7], &[0x17], &[0x67]];
+        frames.extend([&[][..]; 55]);
+        frames.push(&[0x12]);
+        frames.push(&[0xc9]);
+        let heard = hear("scud", &frames);
+        assert!(matches!(heard[1].board.effect(), Effect::Centre(_)));
+        assert!(matches!(heard[2].board.effect(), Effect::Left(_)), "6 is the left");
+        assert_eq!(heard.iter().filter(|a| matches!(a.board.effect(), Effect::Left(_))).count(), ONCE_FRAMES as usize);
+        assert!(matches!(heard[57].board.effect(), Effect::Centre(_)));
+        assert_eq!(heard.last().unwrap().board.effect(), Effect::None, "the race is over");
     }
 }

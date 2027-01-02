@@ -131,7 +131,7 @@ settings files (see "Files" in docs/play.md):
    `kind-flight-stick`, `kind-special`)
 3. `board-<revision>`: the game's board revision (`board-model2-original`,
    `board-model2a`, `board-model2b`, `board-model2c`)
-4. `board-model2`: every game of the family
+4. `board-model2` (or `board-model3`): every game of the family
 5. `default`
 
 A frame you pick for the game in the menu (or `--bezel FILE`) comes before
@@ -181,6 +181,19 @@ The cabinet kind names, from the game's own data: `kind-driving`,
 names: `board-model2` is every game of the Model 2 family, and the revisions
 are `board-model2-original`, `board-model2a`, `board-model2b`,
 `board-model2c`. A game whose revision is not confirmed has no revision step.
+
+**Model 3 sets** (this branch) look their frames up the same way, by the same
+code (`romset::scopes::GameKey::of_set`, from the set's catalogue entry): the
+set's own name (`scud.png`; its settings are in `model3/scud/`, but a frame is
+plain `scud`: no set name is both a Model 2 and a Model 3 set's), then its
+title for a version (`scuda` tries `scud`), its title's cabinet kind
+(`kind-driving` for Scud Race, Daytona USA 2, Sega Rally 2, Le Mans 24;
+`kind-handlebar` for Harley-Davidson; `kind-stick-and-buttons` for Virtua
+Fighter 3), `board-model3` (every Model 3 set: the board revisions have no
+scope yet) and `default`. So the built-in `kind-driving` frame is drawn for
+the Model 3 driving games by default, as for Model 2's, lit by their own
+signals (below). `remodel bezel check` and `remodel bezel signals` take a Model
+3 set's name too.
 
 ## Frame files
 
@@ -728,9 +741,16 @@ are the same for every game, so a frame is written once for a kind of game:
 A bind may name any of these. A game's table
 provides only what was confirmed in it; a signal the game does not have is
 **absent**, and the bind is skipped (the next line for the target, or the
-default). No table has `game.rpm`, `game.gear`, `game.lap` or
-`game.last_life` yet (so `event.lap` never fires): a bind naming them is
-accepted and does nothing until a game has them. Which games have the rest is
+default). No Model 2 table has `game.rpm`, `game.gear`, `game.lap` or
+`game.last_life` yet; of the Model 3 tables (this branch, below) the racers' have `game.rpm`
+(Sega Rally 2, Scud Race, Daytona USA 2, Le Mans 24, Harley-Davidson) and
+`game.gear` (the number the game keeps: Le Mans 24's and Harley-Davidson's
+count from 0 for first; Scud Race's and Daytona USA 2's are the manual's 1 to
+4, absent in neutral, and Daytona USA 2's absent with the automatic), the gun
+games' `out.motor1` and `out.motor2` (The Ocean Hunter's and L.A. Machineguns'
+gun reactions, from their OUTPUT TESTs), and Scud Race's and Daytona USA 2's
+`game.lap` (laps finished, so `event.lap` fires as a lap ends). A bind naming
+one a game lacks is accepted and does nothing there. Which games have the rest is
 in "Signals by game", below. The `edge` and `tint` targets, and per-game
 counters, come in 0.22.x.
 
@@ -821,6 +841,56 @@ so it cannot say more or less than they do.
 | [Rail Chase 2](games/rchase2.md) | `game.health.p1`, `game.health.p2`, `game.playing`, `game.playing.p1`, `game.playing.p2`, `event.hit.p1`, `event.hit.p2` |
 | [Cyber Troopers Virtual-On](games/von.md) | `game.health.p1`, `game.health.p2`, `game.playing` |
 <!-- signals-table:end -->
+
+**Model 3 sets** (this branch): each title's table is
+`crates/romset/src/games/signals/model3/SET.txt`, in the same format, read
+through the Model 3 board's signal port (`model3::signals`): the work RAM as
+the PowerPC sees it, its words big-endian (the port says so,
+`SignalPort::big_endian`, and the reader turns each word, floats too), and
+the cabinet's one lamps port (0xF004_0014) as register `0x14`, its bits the
+lamps. A version reads its title's table only where the table says it was
+checked on that program (`games::m3_signals_text`); a version whose words
+moved has a table of its own (a row of its own below: `scudj`, `scudplus`,
+`srally2x`, `lostwsgo`, `spikeofe`), and the others have none until they are.
+Dirt Devils, Emergency Call Ambulance, The Ocean Hunter, L.A. Machineguns and
+Magical Truck Adventure have lamps (and gun outputs) only so far, named by
+their OUTPUT TESTs; a lamps-only table is shared by every version whose
+OUTPUT TEST lights the same bits. Checked against the shipped tables by
+`the_model3_signals_table_in_the_docs_is_the_shipped_tables`.
+
+<!-- m3-signals-table:start -->
+| Game | Sets | Signals its table provides |
+|---|---|---|
+| [Virtua Fighter 3](games/vf3a.md) | vf3a, vf3, vf3c, vf3d | `game.time_left`, `game.health.p1`, `game.health.p2`, `game.wins.p1`, `game.wins.p2`, `game.playing`, `event.hit.p1`, `event.hit.p2`, `event.round_win.p1`, `event.round_win.p2` |
+| [Scud Race](games/scud.md) | scud, scuda | `game.speed`, `game.rpm`, `game.gear`, `game.time_left`, `game.position`, `game.lap`, `game.playing`, `lamp.view1`, `lamp.view2`, `lamp.view3`, `lamp.view4`, `lamp.leader`, `event.lap`, `event.overtake`, `event.overtaken` |
+| [Scud Race](games/scud.md) | scudj | `game.speed`, `game.rpm`, `game.gear`, `game.time_left`, `game.position`, `game.lap`, `game.playing`, `lamp.view1`, `lamp.view2`, `lamp.view3`, `lamp.view4`, `event.overtake`, `event.overtaken`, `event.lap` |
+| [Scud Race](games/scud.md) | scudplus, scudplusa | `game.speed`, `game.rpm`, `game.gear`, `game.time_left`, `game.position`, `game.lap`, `game.playing`, `lamp.view1`, `lamp.view2`, `lamp.view3`, `lamp.view4`, `lamp.leader`, `event.overtake`, `event.overtaken`, `event.lap`, `event.checkpoint` |
+| [Sega Rally 2](games/srally2.md) | srally2 | `game.speed`, `game.rpm`, `game.time_left`, `game.position`, `game.playing`, `lamp.start`, `lamp.view1` |
+| [Sega Rally 2](games/srally2.md) | srally2x | `game.speed`, `game.rpm`, `game.time_left`, `game.position`, `game.playing`, `lamp.start`, `lamp.view1` |
+| [The Lost World](games/lostwsga.md) | lostwsga | `game.lives.p1`, `game.lives.p2`, `game.ammo.p1`, `game.ammo.p2`, `game.playing`, `game.playing.p1`, `game.playing.p2`, `lamp.start`, `lamp.start2`, `event.life_lost.p1`, `event.life_lost.p2`, `event.hit.p1`, `event.hit.p2`, `event.shot.p1`, `event.shot.p2` |
+| [The Lost World](games/lostwsga.md) | lostwsgo | `game.lives.p1`, `game.lives.p2`, `game.ammo.p1`, `game.ammo.p2`, `game.playing`, `game.playing.p1`, `game.playing.p2`, `lamp.start`, `lamp.start2`, `event.life_lost.p1`, `event.life_lost.p2`, `event.hit.p1`, `event.hit.p2`, `event.shot.p1`, `event.shot.p2` |
+| [Virtua Striker 2](games/vs2.md) | vs2 | `game.time_left`, `game.playing` |
+| [Virtua Striker 2](games/vs2.md) | vs299a | `game.time_left`, `game.playing` |
+| [Harley-Davidson & L.A. Riders](games/harley.md) | harley, harleya | `game.speed`, `game.rpm`, `game.gear`, `game.time_left`, `game.playing`, `lamp.start`, `lamp.view1` |
+| [Harley-Davidson & L.A. Riders](games/harley.md) | harleyb | `game.speed`, `game.rpm`, `game.gear`, `game.time_left`, `game.playing`, `lamp.start`, `lamp.view1` |
+| [Fighting Vipers 2](games/fvipers2.md) | fvipers2, fvipers2o | `game.time_left`, `game.health.p1`, `game.health.p2`, `game.wins.p1`, `game.wins.p2`, `game.playing`, `event.hit.p1`, `event.hit.p2`, `event.round_win.p1`, `event.round_win.p2` |
+| [Daytona USA 2](games/daytona2.md) | daytona2, dayto2pe | `game.speed`, `game.rpm`, `game.gear`, `game.time_left`, `game.position`, `game.lap`, `game.playing`, `lamp.view1`, `lamp.view2`, `lamp.view3`, `lamp.view4`, `lamp.leader`, `event.lap`, `event.overtake`, `event.overtaken` |
+| [Le Mans 24](games/lemans24.md) | lemans24 | `game.speed`, `game.rpm`, `game.gear`, `game.time_left`, `game.position`, `game.playing`, `lamp.start`, `lamp.view1`, `lamp.view2`, `lamp.view3`, `lamp.view4`, `lamp.leader`, `event.overtaken` |
+| [Dirt Devils](games/dirtdvls.md) | dirtdvls, dirtdvlsa, dirtdvlsg, dirtdvlsj | `lamp.start`, `lamp.view1` |
+| [Emergency Call Ambulance](games/eca.md) | eca, ecau, ecaj | `game.speed`, `game.rpm`, `game.gear`, `game.health.p1`, `game.playing`, `lamp.start`, `lamp.view1` |
+| [Emergency Call Ambulance](games/eca.md) | ecap | `game.speed`, `game.rpm`, `game.gear`, `game.health.p1`, `game.playing`, `lamp.start`, `lamp.view1` |
+| [Star Wars Trilogy](games/swtrilgy.md) | swtrilgy, swtrilgya | `game.health.p1`, `game.playing`, `game.playing.p1`, `event.hit.p1` |
+| [Star Wars Trilogy](games/swtrilgy.md) | swtrilgyp | `game.health.p1`, `game.playing`, `game.playing.p1`, `event.hit.p1` |
+| [The Ocean Hunter](games/oceanhun.md) | oceanhun, oceanhuna | `game.health.p1`, `game.health.p2`, `game.playing`, `game.playing.p1`, `game.playing.p2`, `lamp.start`, `lamp.start2`, `out.motor1`, `out.motor2`, `event.hit.p1`, `event.hit.p2` |
+| [L.A. Machineguns](games/lamachin.md) | lamachin | `lamp.start`, `lamp.start2`, `out.motor1`, `out.motor2` |
+| [SpikeOut](games/spikeout.md) | spikeout | `game.time_left`, `game.health.p1`, `game.playing`, `event.hit.p1` |
+| [SpikeOut](games/spikeout.md) | spikeofe | `game.time_left`, `game.health.p1`, `game.playing`, `event.hit.p1` |
+| [Magical Truck Adventure](games/magtruck.md) | magtruck | `lamp.start`, `lamp.start2` |
+| [Ski Champ](games/skichamp.md) | skichamp | `game.speed`, `game.time_left`, `game.playing`, `lamp.start`, `event.checkpoint` |
+| [Sega Bass Fishing](games/bass.md) | bass | `game.playing` |
+| [Sega Bass Fishing](games/bass.md) | getbass | `game.playing` |
+| [Sega Bass Fishing](games/bass.md) | bassdx | `game.playing` |
+<!-- m3-signals-table:end -->
 
 Where a game has `game.playing`, its table has a play gate, of one of three
 kinds (each game's page says which):
@@ -1115,7 +1185,7 @@ GPU time, the frame's drawing included, is in `docs/gpu.md` ("The surround pass"
 a read in each image's box ("Images").
 
 On a slow GPU, set Edge glow Off and Lighting Off (or Frame Off). Measured on an
-RTX 2080 Super at full clock, the surround pass alone is 0.15 to 0.7 ms from
+NVIDIA desktop GPU at full clock, the surround pass alone is 0.15 to 0.7 ms from
 1080p to 4K and 1.14 ms with wings at 7680x2160; image layers add nothing
 measurable. Lighting Off alone saves only about 10 to 15%, since the frame's
 own spill and streak layers keep drawing; Edge glow Off with Lighting Off costs

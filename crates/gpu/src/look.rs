@@ -261,7 +261,7 @@ impl Ink {
     /// Draw `layer` into `out` (`format`) with the look's lines and speed
     /// lines, from the ID and 1/z images.
     #[allow(clippy::too_many_arguments)]
-    fn encode(
+    pub(crate) fn encode(
         &mut self,
         device: &wgpu::Device,
         enc: &mut wgpu::CommandEncoder,
@@ -319,7 +319,7 @@ pub(crate) const FADE_NEAR_AUTO: f32 = 100.0;
 pub(crate) const FADE_FAR_AUTO: f32 = 800.0;
 
 /// The ink pass's uniform for `look`, its fade in distances on a `w` x `h` picture.
-fn ink_params(look: &Look, w: u32, h: u32, typical: f32) -> [f32; 16] {
+pub(crate) fn ink_params(look: &Look, w: u32, h: u32, typical: f32) -> [f32; 16] {
     let p = &look.params;
     let dist = |name: &str| p.num(name).max(1.0);
     // Fade by distance in game units, as 1/z; left to the scene (0), in

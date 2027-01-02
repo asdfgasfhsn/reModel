@@ -584,13 +584,23 @@ fn spec_report(
     // The game whose table the signals are checked against.
     let named = game.map(|g| g.to_string()).or_else(|| matches!(kind, NameKind::Set(_)).then(|| stem.to_string()));
     let table_game = named.as_deref().map(romset::games::find);
-    let (provided, who): (Option<Vec<&'static str>>, String) = match table_game {
-        Some(Ok(g)) => (Some(provided_by(g)), g.id.to_string()),
-        Some(Err(_)) => {
-            r.error(format!("--game {}: not a game set", named.unwrap_or_default()));
+    // A Model 3 set: its own table (`games::m3_signals_text`); its controls are the board model's, not
+    // checked here.
+    let m3 = named
+        .as_deref()
+        .and_then(romset::scopes::GameKey::of_set)
+        .filter(|k| k.board_family == romset::BoardFamily::Model3.slug());
+    let (provided, who): (Option<Vec<&'static str>>, String) = match (table_game.as_ref(), m3) {
+        (Some(Ok(g)), _) => (Some(provided_by(g)), g.id.to_string()),
+        (Some(Err(_)), Some(k)) => (
+            Some(romset::games::signals::parse(romset::games::signals_text(&k)).unwrap_or_default().provided()),
+            k.id.to_string(),
+        ),
+        (Some(Err(_)), None) => {
+            r.error(format!("--game {}: not a game set", named.clone().unwrap_or_default()));
             (None, String::new())
         }
-        None => (None, String::new()),
+        (None, _) => (None, String::new()),
     };
     let control_inputs: Option<Vec<&'static str>> = match table_game {
         Some(Ok(g)) => Some(romset::signal_port::control_signals_of(&g.controls)),

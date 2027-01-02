@@ -21,16 +21,10 @@ use mb86235::cpu::{External, Step, Tgp};
 use romset::{Board, Role, RomSet};
 use std::collections::{BTreeMap, VecDeque};
 
-/// One of the player's cheats held on: `value` (`width` bytes) written at
-/// `addr` before every frame. `name` is the poke table's, which a save made
-/// with it on records (`save_session_parts`).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Hold {
-    pub name: String,
-    pub addr: u32,
-    pub value: u32,
-    pub width: usize,
-}
+/// One of the player's cheats held on (shared with Model 3's board:
+/// `romset::pokes::Hold`). A save made with it on records its name
+/// (`save_session_parts`).
+pub use romset::pokes::Hold;
 
 /// Main CPU clock: 25 MHz.
 pub const CPU_HZ: u64 = 25_000_000;
@@ -2014,6 +2008,8 @@ impl Model2Bus {
                 self.mems[8].data[..image.len()].copy_from_slice(image);
                 self.mems[8].mark_all();
             }
+            // Not a Model 2 store.
+            romset::SettingsStore::Model3Kept | romset::SettingsStore::Model3Backup => {}
         }
     }
 
@@ -2023,6 +2019,7 @@ impl Model2Bus {
             romset::SettingsStore::Eeprom => self.eeprom.save(),
             romset::SettingsStore::IoBoard => self.io_store_dump(n),
             romset::SettingsStore::BackupRam => self.mems[8].data[..n].to_vec(),
+            romset::SettingsStore::Model3Kept | romset::SettingsStore::Model3Backup => Vec::new(),
         }
     }
 

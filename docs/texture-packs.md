@@ -1099,7 +1099,7 @@ input: models with a fixed scale (realesrgan-x4plus and -x4plus-anime are
 and any other size is reported per image as a failure. With
 `realesrgan-ncnn-vulkan`, `-g` picks the GPU from the list it prints at
 start: on a laptop with an integrated GPU as well, that is often `-g 1`
-(the development laptop: 0 is the Intel Iris Xe, 1 the NVIDIA RTX A2000).
+(on the development laptop, 0 is its integrated GPU and 1 its NVIDIA one).
 Check the list on your machine; without `-g` it may run on the slow one.
 Small inputs: ncnn ESRGAN models give garbage below about 8 pixels a side
 and smear edges up to 12, so every image handed to the upscaler is at least
@@ -1163,8 +1163,8 @@ matching the record), and refuses to mix settings: change `TEXPACK` or pass
 so an interrupted run never leaves a half-written file. The pack's
 `index.txt` lists its image files, one name a line (`#` lines are comments).
 
-On topskatr (coin-start race dump: 241 textures, 5030 tiles, an RTX A2000
-laptop): built-in 1.3 s, 47 MiB; realesrgan-x4plus 2.5 minutes, 86 MiB
+On topskatr (coin-start race dump: 241 textures, 5030 tiles, an NVIDIA
+laptop GPU): built-in 1.3 s, 47 MiB; realesrgan-x4plus 2.5 minutes, 86 MiB
 (textures alone, `TILES=skip`: 59 s).
 What to expect from realesrgan-x4plus: crisper HUD text and outlines and
 cleaner foliage, no seams on repeated ground and no halos on cut-outs, but

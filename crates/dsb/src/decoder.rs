@@ -12,9 +12,13 @@
 //! | `80`-`87` | stop (also clears loop) |
 //! | `A0`-`A7`, `B0`-`B7` + 1 | output gain registers; `A0` L←L, `A1` L←R, `A4` R←L, `A5` R←R |
 //!
-//! The low opcode bit (a player 0/1 select, unconfirmed) is ignored: one player
-//! is modelled.
-//! Other bytes, such as the boot upload, are ignored.
+//! The chip has two players, and the low opcode bit says whose a command
+//! is. `topskatr`'s firmware only ever speaks to the first, and its chip
+//! is one [`MpegChip`] that ignores the bit; the later firmware
+//! (`srally2`, `daytona2`: docs/hw/model3.md, "The music board") plays on
+//! either, and its chip is two, each hearing every byte and keeping what
+//! is for its own player ([`Wiring::Player`]). Other bytes, such as the
+//! boot upload, are ignored.
 //!
 //! With a [`Soundtrack`] attached, a play whose ROM range is replaced streams
 //! the replacement file instead (at the output rate, see
@@ -24,6 +28,7 @@
 use crate::audio::{Step, Voice};
 use crate::soundtrack::Soundtrack;
 use mpeg::{Decoder, FRAME_SAMPLES};
+use std::sync::Arc;
 
 /// Something the decoder did, for diagnostics.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -65,8 +70,23 @@ pub enum Event {
     },
 }
 
+/// How a chip's players and outputs are taken.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Wiring {
+    /// One player, and the two outputs `topskatr` uses (its gains are
+    /// `A0` to `A7` alone): `A0` and `A1` the left, `A4` and `A5` the
+    /// right.
+    One,
+    /// This one (0 or 1) of two players, and four outputs: the later
+    /// firmware's tables give a gain register's bit 0 as the channel it
+    /// takes, bit 1 as the player, bit 2 as the pair of outputs and
+    /// `A` or `B` as which of the pair (`B` the left).
+    Player(u8),
+}
+
 pub(crate) struct MpegChip {
-    rom: Vec<u8>,
+    rom: Arc<Vec<u8>>,
+    wiring: Wiring,
     cmd: u8,
     args: Vec<u8>,
     need: usize,
@@ -89,8 +109,13 @@ pub(crate) struct MpegChip {
 
 impl MpegChip {
     pub fn new(rom: Vec<u8>) -> Self {
+        MpegChip::wired(Arc::new(rom), Wiring::One)
+    }
+
+    pub fn wired(rom: Arc<Vec<u8>>, wiring: Wiring) -> Self {
         MpegChip {
             rom,
+            wiring,
             cmd: 0,
             args: Vec::new(),
             need: 0,
@@ -113,10 +138,9 @@ impl MpegChip {
 
     /// Chip reset (latch bit 5 low): stop and forget everything.
     pub fn reset(&mut self) {
-        let rom = std::mem::take(&mut self.rom);
         let events = std::mem::take(&mut self.events);
         let soundtrack = self.soundtrack.take();
-        *self = MpegChip { events, soundtrack, frames: self.frames, ..MpegChip::new(rom) };
+        *self = MpegChip { events, soundtrack, frames: self.frames, ..MpegChip::wired(self.rom.clone(), self.wiring) };
     }
 
     pub fn playing(&self) -> bool {
@@ -145,7 +169,21 @@ impl MpegChip {
         }
     }
 
+    /// Whether the command is for another player than this one.
+    fn anothers(&self) -> bool {
+        let Wiring::Player(me) = self.wiring else { return false };
+        match self.cmd {
+            0x14 | 0x15 | 0x24 | 0x25 | 0x64 | 0x65 | 0x74 | 0x75 | 0x80..=0x87 => self.cmd & 1 != me,
+            0xa0..=0xa7 | 0xb0..=0xb7 => self.cmd >> 1 & 1 != me,
+            // A command nobody knows is told of once.
+            _ => me != 0,
+        }
+    }
+
     fn execute(&mut self) {
+        if self.anothers() {
+            return;
+        }
         let addr = || self.args.iter().fold(0u32, |a, &b| a << 8 | b as u32);
         match self.cmd {
             0x14 | 0x15 => self.set_start(addr()),
@@ -237,10 +275,25 @@ impl MpegChip {
         self.matrix(l, r)
     }
 
-    /// The gain matrix of `docs/hw/sound.md` §3.4.
+    /// The gain matrix of `docs/hw/sound.md` §3.4, or the two pairs of
+    /// outputs of [`Wiring::Player`] as one: each channel at the louder
+    /// of its gains in the two. They are two pairs of loudspeakers in a
+    /// cabinet with the same music, so adding them would make a track on
+    /// both (`daytona2`'s advertising) twice as loud here as one on the
+    /// second alone (its races). A choice, not the board's.
     fn matrix(&self, l: f32, r: f32) -> (f32, f32) {
         let g = |i: usize| self.gain[i] as f32 / 255.0;
-        (g(0) * l + g(1) * r, g(4) * l + g(5) * r)
+        match self.wiring {
+            Wiring::One => (g(0) * l + g(1) * r, g(4) * l + g(5) * r),
+            Wiring::Player(me) => {
+                let of = |side: usize, channel: usize| {
+                    let i = side + 2 * me as usize + channel;
+                    g(i).max(g(i + 4))
+                };
+                let (a, b) = (0, 8);
+                (of(b, 0) * l + of(b, 1) * r, of(a, 0) * l + of(a, 1) * r)
+            }
+        }
     }
 
     /// Whether a replacement track is playing.
@@ -275,9 +328,14 @@ impl MpegChip {
             return false;
         }
         let rom_end = self.rom.len() as u32;
+        // A frame that starts before the end is played: five of
+        // `daytona2`'s tracks that loop end 21 to 409 bytes into their
+        // last, with the next track a whole frame further on, and would
+        // lose it each time round.
         let frame_fits = |cur: u32, end: u32, rom: &[u8]| {
-            mpeg::Header::parse(rom.get(cur as usize..).unwrap_or(&[]))
-                .is_some_and(|h| cur + h.frame_len() as u32 <= end.min(rom_end))
+            cur < end
+                && mpeg::Header::parse(rom.get(cur as usize..).unwrap_or(&[]))
+                    .is_some_and(|h| cur + h.frame_len() as u32 <= rom_end)
         };
         if !frame_fits(self.cur, self.seg_end, &self.rom) {
             if self.looped {
@@ -331,6 +389,30 @@ mod tests {
         let mut c = MpegChip::new(vec![0; 0x1000]);
         c.soundtrack = Some(st);
         (c, dir)
+    }
+
+    #[test]
+    fn each_of_two_players_keeps_its_own_commands_and_gains() {
+        let rom = Arc::new(vec![0; 0x1000]);
+        let mut both = [0, 1].map(|n| MpegChip::wired(rom.clone(), Wiring::Player(n)));
+        // The first plays its left channel left and its right right on
+        // the first pair; the second, its left on both sides, louder on
+        // the second pair.
+        let bytes = [0x14, 0, 1, 0, 0x15, 0, 2, 0, 0xb0, 255, 0xa1, 51, 0xb2, 51, 0xb6, 102, 0xa6, 255, 0x64, 0x75];
+        for c in &mut both {
+            send(c, &bytes);
+        }
+        let [a, b] = &both;
+        assert_eq!((a.start, b.start), (0x100, 0x200));
+        assert_eq!((a.playing, a.looped, b.playing, b.looped), (false, true, true, false));
+        assert_eq!(a.matrix(1.0, 0.5), (1.0, 0.1));
+        assert_eq!(b.matrix(1.0, 0.5), (0.4, 1.0));
+        send(&mut both[0], &[0x85]);
+        assert!(both[0].looped, "the other's stop");
+        // One player takes either's, as before.
+        let mut one = MpegChip::new(vec![0; 0x1000]);
+        send(&mut one, &[0x15, 0, 2, 0, 0xa0, 255, 0xa5, 51, 0x75]);
+        assert_eq!((one.start, one.playing, one.matrix(1.0, 0.5)), (0x200, true, (1.0, 0.1)));
     }
 
     #[test]

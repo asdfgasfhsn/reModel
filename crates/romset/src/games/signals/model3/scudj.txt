@@ -1,0 +1,28 @@
+# Scud Race, the Japanese set (Model 3, `scudj`, its own program on `scud`'s other chips) bezel signals
+# (docs/games/scud.md, "Bezel signals"), in the format of crates/romset/src/games/signals.rs.
+# Wired: `games::m3_signals_text`, read through the Model 3 board's signal port (`model3::signals`).
+# BYTE ORDER: big-endian. Every ADDR is as the PowerPC sees it and every word is read most significant
+# byte first (as `make m3-ram-show` prints it); the port says so
+# (`SignalPort::big_endian`) and the reader turns each word.
+# LAMPS: REG is the offset of Model 3's one lamps port from the control latch (0xF004_0014, a byte),
+# not a Model 2 output register; MASK its bit. It fits the Model 2 limits (REG below 64, MASK a byte).
+# Its words are not `scud`'s: the clock is 0x2000 lower, the speed 0x300 lower, and the place and laps
+# sit elsewhere in the car's slot. Found 2026-12-28 with `make m3-ram-search` and `m3-ram-show`
+# (pictures with `--shots`), frames from power-on, `scud`'s play-through keys
+# (tools/m3-playthrough.sh scud, which is `scudj`'s run: it stands alone from new, no kept file).
+gate|0x102010:l|ge 1 le 0xFFFFFFFE|The race clock (the cheat's hold-clock word, docs/games/scud.md, Cheats), derived, not a flag the game keeps: 0 outside a race, 0xD5C (3420) as it starts, falling by 1 a frame, -1 once the time is up, as `scud`'s at 0x104010. Evidence (2026-12-28): a 20000-frame run from power-on with no input, read every 100 frames, read it 0 at all 200 samples while the speed word below read up to 255 at 192 of them (the attract demo races)
+game.speed|0x180e1a:w|310|The speedometer's km/h, a halfword. Confirmed against the HUD digits: 154, 101 and 99 km/h at frames 4100, 4500 and 5000 read 0x99, 0x65, 0x64 (the only halfword with 150 to 158, 97 to 105 and 95 to 103 there; the HUD a frame behind). MAX 310 as `scud`'s (the top seen here 0x11d, 285)
+game.rpm|0x180f4a:w|0 7200|The engine's revs a minute, 0x130 after the speed as `scud`'s (2026-12-29). Read in a manual run (`scud`'s play-through keys with the wheel at 0xFF from 3000 to 3240, MANUAL MT4 chosen at CHOOSE ONE, the lever in first from 3500, second 3700, third 3900, fourth 4100 to 4500): its ratio to the speed is `scud`'s in each gear (20.3 revs per km/h in fourth at 4300), and it holds at the limiter, 7200 (0x1C20), in neutral with the accelerator down (4600). Checked against the needle on `scud` only (UNCONFIRMED here by the picture)
+game.gear|0x180f43:b|raw|valid 1 4|The gear as the HUD shows it with the manual gearbox: 1 to 4, 0 for neutral (absent). Confirmed against the HUD in the manual run above: (N) at 3300, (1) at 3600, (2) at 3800, (3) at 4000, (4) at 4300, (N) at 4600 read 0, 1, 2, 3, 4, 0, the only such bytes with 0x18bb73 (a search). 0x129 after the speed, not `scud`'s 0x125
+game.time_left|0x102010:l|0 3420|valid 0 0xFFFFFFFE|The race clock in frames, 0xD5C (3420) at the start, which the HUD shows as 60. Confirmed by the cheat (held at 0xD6C the HUD shows 60 and the race never ends)
+game.lap|0x180eaa:b|raw|The laps finished, 0 on the first lap (the HUD shows LAP v+1 / 4). Confirmed with the clock held: 0 to 9350 (LAP 1/4), 1 from 9600 (LAP 2/4, the lap time frozen at 1'37"40), 2 at 15000 and 15500 (LAP 3/4). The bytes at 0x180eab, 0x180ead, 0x1031cc and 0x1031cd count with it
+game.position|0x180ea8:b|field 40 from0|The place counted from 0 (the cars ahead: 0 first, 39 last of 40). Confirmed against the HUD's POSITION with the wheel at 0x88 from frame 3700 and the clock held: the only byte to read 0x27, 0x26, 0x25, 0x26, 0x26, 0x27 at frames 3900 to 4900 (every 200) with the HUD at 40th, 39th, 38th, 39th, 39th, 40th. The script's own run stays 40th
+lamp.view1|0x14|0x08|Lamps port bit 3. Its OUTPUT TEST (four services from EXIT, test) shows only LAMP ON and blinks bits 2 to 7 together (0xFC), so the bits were told apart in a race instead: VIEW1 pressed (c0) at 5200 lit 0x08 from 5450, as `scud`'s, where its OUTPUT TEST names the bit
+lamp.view2|0x14|0x10|Bit 4: VIEW2 (c1) pressed at 5600 lit 0x10 from 5850, as `scud`'s
+lamp.view3|0x14|0x20|Bit 5: the default view's bit blinking from the start of the race (0x20, 0 between), and VIEW3 (c2) pressed at 6400 lit 0x20 from 6650, as `scud`'s
+lamp.view4|0x14|0x40|Bit 6: VIEW4 (c3) pressed at 6000 lit 0x40 from 6250, as `scud`'s
+# lamp.leader: bit 7 is LEADER in `scud`'s OUTPUT TEST, but this one does not name it and it was not
+# seen lit here outside the test: left out (UNCONFIRMED). lamp.start (bit 2) left out as `scud`'s.
+event.overtake|derived|-|Passing a car: the place word falling, 0x27 to 0x25 over 3900 to 4300 of the run with the wheel at 0x88 (inside the gate)
+event.overtaken|derived|-|Being passed: the place word rising, 0x25 to 0x27 over 4300 to 4900 of the same run
+event.lap|derived|-|A lap finished: the laps word rising, 0 to 1 between 9350 and 9600 and 1 to 2 by 15000 of the run with the clock held
